@@ -10,14 +10,12 @@ pub fn generate_output_filename(state: &AppState) -> String {
             input_file
         };
         
-        // Always use _(1) suffix regardless of operation
-        let filename = format!("{}_({}).mkv", 
-            std::path::Path::new(base_name)
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy(), 
-            1
-        );
+        // Always use _(1) suffix — keep original name intact, just add suffix before .mkv
+        let base_filename = std::path::Path::new(base_name)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let filename = format!("{}_(1).mkv", base_filename);
         
         // Use custom output path if set
         if state.output_location_mode == "custom" {

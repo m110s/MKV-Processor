@@ -133,10 +133,15 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                     QueueStatus::Pending => "content-loading-symbolic",
                     QueueStatus::Processing => "media-playback-start-symbolic",
                     QueueStatus::Completed => "emblem-ok-symbolic",
-                    QueueStatus::Failed => "dialog-error-symbolic",
+                    QueueStatus::Failed => "window-close-symbolic",
                 };
                 let icon = Image::from_icon_name(status_icon_name);
                 icon.set_pixel_size(16);
+                if entry.status == QueueStatus::Failed {
+                    icon.add_css_class("error");
+                } else if entry.status == QueueStatus::Completed {
+                    icon.add_css_class("success");
+                }
                 row_box.append(&icon);
 
                 // Text column
@@ -191,6 +196,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 }
 
                 row.set_child(Some(&row_box));
+                row.set_tooltip_text(Some(&entry.display_name));
                 queue_listbox.append(&row);
             }
         }) as Rc<dyn Fn()>;
@@ -316,11 +322,12 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                     app_ref.cancel_processing.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 {
-                    let idx = current_queue_index.get();
                     let mut entries = queue_entries.borrow_mut();
-                    if idx < entries.len() && entries[idx].status == QueueStatus::Processing {
-                        entries[idx].status = QueueStatus::Failed;
-                        entries[idx].error_message = Some("Cancelled".to_string());
+                    for entry in entries.iter_mut() {
+                        if entry.status == QueueStatus::Processing || entry.status == QueueStatus::Pending {
+                            entry.status = QueueStatus::Failed;
+                            entry.error_message = Some("Cancelled".to_string());
+                        }
                     }
                 }
                 btn.set_label("Process Queue");
@@ -352,12 +359,13 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 app_ref.clear_button_bottom.set_sensitive(false);
             }
 
-            // Reset all non-completed/failed to pending
+            // Reset all non-completed to pending (including previously failed/cancelled)
             {
                 let mut entries = queue_entries.borrow_mut();
                 for entry in entries.iter_mut() {
-                    if entry.status != QueueStatus::Completed && entry.status != QueueStatus::Failed {
+                    if entry.status != QueueStatus::Completed {
                         entry.status = QueueStatus::Pending;
+                        entry.error_message = None;
                     }
                 }
             }
