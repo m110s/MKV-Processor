@@ -26,19 +26,28 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     add_button.set_margin_bottom(8);
     container.append(&add_button);
 
+    // Separator between add button and list (hidden when queue has items)
     let separator_top = Separator::new(Orientation::Horizontal);
     container.append(&separator_top);
 
-    // === Scrollable queue list ===
+    // === Queue list inside a card container (like Files/Info tabs) ===
+    let card_container = GtkBox::new(Orientation::Vertical, 0);
+    card_container.add_css_class("card");
+    card_container.add_css_class("view");
+    card_container.set_margin_start(5);
+    card_container.set_margin_end(5);
+    card_container.set_margin_bottom(8);
+
     let queue_listbox = ListBox::new();
     queue_listbox.add_css_class("boxed-list");
-    queue_listbox.set_selection_mode(gtk4::SelectionMode::None);
+    queue_listbox.set_selection_mode(gtk4::SelectionMode::Single);
 
     let scrolled = ScrolledWindow::new();
     scrolled.set_policy(PolicyType::Never, PolicyType::Automatic);
     scrolled.set_vexpand(true);
     scrolled.set_child(Some(&queue_listbox));
-    container.append(&scrolled);
+    card_container.append(&scrolled);
+    container.append(&card_container);
 
     // === Empty placeholder ===
     let empty_label = Label::new(Some("Queue is empty\n\nLoad a file, configure settings,\nthen click \"Add to Queue\""));
@@ -48,15 +57,16 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     empty_label.set_justify(gtk4::Justification::Center);
     container.append(&empty_label);
 
-    // Initially show empty label, hide scrolled
-    scrolled.set_visible(false);
+    // Initially show empty state
+    card_container.set_visible(false);
     empty_label.set_visible(true);
 
-    // === Bottom buttons ===
+    // Separator between list and bottom buttons (hidden when queue has items)
     let separator_bottom = Separator::new(Orientation::Horizontal);
     separator_bottom.set_margin_top(8);
     container.append(&separator_bottom);
 
+    // === Bottom buttons ===
     let bottom_box = GtkBox::new(Orientation::Horizontal, 8);
     bottom_box.set_margin_top(8);
 
@@ -79,8 +89,10 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         let queue_entries = queue_entries.clone();
         let queue_listbox = queue_listbox.clone();
         let queue_processing = queue_processing.clone();
-        let scrolled = scrolled.clone();
+        let card_container = card_container.clone();
         let empty_label = empty_label.clone();
+        let separator_top = separator_top.clone();
+        let separator_bottom = separator_bottom.clone();
         let clear_button = clear_button.clone();
         let process_queue_button = process_queue_button.clone();
 
@@ -97,10 +109,16 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
             let is_empty = entries.is_empty();
             let is_processing = queue_processing.get();
 
-            scrolled.set_visible(!is_empty);
+            // Show card when has items, empty label when empty
+            card_container.set_visible(!is_empty);
             empty_label.set_visible(is_empty);
+            // Hide separators when queue has items (card provides visual separation)
+            separator_top.set_visible(is_empty);
+            separator_bottom.set_visible(is_empty);
+
             clear_button.set_sensitive(!is_empty && !is_processing);
-            process_queue_button.set_sensitive(!is_empty && !is_processing);
+            // Process Queue / Cancel Queue button: enabled when has items OR when processing (to allow cancel)
+            process_queue_button.set_sensitive(!is_empty);
 
             for (i, entry) in entries.iter().enumerate() {
                 let row = ListBoxRow::new();
@@ -180,6 +198,34 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         *refresh.borrow_mut() = Some(refresh_fn.clone());
         refresh_fn
     };
+
+    // === Click on queue row → restore snapshot to main UI (preview) ===
+    {
+        let app_instance = app_instance.clone();
+        let queue_entries = queue_entries.clone();
+        let queue_processing = queue_processing.clone();
+
+        queue_listbox.connect_row_activated(move |_, row| {
+            // Don't allow preview during processing
+            if queue_processing.get() {
+                return;
+            }
+
+            let idx = row.index() as usize;
+            let entries = queue_entries.borrow();
+            if idx >= entries.len() {
+                return;
+            }
+
+            // Restore snapshot to app state
+            let snapshot = entries[idx].state_snapshot.clone();
+            drop(entries);
+
+            let app_ref = app_instance.borrow();
+            *app_ref.state.borrow_mut() = snapshot;
+            app_ref.restore_ui_from_state();
+        });
+    }
 
     // === Add to Queue handler ===
     {
@@ -282,6 +328,11 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 btn.add_css_class("suggested-action");
                 add_button.set_sensitive(true);
                 clear_button.set_sensitive(true);
+                // Re-enable remove file button in main UI
+                {
+                    let app_ref = app_instance.borrow();
+                    app_ref.clear_button_bottom.set_sensitive(true);
+                }
                 refresh_queue_list();
                 return;
             }
@@ -294,6 +345,12 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
             btn.add_css_class("destructive-action");
             add_button.set_sensitive(false);
             clear_button.set_sensitive(false);
+
+            // Disable remove file button in main UI during queue processing
+            {
+                let app_ref = app_instance.borrow();
+                app_ref.clear_button_bottom.set_sensitive(false);
+            }
 
             // Reset all non-completed/failed to pending
             {
@@ -348,6 +405,12 @@ fn process_next_in_queue(
         clear_button.set_sensitive(true);
         refresh_queue_list();
 
+        // Re-enable remove file button in main UI
+        {
+            let app_ref = app_instance.borrow();
+            app_ref.clear_button_bottom.set_sensitive(true);
+        }
+
         // Show summary toast
         let entries = queue_entries.borrow();
         let completed = entries.iter().filter(|e| e.status == QueueStatus::Completed).count();
@@ -382,10 +445,11 @@ fn process_next_in_queue(
         *app_ref.state.borrow_mut() = snapshot;
     }
 
-    // Restore UI
+    // Restore UI and disable remove file button
     {
         let app_ref = app_instance.borrow();
         app_ref.restore_ui_from_state();
+        app_ref.clear_button_bottom.set_sensitive(false);
     }
 
     // Start processing
