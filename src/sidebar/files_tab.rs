@@ -2,30 +2,17 @@
 use gtk4::prelude::*;
 use gtk4::{
     Box as GtkBox, Orientation, Label, ScrolledWindow, PolicyType,
-    ListBox, Frame, Button, Separator, TreeStore
+    ListBox, Frame, Button, TreeStore
 };
-use libadwaita as adw;
-use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::path::PathBuf;
 
 use crate::app::MkvProcessorApp;
 use crate::sidebar::components::{create_file_browser, BookmarkManager, create_bookmark_row, file_browser::load_directory};
 use crate::app::config::ConfigManager;
 
-struct FilesTabState {
-    current_path: Rc<RefCell<PathBuf>>,
-    bookmark_manager: Rc<BookmarkManager>,
-}
-
 pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     let main_container = GtkBox::new(Orientation::Vertical, 0);
-    // Shared state
-    let current_path = Rc::new(RefCell::new(
-        dirs::video_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")))
-    ));
-    let bookmark_manager = Rc::new(BookmarkManager::new());
     main_container.set_spacing(1); // Minimal spacing between sections
 
     // 1. FILE BROWSER SECTION (60% of space)
@@ -158,33 +145,8 @@ fn create_browser_header() -> (GtkBox, Label, Button) {  // Dodaj Button u povra
     (header_box, breadcrumb_label, refresh_button)  // Vrati sve troje
 }
 
-fn create_section_header(title: &str, has_action: bool) -> GtkBox {
-    let header_box = GtkBox::new(Orientation::Horizontal, 8);
-    header_box.set_margin_top(6);
-    header_box.set_margin_bottom(6);
-    header_box.set_margin_start(8);
-    header_box.set_margin_end(8);
-
-    let title_label = Label::new(Some(title));
-    title_label.set_halign(gtk4::Align::Start);
-    title_label.set_hexpand(true);
-    title_label.add_css_class("heading");
-
-    header_box.append(&title_label);
-
-    if has_action {
-        let action_btn = Button::from_icon_name("list-add-symbolic");
-        action_btn.set_tooltip_text(Some("Add bookmark"));
-        action_btn.add_css_class("flat");
-        action_btn.add_css_class("circular");
-        header_box.append(&action_btn);
-    }
-
-    header_box
-}
-
 fn create_bookmarks_section(
-    app_instance: Rc<RefCell<MkvProcessorApp>>,
+    _app_instance: Rc<RefCell<MkvProcessorApp>>,
     current_path: Rc<RefCell<std::path::PathBuf>>,
     tree_store: TreeStore,
     update_breadcrumb: Rc<dyn Fn()>
@@ -230,7 +192,7 @@ fn create_bookmarks_section(
             refresh_bookmarks_section(&listbox_for_refresh, &bookmark_manager_for_refresh,
                                     current_path_for_refresh.clone(), tree_store_for_refresh.clone(),
                                     update_breadcrumb_for_refresh.clone());
-        }) as Rc<dyn Fn()>);;
+        }) as Rc<dyn Fn()>);
 
         let row = create_bookmark_row(&name, &path, manager_clone, nav_callback, refresh_callback);
         listbox.append(&row);

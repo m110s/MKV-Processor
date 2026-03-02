@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{
     Box as GtkBox, Orientation, Label, ScrolledWindow, PolicyType,
-    Separator, Image, Frame, glib
+    Separator, Image
 };
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -519,6 +519,7 @@ fn create_no_file_state() -> GtkBox {
     placeholder_box
 }
 
+#[allow(dead_code)]
 fn create_output_placeholder() -> GtkBox {
     let placeholder_box = GtkBox::new(Orientation::Vertical, 12);
     placeholder_box.set_vexpand(true);
@@ -604,7 +605,8 @@ fn get_current_filename(app_instance: &Rc<RefCell<MkvProcessorApp>>) -> String {
     "No file loaded".to_string()
 }
 
-fn get_output_filename(app_instance: &Rc<RefCell<MkvProcessorApp>>) -> String {
+#[allow(dead_code)]
+fn get_output_filename(_app_instance: &Rc<RefCell<MkvProcessorApp>>) -> String {
     // TODO: Implement based on output file path when available
     "Output file will appear here".to_string()
 }
@@ -654,6 +656,7 @@ fn calculate_bitrate(file_size: u64, duration_seconds: f64) -> f64 {
     (file_size as f64 * 8.0) / (duration_seconds * 1_000_000.0)
 }
 // Global refresh function that can be called when state changes
+#[allow(dead_code)]
 pub fn refresh_info_tab_content(
     main_container: &GtkBox,
     app_instance: Rc<RefCell<MkvProcessorApp>>
@@ -672,6 +675,7 @@ pub fn refresh_info_tab_content(
 
 }
 // Global refresh function that can be called from other modules
+#[allow(dead_code)]
 pub fn refresh_info_tab_if_needed() {
     println!("🔄 REFRESH: Attempting to refresh info tab");
     println!("🔄 REFRESH: This function is being called successfully!");
@@ -784,7 +788,7 @@ fn get_filename_from_state(state_ref: &crate::models::AppState) -> String {
     }
 }
 
-fn create_file_properties_section_from_state(state: &crate::models::AppState) -> gtk4::Box {
+fn create_file_properties_section_from_state(_state: &crate::models::AppState) -> gtk4::Box {
     // Copy logic from existing create_file_properties_section but use state directly
     let section_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     // Add duration, container info etc.

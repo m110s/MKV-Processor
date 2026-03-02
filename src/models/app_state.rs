@@ -34,6 +34,7 @@ pub struct AppState {
     pub external_audio_quality: String,
     pub external_audio_format: String,
     pub external_audio_delay: i32,
+    #[allow(dead_code)]
     pub extract_mode: bool, // Da li je extract mode aktivan
     pub clipboard_file_path: Option<String>,
     pub clipboard_operation: ClipboardOperation, // Copy ili Cut

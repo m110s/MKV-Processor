@@ -1,12 +1,10 @@
 // sidebar/components/bookmarks.rs
 use gtk4::prelude::*;
-use gtk4::{ListBox, Button, Label, Box as GtkBox, Orientation, Align};
-use gtk4::glib;
+use gtk4::{ListBox, Button};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::collections::HashMap;
 
 pub struct BookmarkManager {
     bookmarks: RefCell<Vec<(String, String)>>, // name -> path
@@ -63,6 +61,7 @@ impl BookmarkManager {
             .collect()
     }
 
+    #[allow(dead_code)]
     pub fn has_bookmark(&self, path: &str) -> bool {
         self.bookmarks.borrow().iter().any(|(_, p)| p == path)
     }
@@ -90,6 +89,7 @@ impl BookmarkManager {
         }
     }
     // ⭐ NOVA METODA: Move bookmark to end
+    #[allow(dead_code)]
     pub fn move_to_end(&self, bookmark_name: &str) {
         let mut bookmarks = self.bookmarks.borrow_mut();
         if let Some(dragged_idx) = bookmarks.iter().position(|(name, _)| name == bookmark_name) {
@@ -116,7 +116,7 @@ impl BookmarkManager {
                 target_idx + 1  // Ako je dragged bio posle target-a, dodaj +1
             };
             
-            bookmarks.insert(insert_idx, dragged_item);;
+            bookmarks.insert(insert_idx, dragged_item);
         }
     }
 }
@@ -135,7 +135,7 @@ pub fn create_bookmark_row(
     on_refresh: Option<Rc<dyn Fn()>> 
 ) -> adw::ActionRow {
     let row = adw::ActionRow::new();
-    let row_for_removal = row.clone();
+    let _row_for_removal = row.clone();
     
     // ⭐ NOVI PRISTUP: Kreiraj glavni container koji drži content + dugme
     let main_container = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
@@ -221,7 +221,7 @@ pub fn create_bookmark_row(
     let bookmark_manager_for_drop = bookmark_manager.clone();
     
     let on_refresh_for_drop = on_refresh.clone();
-    drop_target.connect_drop(move |drop_target, value, x, y| {
+    drop_target.connect_drop(move |drop_target, value, _x, y| {
         if let Ok(dragged_name) = value.get::<String>() {
             if dragged_name != bookmark_name_for_drop {
                 // ⭐ Check if drop is in bottom half of the row
@@ -270,6 +270,7 @@ pub fn create_bookmark_row(
     row
 }
 
+#[allow(dead_code)]
 pub fn populate_bookmarks_listbox(
     listbox: &ListBox,
     bookmark_manager: Rc<BookmarkManager>,
@@ -295,6 +296,7 @@ pub fn populate_bookmarks_listbox(
     }
 }
 
+#[allow(dead_code)]
 pub fn add_bookmark_to_listbox(
     listbox: &ListBox,
     bookmark_manager: Rc<BookmarkManager>,

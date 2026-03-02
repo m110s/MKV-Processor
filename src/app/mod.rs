@@ -8,4 +8,3 @@ pub mod dialogs;
 pub mod handlers;
 
 pub use application::MkvProcessorApp;
-use crate::sidebar;

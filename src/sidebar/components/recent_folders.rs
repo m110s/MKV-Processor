@@ -1,7 +1,7 @@
 // sidebar/components/recent_folders.rs
 use gtk4::prelude::*;
 use gtk4::{
-    ListBox, Box as GtkBox, Orientation, Label,
+    ListBox, Label,
     ScrolledWindow, PolicyType
 };
 use libadwaita as adw;

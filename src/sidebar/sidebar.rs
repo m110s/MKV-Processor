@@ -2,7 +2,6 @@
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Orientation, Label, gio};
 use libadwaita as adw;
-use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -121,6 +120,7 @@ fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
 }
 
 // Helper funkcija za dodavanje info reda
+#[allow(dead_code)]
 fn add_info_row(container: &GtkBox, label: &str, value: &str) {
     let row = GtkBox::new(Orientation::Horizontal, 12);
 
@@ -140,6 +140,7 @@ fn add_info_row(container: &GtkBox, label: &str, value: &str) {
 }
 
 // Helper funkcija za formatiranje trajanja
+#[allow(dead_code)]
 fn format_duration(seconds: Option<f64>) -> String {
     match seconds {
         Some(s) => {

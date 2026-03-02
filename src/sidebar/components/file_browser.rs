@@ -5,7 +5,7 @@ use gtk4::{
     ScrolledWindow, PolicyType,
     TreeView, TreeStore, TreeViewColumn,
     CellRendererText, CellRendererPixbuf, glib,
-    Label, PopoverMenu, TreeSelection, MenuButton, pango
+    Label, PopoverMenu
 };
 use gtk4::{DragSource, gdk, gio};
 use std::cell::RefCell;
@@ -15,7 +15,6 @@ use std::fs;
 use crate::app::{MkvProcessorApp, config::ConfigManager};
 use crate::models::app_state::ClipboardOperation;
 use libadwaita as adw;
-use adw::{MessageDialog, ResponseAppearance};
 
 
     pub fn create_file_context_menu() -> PopoverMenu {
@@ -109,7 +108,7 @@ use adw::{MessageDialog, ResponseAppearance};
             let path_value = model.get_value(&iter, 2);
             let name_value = model.get_value(&iter, 1);
             if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
-                if let Ok(mut app_ref) = app_clone.try_borrow_mut() {
+                if let Ok(app_ref) = app_clone.try_borrow_mut() {
                     if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                         state_ref.clipboard_file_path = Some(file_path.clone());
                         state_ref.clipboard_operation = ClipboardOperation::Copy;
@@ -134,7 +133,7 @@ use adw::{MessageDialog, ResponseAppearance};
                 if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
 
                     // Zapamti cut operaciju - NE BRIŠI ODMAH
-                    if let Ok(mut app_ref) = app_clone_cut.try_borrow_mut() {
+                    if let Ok(app_ref) = app_clone_cut.try_borrow_mut() {
                         if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                             state_ref.clipboard_file_path = Some(file_path.clone());
                             state_ref.clipboard_operation = ClipboardOperation::Cut;
@@ -416,7 +415,7 @@ use adw::{MessageDialog, ResponseAppearance};
     tree_view.set_has_tooltip(true);
 
     // Postavi tooltip callback
-    tree_view.connect_query_tooltip(move |tree, x, y, keyboard_mode, tooltip| {
+    tree_view.connect_query_tooltip(move |tree, x, y, _keyboard_mode, tooltip| {
         if let Some((Some(path), ..)) = tree.path_at_pos(x, y) {
             if let Some(model) = tree.model() {
                 if let Some(iter) = model.iter(&path) {
@@ -502,7 +501,7 @@ use adw::{MessageDialog, ResponseAppearance};
                     let path_value = model.get_value(&iter, 2);
                     let name_value = model.get_value(&iter, 1);
                     if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
-                        if let Ok(mut app_ref) = app_clone_key.try_borrow_mut() {
+                        if let Ok(app_ref) = app_clone_key.try_borrow_mut() {
                             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                                 state_ref.clipboard_file_path = Some(file_path.clone());
                                 state_ref.clipboard_operation = ClipboardOperation::Copy;
@@ -540,7 +539,7 @@ use adw::{MessageDialog, ResponseAppearance};
                     let path_value = model.get_value(&iter, 2);
                     let name_value = model.get_value(&iter, 1);
                     if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
-                        if let Ok(mut app_ref) = app_clone_key.try_borrow_mut() {
+                        if let Ok(app_ref) = app_clone_key.try_borrow_mut() {
                             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                                 state_ref.clipboard_file_path = Some(file_path.clone());
                                 state_ref.clipboard_operation = ClipboardOperation::Cut;

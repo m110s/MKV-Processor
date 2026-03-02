@@ -274,7 +274,7 @@ where
     
     // Reorder stream-ova u display order
     if let Ok(mut state_ref) = state.try_borrow_mut() {
-        let old_order = state_ref.streams_display_order.clone();
+        let _old_order = state_ref.streams_display_order.clone();
         state_ref.move_stream_in_display_order(dragged_idx, target_idx);
         
         // println!("🔄 Stream order promenjen:");
