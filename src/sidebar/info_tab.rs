@@ -3,8 +3,6 @@ use gtk4::{
     Box as GtkBox, Orientation, Label, ScrolledWindow, PolicyType,
     Separator, Image
 };
-use libadwaita as adw;
-use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -298,11 +296,26 @@ fn create_file_properties_section(state: &crate::models::app_state::AppState) ->
     section_box
 }
 
-fn create_property_row(label: &str, value: &str) -> adw::ActionRow {
-    let row = adw::ActionRow::new();
-    row.set_title(label);
-    row.set_subtitle(value);
-    row
+fn create_property_row(label: &str, value: &str) -> GtkBox {
+    let row_box = GtkBox::new(Orientation::Horizontal, 8);
+    row_box.set_margin_start(12);
+    row_box.set_margin_end(12);
+    row_box.set_margin_top(4);
+    row_box.set_margin_bottom(4);
+
+    let label_widget = Label::new(Some(label));
+    label_widget.add_css_class("dim-label");
+    label_widget.set_halign(gtk4::Align::Start);
+    label_widget.set_width_chars(10);
+
+    let value_widget = Label::new(Some(value));
+    value_widget.set_halign(gtk4::Align::Start);
+    value_widget.set_hexpand(true);
+    value_widget.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+
+    row_box.append(&label_widget);
+    row_box.append(&value_widget);
+    row_box
 }
 
 // ========== DETAILED STREAMS SECTION ==========
@@ -379,38 +392,45 @@ fn create_stream_type_section(title: &str, streams: &[&Stream], accent_class: &s
     section_box
 }
 
-fn create_stream_row(stream: &Stream) -> adw::ActionRow {
-    let row = adw::ActionRow::new();
-    // Title: Stream index + type
+fn create_stream_row(stream: &Stream) -> GtkBox {
+    let row_box = GtkBox::new(Orientation::Vertical, 2);
+    row_box.set_margin_start(12);
+    row_box.set_margin_end(12);
+    row_box.set_margin_top(6);
+    row_box.set_margin_bottom(6);
+
+    // Title row with optional checkmark
+    let title_row = GtkBox::new(Orientation::Horizontal, 8);
     let title = format!("Stream {} ({})", stream.index, format_stream_type(&stream.stream_type));
-    row.set_title(&title);
+    let title_label = Label::new(Some(&title));
+    title_label.set_halign(gtk4::Align::Start);
+    title_label.set_hexpand(true);
+    title_label.add_css_class("heading");
+    title_label.add_css_class("caption");
+    title_row.append(&title_label);
+
+    if stream.selected {
+        let checkmark = Image::from_icon_name("object-select-symbolic");
+        checkmark.add_css_class("accent");
+        title_row.append(&checkmark);
+    }
+    row_box.append(&title_row);
 
     // Subtitle: codec, language, title, flags
     let mut subtitle_parts = Vec::new();
 
-    // Video: codec + resolution + frame rate + bitrate + duration (svaki u novom redu)
     if stream.stream_type == "video" {
         let mut video_lines = Vec::new();
-
-        // Codec
         video_lines.push(format!("Codec: {}", stream.codec));
-
-        // Resolution
         if let (Some(width), Some(height)) = (stream.width, stream.height) {
             video_lines.push(format!("Resolution: {}x{}", width, height));
         }
-
-        // Frame rate
         if let Some(ref fps) = stream.frame_rate {
             video_lines.push(format!("Frames: {}", fps));
         }
-
-        // Bitrate
         if let Some(ref bitrate) = stream.bitrate {
             video_lines.push(format!("Bitrate: {}", bitrate));
         }
-
-        // Duration
         if let Some(duration) = stream.duration {
             let hours = (duration / 3600.0) as u32;
             let minutes = ((duration % 3600.0) / 60.0) as u32;
@@ -421,76 +441,51 @@ fn create_stream_row(stream: &Stream) -> adw::ActionRow {
                 video_lines.push(format!("Duration: {:02}:{:02}", minutes, secs));
             }
         }
-
         subtitle_parts.push(video_lines.join("\n"));
     } else if stream.stream_type == "audio" {
-        // Audio: codec + channels + sample rate + bitrate (svaki u novom redu)
         let mut audio_lines = Vec::new();
-
-        // Codec
         audio_lines.push(format!("Codec: {}", stream.codec));
-
-        // Channels
         if let Some(ref channels) = stream.channels {
             audio_lines.push(format!("Channels: {} ch", channels));
         }
-
-        // Sample rate
         if let Some(ref sample_rate) = stream.sample_rate {
             audio_lines.push(format!("Sample rate: {}", sample_rate));
         }
-
-        // Bitrate
         if let Some(ref bitrate) = stream.bitrate {
             audio_lines.push(format!("Bitrate: {}", bitrate));
         }
-
         subtitle_parts.push(audio_lines.join("\n"));
     } else {
-        // Subtitle i ostali - samo codec
         subtitle_parts.push(format!("Codec: {}", stream.codec));
     }
 
-    // Language, title i flags u novom redu
     let mut additional_info = Vec::new();
-
-    // Language
     if let Some(ref lang) = stream.language {
         additional_info.push(format_language(lang));
     }
-
-    // Custom title
     if let Some(ref title) = stream.title {
         if !title.is_empty() && title != "Untitled" {
             additional_info.push(format!("\"{}\"", title));
         }
     }
-
-    // Flags
     let mut flags = Vec::new();
     if stream.is_default { flags.push("default"); }
     if stream.is_forced { flags.push("forced"); }
     if !flags.is_empty() {
         additional_info.push(format!("({})", flags.join(", ")));
     }
-
-    // Dodaj additional_info kao novi red ako postoji
     if !additional_info.is_empty() {
         subtitle_parts.push(additional_info.join(", "));
     }
 
-    // Spoji glavne delove sa \n (svaki deo u novom redu)
     let subtitle = subtitle_parts.join("\n");
-    row.set_subtitle(&subtitle);
+    let subtitle_label = Label::new(Some(&subtitle));
+    subtitle_label.set_halign(gtk4::Align::Start);
+    subtitle_label.add_css_class("dim-label");
+    subtitle_label.add_css_class("caption");
+    row_box.append(&subtitle_label);
 
-    // Add selection indicator (checkmark icon)
-    if stream.selected {
-        let checkmark = Image::from_icon_name("object-select-symbolic");
-        checkmark.add_css_class("accent");
-        row.add_suffix(&checkmark);
-    }
-
-    row
+    row_box
 }
 
 // ========== PLACEHOLDER STATES ==========

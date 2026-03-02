@@ -100,7 +100,8 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         let refresh_clone = refresh.clone();
 
         let refresh_fn = Rc::new(move || {
-            // Clear listbox
+            // Clear listbox — unselect first to avoid focus-grab crash on tab switch
+            queue_listbox.unselect_all();
             while let Some(child) = queue_listbox.first_child() {
                 queue_listbox.remove(&child);
             }
@@ -122,6 +123,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
 
             for (i, entry) in entries.iter().enumerate() {
                 let row = ListBoxRow::new();
+                row.set_focusable(false);
                 let row_box = GtkBox::new(Orientation::Horizontal, 8);
                 row_box.set_margin_start(8);
                 row_box.set_margin_end(8);
