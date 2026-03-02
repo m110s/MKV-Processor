@@ -1,0 +1,25 @@
+use libadwaita as adw;
+use libadwaita::prelude::*;
+
+mod app;
+mod models;
+mod processing;
+mod sidebar;
+mod ui;
+mod utils;
+
+use app::MkvProcessorApp;
+
+fn main() -> libadwaita::glib::ExitCode {
+    adw::init().expect("Adwaita initialization failed");
+
+    let app = adw::Application::builder()
+        .application_id("com.example.MkvProcessor")
+        .build();
+
+    app.connect_activate(|app| {
+        let _app_instance = MkvProcessorApp::new(app);
+    });
+
+    app.run()
+}

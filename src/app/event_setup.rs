@@ -1,0 +1,199 @@
+use gtk4::prelude::*;
+use gtk4::{gio, glib};
+use libadwaita as adw;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::app::{MkvProcessorApp, config::ConfigManager, dialogs::{show_about_dialog, show_config_dialog}};
+use crate::app::handlers::*;
+use crate::ui::drag_drop::*;
+use crate::ui::recent_files::create_recent_files_popover;
+
+pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    setup_clear_button_handler(app_instance.clone(), app_instance.borrow().clear_button_bottom.clone());
+    setup_radio_button_handlers(app_instance.clone());
+    
+    // Setup SRT file button handler
+    setup_srt_file_button_handler(app_instance.clone(), app_instance.borrow().srt_file_button.clone());
+    
+    // NOVO: Setup External Audio handlers
+    setup_external_audio_file_button_handler(app_instance.clone(), app_instance.borrow().external_audio_file_button.clone());
+    setup_external_audio_combo_handlers(app_instance.clone());
+    setup_external_audio_delay_handler(app_instance.clone(), app_instance.borrow().external_audio_delay_input.clone());
+    setup_external_audio_disposition_handlers(
+        app_instance.clone(), 
+        app_instance.borrow().external_audio_default_check.clone(), 
+        app_instance.borrow().external_audio_forced_check.clone()
+    );
+    
+    // NOVO: Setup Extract button handler
+    setup_extract_button_handler(app_instance.clone(), app_instance.borrow().extract_button.clone());
+    
+    setup_encoding_combo_handler(app_instance.clone(), app_instance.borrow().encoding_combo.clone());
+    setup_language_combo_handler(app_instance.clone(), app_instance.borrow().language_combo.clone());
+    setup_disposition_handlers(
+        app_instance.clone(), 
+        app_instance.borrow().srt_default_check.clone(), 
+        app_instance.borrow().srt_forced_check.clone()
+    );
+    setup_process_button_handler(app_instance.clone(), app_instance.borrow().process_button.clone());
+    
+    // Setup title handlers
+    setup_title_handlers(app_instance.clone());
+    
+    // Setup recent files popover
+    setup_recent_files_popover(app_instance.clone());
+    
+    // NOVO: Setup SRT recent files popover
+    setup_srt_recent_files_popover(app_instance.clone());
+}
+
+// Title handlers sa TextView
+pub fn setup_title_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    let title_edit_button = app_instance.borrow().title_edit_button.clone();
+    let title_textview = app_instance.borrow().title_textview.clone();
+    
+    // Edit button handler
+    let app_clone_edit = app_instance.clone();
+    title_edit_button.connect_clicked(move |button| {
+        let app_ref = app_clone_edit.borrow();
+        let textview = &app_ref.title_textview;
+        
+        if textview.is_editable() {
+            // Save mode - završi editovanje
+            textview.set_editable(false);
+            textview.set_cursor_visible(false);
+            textview.set_can_focus(false);
+            button.set_icon_name("edit-symbolic");
+            button.set_tooltip_text(Some("Edit title"));
+            
+            // Sačuvaj title direktno iz textview-a
+            let title_text = app_ref.extract_title_from_textview();
+            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
+                state_ref.mkv_title = title_text.clone();
+                state_ref.mkv_title_custom = true;
+                println!("💾 Custom title saved: {}", state_ref.mkv_title);
+            }
+        } else {
+            // Edit mode - omogući editovanje
+            textview.set_can_focus(true);
+            textview.set_editable(true);
+            textview.set_cursor_visible(true);
+            textview.grab_focus();
+            
+            // Selektuj ceo tekst
+            let buffer = textview.buffer();
+            let start_iter = buffer.start_iter();
+            let end_iter = buffer.end_iter();
+            buffer.select_range(&start_iter, &end_iter);
+            
+            button.set_icon_name("checkmark-symbolic");
+            button.set_tooltip_text(Some("Save title"));
+            
+            println!("✏️ Title edit mode activated");
+        }
+    });
+    
+    // Buffer text change handler (za real-time update)
+    let app_clone_text = app_instance.clone();
+    let buffer = title_textview.buffer();
+    buffer.connect_changed(move |buffer| {
+        if let Ok(app_ref) = app_clone_text.try_borrow() {
+            if app_ref.title_textview.is_editable() {
+                // Ažuriraj state direktno sa buffer tekstom
+                if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
+                    let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+                    state_ref.mkv_title = text.to_string();
+                }
+            }
+        }
+    });
+    
+    // Key press handler za Enter (završi editovanje)
+    let app_clone_key = app_instance.clone();
+    let key_controller = gtk4::EventControllerKey::new();
+    key_controller.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk4::gdk::Key::Return || key == gtk4::gdk::Key::KP_Enter {
+            let app_ref = app_clone_key.borrow();
+            if app_ref.title_textview.is_editable() {
+                // Simuliraj click na edit button da završi editovanje
+                app_ref.title_edit_button.emit_clicked();
+                return glib::Propagation::Stop;
+            }
+        }
+        glib::Propagation::Proceed
+    });
+    title_textview.add_controller(key_controller);
+}
+
+fn setup_recent_files_popover(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    let recent_button = app_instance.borrow().recent_button.clone();
+    let popover = create_recent_files_popover(app_instance);
+    recent_button.set_popover(Some(&popover));
+}
+
+// NOVA FUNKCIJA: Setup SRT recent files popover
+fn setup_srt_recent_files_popover(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    let srt_recent_button = app_instance.borrow().srt_recent_button.clone();
+    let popover = crate::ui::recent_files::create_srt_recent_files_popover(app_instance);
+    srt_recent_button.set_popover(Some(&popover));
+}
+
+pub fn setup_all_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    // Setup main drag & drop on drag_drop_page
+    setup_main_drag_and_drop(app_instance.clone(), app_instance.borrow().drag_drop_page.clone());
+    
+    // Setup file section drag & drop (for replacing video file)
+    let file_section = app_instance.borrow().file_section.clone();
+    setup_file_section_drag_and_drop(app_instance.clone(), file_section);
+    
+    // Setup SRT drag & drop
+    let srt_file_box = app_instance.borrow().srt_file_box.clone();
+    setup_srt_drag_and_drop(app_instance.clone(), srt_file_box);
+    
+    // NOVO: Setup External Audio drag & drop
+    let audio_file_box = app_instance.borrow().external_audio_file_box.clone();
+    setup_audio_drag_and_drop(app_instance.clone(), audio_file_box);
+}
+
+pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw::Application) {
+    // Settings action
+    let settings_action = gio::SimpleAction::new("settings", None);
+    let app_clone_settings = app_instance.clone();
+    settings_action.connect_activate(move |_, _| {
+        show_config_dialog(app_clone_settings.clone());
+    });
+    app.add_action(&settings_action);
+    
+    // About action
+    let about_action = gio::SimpleAction::new("about", None);
+    let app_clone_about = app_instance.clone();
+    about_action.connect_activate(move |_, _| {
+        show_about_dialog(app_clone_about.clone());
+    });
+    app.add_action(&about_action);
+}
+
+pub fn setup_window_size_tracking(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    let window = app_instance.borrow().window.clone();
+    
+    window.connect_default_width_notify(|window| {
+        let width = window.default_width();
+        let height = window.default_height();
+        ConfigManager::save_window_size(width, height);
+    });
+    
+    window.connect_default_height_notify(|window| {
+        let width = window.default_width();
+        let height = window.default_height();
+        ConfigManager::save_window_size(width, height);
+    });
+    
+    window.connect_close_request(|window| {
+        let width = window.default_width();
+        let height = window.default_height();
+        ConfigManager::save_window_size(width, height);
+        println!("👋 Window closing - dimensions saved");
+        glib::Propagation::Proceed
+    });
+}

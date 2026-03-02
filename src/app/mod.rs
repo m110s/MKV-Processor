@@ -1,0 +1,11 @@
+pub mod application;
+pub mod ui_creation;
+pub mod event_setup;
+pub mod file_operations;
+pub mod processing_control;
+pub mod config;
+pub mod dialogs;
+pub mod handlers;
+
+pub use application::MkvProcessorApp;
+use crate::sidebar;

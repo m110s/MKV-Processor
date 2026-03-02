@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MKV Processor
+Comment=Process MKV files and add subtitles
+Exec=mkv-processor
+Icon=com.example.MkvProcessor
+Categories=AudioVideo;Video;
+MimeType=video/x-matroska;video/mkv;
+StartupNotify=true
+StartupWMClass=com.example.mkv-processor
+Terminal=false
