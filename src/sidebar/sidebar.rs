@@ -1,7 +1,6 @@
 // sidebar/sidebar.rs - Implementacija sa ViewSwitcher tabovima
 use gtk4::prelude::*;
-use gtk4::{Button, Box as GtkBox, Orientation, Label, gio};
-use gtk4::{Frame, ScrolledWindow, PolicyType, ListBox, Separator};
+use gtk4::{Box as GtkBox, Orientation, Label, gio};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
@@ -60,13 +59,12 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Naviga
         "document-properties-symbolic"
     );
 
-    // Create History tab
-    let history_tab = create_history_tab(app_instance.clone());
+    // Create Queue tab
+    let queue_tab = create_queue_tab(app_instance.clone());
     view_stack.add_titled_with_icon(
-        &history_tab,
-        Some("history"),
-        "History",
-       // "document-open-recent-symbolic"
+        &queue_tab,
+        Some("queue"),
+        "Queue",
         "view-dual-symbolic"
     );
 
@@ -117,38 +115,9 @@ fn create_info_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     crate::sidebar::info_tab::create_info_tab(app_instance)
 }
 
-// History tab - prikazuje istoriju procesiranih fajlova
-fn create_history_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
-    let container = GtkBox::new(Orientation::Vertical, 12);
-    container.set_margin_start(12);
-    container.set_margin_end(12);
-    container.set_margin_top(12);
-    container.set_margin_bottom(12);
-
-    let label = Label::new(Some("📜 Processing History"));
-    label.add_css_class("title-2");
-    container.append(&label);
-
-    let description = Label::new(Some("Recently processed files"));
-    description.add_css_class("dim-label");
-    container.append(&description);
-
-    // Add separator
-    let separator = gtk4::Separator::new(Orientation::Horizontal);
-    separator.set_margin_top(12);
-    separator.set_margin_bottom(12);
-    container.append(&separator);
-
-    // TODO: Implementirati history funkcionalnost
-    let placeholder = Label::new(Some("Processing history will be here...\n\nWill show:\n• Recently processed files\n• Processing status\n• Output locations\n• Processing time"));
-    placeholder.set_vexpand(true);
-    placeholder.set_valign(gtk4::Align::Center);
-    placeholder.add_css_class("dim-label");
-    container.append(&placeholder);
-
-    let _app = app_instance; // Za buduću upotrebu
-
-    container
+// Queue tab - batch processing queue
+fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
+    crate::sidebar::queue_tab::create_queue_tab(app_instance)
 }
 
 // Helper funkcija za dodavanje info reda

@@ -121,6 +121,93 @@ impl MkvProcessorApp {
         }
     }
 
+    /// Restore central UI from current AppState (used by Queue tab)
+    pub fn restore_ui_from_state(&self) {
+        let state = self.state.borrow();
+
+        // File label
+        if let Some(ref input_file) = state.input_file {
+            let filename = get_filename_from_path(input_file);
+            self.file_label.set_text(&filename);
+            self.file_label.set_tooltip_text(Some(&filename));
+            self.file_label.add_css_class("file-loaded");
+        }
+
+        // Switch to processing page
+        self.main_stack.set_visible_child_name("processing");
+
+        // Clear/process buttons
+        self.clear_button_bottom.set_visible(true);
+        self.clear_button_bottom.set_sensitive(true);
+
+        // Operation radios + section visibility
+        match state.operation.as_str() {
+            "embed_srt" => {
+                self.embed_radio.set_active(true);
+                self.srt_section.set_visible(true);
+                self.advanced_section.set_visible(false);
+            }
+            "advanced" => {
+                self.advanced_radio.set_active(true);
+                self.srt_section.set_visible(false);
+                self.advanced_section.set_visible(true);
+            }
+            _ => {
+                self.remux_radio.set_active(true);
+                self.srt_section.set_visible(false);
+                self.advanced_section.set_visible(false);
+            }
+        }
+
+        // SRT label
+        if let Some(ref srt_file) = state.srt_file {
+            let srt_name = get_filename_from_path(srt_file);
+            self.srt_file_label.set_text(&srt_name);
+            self.srt_file_label.remove_css_class("dim-label");
+            self.srt_file_label.add_css_class("file-loaded");
+        } else {
+            self.srt_file_label.set_text("No SRT file selected");
+            self.srt_file_label.remove_css_class("file-loaded");
+            self.srt_file_label.add_css_class("dim-label");
+        }
+
+        // External audio label
+        if let Some(ref audio_file) = state.external_audio_file {
+            let audio_name = get_filename_from_path(audio_file);
+            self.external_audio_file_label.set_text(&audio_name);
+            self.external_audio_file_label.remove_css_class("dim-label");
+            self.external_audio_file_label.add_css_class("file-loaded");
+        } else {
+            self.external_audio_file_label.set_text("No audio file selected");
+            self.external_audio_file_label.remove_css_class("file-loaded");
+            self.external_audio_file_label.add_css_class("dim-label");
+        }
+
+        // Title
+        self.set_title_in_textview(&state.mkv_title);
+
+        // Streams list
+        let streams = state.streams.clone();
+        drop(state);
+
+        let process_button_clone = self.process_button.clone();
+        let state_for_update = self.state.clone();
+        let update_callback = move || {
+            let state = state_for_update.borrow();
+            let should_enable = state.is_ready_for_processing();
+            process_button_clone.set_sensitive(should_enable);
+        };
+
+        populate_streams_list(&self.streams_listbox, streams, self.state.clone(), update_callback);
+        self.update_process_button();
+
+        // Engine indicator
+        update_engine_indicator_for_app(self);
+
+        // Status
+        self.status_label.set_text("Ready for processing");
+    }
+
     /// Reset SRT state and UI when loading new video
     fn reset_srt_state(&mut self) {
         // Reset SRT state

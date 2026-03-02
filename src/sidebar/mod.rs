@@ -1,7 +1,7 @@
 pub mod sidebar;
 pub mod files_tab;
 pub mod info_tab;
-pub mod history_tab;
+pub mod queue_tab;
 pub mod components;
 
 // Re-export main function for easy import
