@@ -19,6 +19,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     let queue_entries: Rc<RefCell<Vec<QueueEntry>>> = Rc::new(RefCell::new(Vec::new()));
     let queue_processing: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let current_queue_index: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let job_start_time: Rc<Cell<Option<std::time::Instant>>> = Rc::new(Cell::new(None));
 
     // === Add to Queue button ===
     let add_button = Button::with_label("Add to Queue");
@@ -61,6 +62,38 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     card_container.set_visible(false);
     empty_label.set_visible(true);
 
+    // === Summary box (shown after queue processing completes) ===
+    let summary_box = GtkBox::new(Orientation::Vertical, 4);
+    summary_box.add_css_class("card");
+    summary_box.add_css_class("view");
+    summary_box.set_margin_start(5);
+    summary_box.set_margin_end(5);
+    summary_box.set_margin_bottom(8);
+    summary_box.set_margin_top(4);
+
+    let summary_title = Label::new(Some("Summary"));
+    summary_title.add_css_class("heading");
+    summary_title.set_halign(gtk4::Align::Start);
+    summary_title.set_margin_start(10);
+    summary_title.set_margin_top(8);
+    summary_box.append(&summary_title);
+
+    let summary_jobs_label = Label::new(Some(""));
+    summary_jobs_label.set_halign(gtk4::Align::Start);
+    summary_jobs_label.set_margin_start(10);
+    summary_jobs_label.add_css_class("dim-label");
+    summary_box.append(&summary_jobs_label);
+
+    let summary_time_label = Label::new(Some(""));
+    summary_time_label.set_halign(gtk4::Align::Start);
+    summary_time_label.set_margin_start(10);
+    summary_time_label.set_margin_bottom(8);
+    summary_time_label.add_css_class("dim-label");
+    summary_box.append(&summary_time_label);
+
+    summary_box.set_visible(false);
+    container.append(&summary_box);
+
     // Separator between list and bottom buttons (hidden when queue has items)
     let separator_bottom = Separator::new(Orientation::Horizontal);
     separator_bottom.set_margin_top(8);
@@ -95,6 +128,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         let separator_bottom = separator_bottom.clone();
         let clear_button = clear_button.clone();
         let process_queue_button = process_queue_button.clone();
+        let summary_box = summary_box.clone();
 
         let refresh: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let refresh_clone = refresh.clone();
@@ -113,6 +147,10 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
             // Show card when has items, empty label when empty
             card_container.set_visible(!is_empty);
             empty_label.set_visible(is_empty);
+            // Hide summary when queue is empty
+            if is_empty {
+                summary_box.set_visible(false);
+            }
             // Hide separators when queue has items (card provides visual separation)
             separator_top.set_visible(is_empty);
             separator_bottom.set_visible(is_empty);
@@ -159,6 +197,12 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 let subtitle = if entry.status == QueueStatus::Failed {
                     if let Some(err) = &entry.error_message {
                         format!("{} \u{2014} {}", entry.operation_label, err)
+                    } else {
+                        entry.operation_label.clone()
+                    }
+                } else if entry.status == QueueStatus::Completed {
+                    if let Some(time) = &entry.processing_time {
+                        format!("{} \u{2192} {}", entry.operation_label, time)
                     } else {
                         entry.operation_label.clone()
                     }
@@ -276,6 +320,8 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 operation_label,
                 status: QueueStatus::Pending,
                 error_message: None,
+                processing_time: None,
+                processing_duration_secs: None,
             };
 
             drop(state);
@@ -297,9 +343,11 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     {
         let queue_entries = queue_entries.clone();
         let refresh_queue_list = refresh_queue_list.clone();
+        let summary_box = summary_box.clone();
 
         clear_button.connect_clicked(move |_| {
             queue_entries.borrow_mut().clear();
+            summary_box.set_visible(false);
             refresh_queue_list();
         });
     }
@@ -314,6 +362,10 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         let add_button = add_button.clone();
         let process_queue_button_clone = process_queue_button.clone();
         let clear_button = clear_button.clone();
+        let summary_box = summary_box.clone();
+        let summary_jobs_label = summary_jobs_label.clone();
+        let summary_time_label = summary_time_label.clone();
+        let job_start_time = job_start_time.clone();
 
         process_queue_button.connect_clicked(move |btn| {
             if queue_processing.get() {
@@ -349,6 +401,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
             // Start queue processing
             queue_processing.set(true);
             current_queue_index.set(0);
+            summary_box.set_visible(false);
             btn.set_label("Cancel Queue");
             btn.remove_css_class("suggested-action");
             btn.add_css_class("destructive-action");
@@ -381,11 +434,30 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 add_button.clone(),
                 process_queue_button_clone.clone(),
                 clear_button.clone(),
+                job_start_time.clone(),
+                summary_box.clone(),
+                summary_jobs_label.clone(),
+                summary_time_label.clone(),
             );
         });
     }
 
     container
+}
+
+fn format_total_duration(total_secs: f64) -> String {
+    let total = total_secs as u64;
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let seconds = total % 60;
+
+    if hours > 0 {
+        format!("{}h {}m {}s", hours, minutes, seconds)
+    } else if minutes > 0 {
+        format!("{}m {}s", minutes, seconds)
+    } else {
+        format!("{}s", seconds)
+    }
 }
 
 fn process_next_in_queue(
@@ -397,6 +469,10 @@ fn process_next_in_queue(
     add_button: Button,
     process_queue_button: Button,
     clear_button: Button,
+    job_start_time: Rc<Cell<Option<std::time::Instant>>>,
+    summary_box: GtkBox,
+    summary_jobs_label: Label,
+    summary_time_label: Label,
 ) {
     if !queue_processing.get() {
         return;
@@ -421,12 +497,26 @@ fn process_next_in_queue(
             app_ref.clear_button_bottom.set_sensitive(true);
         }
 
-        // Show summary toast
+        // Compute summary
         let entries = queue_entries.borrow();
         let completed = entries.iter().filter(|e| e.status == QueueStatus::Completed).count();
         let failed = entries.iter().filter(|e| e.status == QueueStatus::Failed).count();
+        let total_secs: f64 = entries.iter()
+            .filter_map(|e| e.processing_duration_secs)
+            .sum();
+        let total_jobs = completed + failed;
         drop(entries);
 
+        // Update summary box
+        if failed == 0 {
+            summary_jobs_label.set_text(&format!("Jobs: {}", total_jobs));
+        } else {
+            summary_jobs_label.set_text(&format!("Jobs: {} ({} succeeded, {} failed)", total_jobs, completed, failed));
+        }
+        summary_time_label.set_text(&format!("Total time: {}", format_total_duration(total_secs)));
+        summary_box.set_visible(true);
+
+        // Show summary toast
         let app_ref = app_instance.borrow();
         let msg = if failed == 0 {
             format!("Queue complete: {} files processed", completed)
@@ -462,7 +552,8 @@ fn process_next_in_queue(
         app_ref.clear_button_bottom.set_sensitive(false);
     }
 
-    // Start processing
+    // Start processing — record start time for duration tracking
+    job_start_time.set(Some(std::time::Instant::now()));
     {
         let mut app_ref = app_instance.borrow_mut();
         app_ref.start_processing_with_bash_progress();
@@ -477,6 +568,10 @@ fn process_next_in_queue(
     let add_poll = add_button.clone();
     let process_poll = process_queue_button.clone();
     let clear_poll = clear_button.clone();
+    let job_start_poll = job_start_time.clone();
+    let summary_box_poll = summary_box.clone();
+    let summary_jobs_poll = summary_jobs_label.clone();
+    let summary_time_poll = summary_time_label.clone();
 
     gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
         if !processing_poll.get() {
@@ -492,18 +587,37 @@ fn process_next_in_queue(
         if button_label == "Process file" {
             let idx = index_poll.get();
 
+            // Compute job duration from our own timer
+            let job_duration = job_start_poll.get().map(|t| t.elapsed());
+            let duration_secs = job_duration.map(|d| d.as_secs_f64());
+            let duration_display = job_duration.map(|d| {
+                let total = d.as_secs();
+                let mins = total / 60;
+                let secs = total % 60;
+                if mins > 0 {
+                    format!("{}m {}s", mins, secs)
+                } else {
+                    format!("{}s", secs)
+                }
+            });
+
             {
                 let mut entries = entries_poll.borrow_mut();
                 if idx < entries.len() {
                     if status_text.contains("\u{2705}") {
                         entries[idx].status = QueueStatus::Completed;
                         entries[idx].error_message = None;
+                        entries[idx].processing_time = duration_display;
+                        entries[idx].processing_duration_secs = duration_secs;
                     } else if status_text.contains("\u{274c}") {
                         entries[idx].status = QueueStatus::Failed;
                         let err = status_text.replace("\u{274c}", "").trim().to_string();
                         entries[idx].error_message = Some(err);
+                        entries[idx].processing_duration_secs = duration_secs;
                     } else {
                         entries[idx].status = QueueStatus::Completed;
+                        entries[idx].processing_time = duration_display;
+                        entries[idx].processing_duration_secs = duration_secs;
                     }
                 }
             }
@@ -521,6 +635,10 @@ fn process_next_in_queue(
                 add_poll.clone(),
                 process_poll.clone(),
                 clear_poll.clone(),
+                job_start_poll.clone(),
+                summary_box_poll.clone(),
+                summary_jobs_poll.clone(),
+                summary_time_poll.clone(),
             );
 
             return gtk4::glib::ControlFlow::Break;

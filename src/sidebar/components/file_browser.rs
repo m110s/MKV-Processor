@@ -3,9 +3,7 @@ use gtk4::prelude::*;
 use libadwaita::prelude::*;
 use gtk4::{
     ScrolledWindow, PolicyType,
-    TreeView, TreeStore, TreeViewColumn,
-    CellRendererText, CellRendererPixbuf, glib,
-    Label, PopoverMenu
+    glib, Label, PopoverMenu
 };
 use gtk4::{DragSource, gdk, gio};
 use std::cell::RefCell;
@@ -14,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::fs;
 use crate::app::{MkvProcessorApp, config::ConfigManager};
 use crate::models::app_state::ClipboardOperation;
+use crate::sidebar::components::FileEntry;
 use libadwaita as adw;
 
 
@@ -48,27 +47,26 @@ use libadwaita as adw;
 
     pub fn setup_file_context_actions(
     popover: &PopoverMenu,
-    tree_view: &TreeView,
-    tree_store: &TreeStore,
+    selection_model: &gtk4::SingleSelection,
+    list_store: &gio::ListStore,
     current_path: Rc<RefCell<PathBuf>>,
     app_instance: Rc<RefCell<MkvProcessorApp>>,
 ) {
-    // Kreiraj clone-ove na početku
-    let tree_view_clone = tree_view.clone();
-    let tree_view_clone2 = tree_view.clone();
-    let tree_view_clone3 = tree_view.clone();
-    let tree_view_clone4 = tree_view.clone();
+    let selection_clone = selection_model.clone();
+    let selection_clone2 = selection_model.clone();
+    let selection_clone3 = selection_model.clone();
+    let selection_clone4 = selection_model.clone();
     let app_clone = app_instance.clone();
     let app_clone_paste = app_instance.clone();
     let app_clone_cut = app_instance.clone();
     let app_clone_for_delete = app_instance.clone();
     let app_clone_for_rename = app_instance.clone();
     let current_path_clone = current_path.clone();
-    let tree_store_clone = tree_store.clone();
+    let list_store_clone = list_store.clone();
     let current_path_clone_delete = current_path.clone();
     let current_path_clone_rename = current_path.clone();
-    let tree_store_clone_delete = tree_store.clone();
-    let tree_store_clone_rename = tree_store.clone();
+    let list_store_clone_delete = list_store.clone();
+    let list_store_clone_rename = list_store.clone();
 
     // Kreiraj actions
     let paste_action = gio::SimpleAction::new("paste", None);
@@ -93,7 +91,7 @@ use libadwaita as adw;
                             source_file,
                             &dest_path,
                             &state_ref.clipboard_operation,
-                            tree_store_clone.clone()
+                            list_store_clone.clone()
                         );
                     }
                 }
@@ -101,13 +99,13 @@ use libadwaita as adw;
         }
     });
 
-    // Copy handler - SAMO OVAJ, ukloni duplikat
+    // Copy handler
     copy_action.connect_activate(move |_, _| {
-        let selection = tree_view_clone.selection();
-        if let Some((model, iter)) = selection.selected() {
-            let path_value = model.get_value(&iter, 2);
-            let name_value = model.get_value(&iter, 1);
-            if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
+        let pos = selection_clone.selected();
+        if let Some(item) = selection_clone.model().and_then(|m| m.item(pos)) {
+            if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                let file_path = entry.full_path();
+                let file_name = entry.filename();
                 if let Ok(app_ref) = app_clone.try_borrow_mut() {
                     if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                         state_ref.clipboard_file_path = Some(file_path.clone());
@@ -119,57 +117,52 @@ use libadwaita as adw;
         } else {
             println!("No file selected for copy");
         }
-        // Enable paste posle uspešnog copy
         paste_action_clone1.set_enabled(true);
         println!("Paste enabled after copy");
     });
 
         // Cut handler
         cut_action.connect_activate(move |_, _| {
-            let selection = tree_view_clone2.selection();
-            if let Some((model, iter)) = selection.selected() {
-                let path_value = model.get_value(&iter, 2);
-                let name_value = model.get_value(&iter, 1);
-                if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
-
-                    // Zapamti cut operaciju - NE BRIŠI ODMAH
+            let pos = selection_clone2.selected();
+            if let Some(item) = selection_clone2.model().and_then(|m| m.item(pos)) {
+                if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                    let file_path = entry.full_path();
+                    let file_name = entry.filename();
                     if let Ok(app_ref) = app_clone_cut.try_borrow_mut() {
                         if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                             state_ref.clipboard_file_path = Some(file_path.clone());
                             state_ref.clipboard_operation = ClipboardOperation::Cut;
                         }
                     }
-
                     println!("Cut file: {} ({})", file_name, file_path);
                     println!("File marked for cutting - will be moved on paste");
                 }
             }
-            // Enable paste posle uspešnog cut
             paste_action_clone2.set_enabled(true);
             println!("Paste enabled after cut");
         });
 
         // Rename handler
         rename_action.connect_activate(move |_, _| {
-            let selection = tree_view_clone3.selection();
-            if let Some((model, iter)) = selection.selected() {
-                let path_value = model.get_value(&iter, 2);
-                let name_value = model.get_value(&iter, 1);
-                if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
+            let pos = selection_clone3.selected();
+            if let Some(item) = selection_clone3.model().and_then(|m| m.item(pos)) {
+                if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                    let file_path = entry.full_path();
+                    let file_name = entry.filename();
                     let current_dir = current_path_clone_rename.borrow().clone();
-                    show_rename_dialog(&file_name, &file_path, tree_store_clone_rename.clone(), &current_dir, app_clone_for_rename.clone());
+                    show_rename_dialog(&file_name, &file_path, list_store_clone_rename.clone(), &current_dir, app_clone_for_rename.clone());
                 }
             }
         });
 
         delete_action.connect_activate(move |_, _| {
-            let selection = tree_view_clone4.selection();
-            if let Some((model, iter)) = selection.selected() {
-                let path_value = model.get_value(&iter, 2);
-                let name_value = model.get_value(&iter, 1);
-                if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
+            let pos = selection_clone4.selected();
+            if let Some(item) = selection_clone4.model().and_then(|m| m.item(pos)) {
+                if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                    let file_path = entry.full_path();
+                    let file_name = entry.filename();
                     let current_dir = current_path_clone_delete.borrow().clone();
-                    show_delete_confirmation(&file_name, &file_path, tree_store_clone_delete.clone(), &current_dir, app_clone_for_delete.clone());
+                    show_delete_confirmation(&file_name, &file_path, list_store_clone_delete.clone(), &current_dir, app_clone_for_delete.clone());
                 }
             }
         });
@@ -189,39 +182,33 @@ use libadwaita as adw;
     pub fn create_file_browser(
         app_instance: Rc<RefCell<MkvProcessorApp>>,
         breadcrumb_label: Label
-    ) -> (ScrolledWindow, Rc<RefCell<PathBuf>>, TreeStore, Rc<dyn Fn()>) {
+    ) -> (ScrolledWindow, Rc<RefCell<PathBuf>>, gio::ListStore, Rc<dyn Fn()>) {
     let scroll = ScrolledWindow::new();
     scroll.set_policy(PolicyType::Automatic, PolicyType::Automatic);
     scroll.set_vexpand(true);
 
-    // Create TreeStore for file system
-    let tree_store = TreeStore::new(&[
-        glib::Type::STRING,  // Icon name
-        glib::Type::STRING,  // Filename
-        glib::Type::STRING,  // Full path
-        glib::Type::STRING,  // Size/Type info
-        glib::Type::BOOL,    // Is directory
-    ]);
+    // Create ListStore with FileEntry items
+    let list_store = gio::ListStore::new::<FileEntry>();
 
-    // ⭐ NOVO: Učitaj initial path iz config-a
+    // Load initial path from config
     let initial_path = if let Some(saved_path) = ConfigManager::load_file_browser_initial_path() {
         let saved_pathbuf = PathBuf::from(saved_path);
         if saved_pathbuf.exists() {
-            println!("📂 Using saved initial path: {}", saved_pathbuf.display());
+            println!("Using saved initial path: {}", saved_pathbuf.display());
             saved_pathbuf
         } else {
-            println!("⚠️ Saved path doesn't exist, using fallback");
+            println!("Saved path doesn't exist, using fallback");
             get_fallback_initial_path()
         }
     } else {
-        println!("📂 No saved initial path, using fallback");
+        println!("No saved initial path, using fallback");
         get_fallback_initial_path()
     };
 
     // Track current path
     let current_path = Rc::new(RefCell::new(initial_path.clone()));
 
-    // Kreiraj funkciju za ažuriranje breadcrumb-a
+    // Kreiraj funkciju za azuriranje breadcrumb-a
     let update_breadcrumb = {
         let current_path_clone = current_path.clone();
         let breadcrumb_label_clone = breadcrumb_label.clone();
@@ -231,125 +218,174 @@ use libadwaita as adw;
                 if path.starts_with(&home) {
                     if let Ok(relative) = path.strip_prefix(&home) {
                         if relative.as_os_str().is_empty() {
-                            "🏠 Home".to_string()
+                            "Home".to_string()
                         } else {
-                            format!("🏠 Home › {}", relative.display())
+                            format!("Home > {}", relative.display())
                         }
                     } else {
-                        format!("📁 {}", path.display())
+                        format!("{}", path.display())
                     }
                 } else {
-                    format!("📁 {}", path.display())
+                    format!("{}", path.display())
                 }
             } else {
-                format!("📁 {}", path.display())
+                format!("{}", path.display())
             };
-
             breadcrumb_label_clone.set_text(&display);
             breadcrumb_label_clone.set_tooltip_text(Some(&display));
         }
     };
 
-    // SADA možete kreirati Rc wrapper za update_breadcrumb
     let update_breadcrumb = Rc::new(update_breadcrumb);
 
-    // Create TreeView
-    let tree_view = TreeView::with_model(&tree_store);
-    tree_view.set_headers_visible(false);
-    tree_view.set_enable_search(false);
-    tree_view.add_css_class("navigation-sidebar");
-    tree_view.set_show_expanders(false);
-    tree_view.set_margin_start(8);
-    tree_view.set_margin_end(8);
+    // Create SignalListItemFactory
+    let factory = gtk4::SignalListItemFactory::new();
 
-    // Icon column
-    let icon_renderer = CellRendererPixbuf::new();
-    let icon_column = TreeViewColumn::new();
-    icon_column.pack_start(&icon_renderer, false);
-    icon_column.add_attribute(&icon_renderer, "icon-name", 0);
-    tree_view.append_column(&icon_column);
+    factory.connect_setup(|_, list_item| {
+        let list_item = list_item.downcast_ref::<gtk4::ListItem>().unwrap();
+        let hbox = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        hbox.set_margin_start(0);
+        hbox.set_margin_end(0);
+        hbox.set_margin_top(1);
+        hbox.set_margin_bottom(1);
 
-    // Name column
-    let name_renderer = CellRendererText::new();
-    name_renderer.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        let icon = gtk4::Image::new();
+        icon.set_icon_size(gtk4::IconSize::Normal);
+        hbox.append(&icon);
 
-    name_renderer.set_property("ypad", 6u32);  // Vertikalni padding
-    name_renderer.set_property("xpad", 4u32);  // Horizontalni padding
+        let name_label = Label::new(None);
+        name_label.set_hexpand(true);
+        name_label.set_halign(gtk4::Align::Start);
+        name_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        hbox.append(&name_label);
 
-    let name_column = TreeViewColumn::new();
-    name_column.set_expand(true);
-    name_column.pack_start(&name_renderer, true);
-    name_column.add_attribute(&name_renderer, "text", 1);
-    tree_view.append_column(&name_column);
+        let size_label = Label::new(None);
+        size_label.add_css_class("dim-label");
+        size_label.set_width_chars(7);
+        size_label.set_halign(gtk4::Align::End);
+        hbox.append(&size_label);
 
-    // Size/Info column - BEZ add_css_class
-    let info_renderer = CellRendererText::new();
-    info_renderer.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    let info_column = TreeViewColumn::new();
-    info_column.pack_end(&info_renderer, false);
-    info_column.add_attribute(&info_renderer, "text", 3);
-    info_column.set_fixed_width(47);        // ⭐ Fiksna širina 50px
-    info_column.set_sizing(gtk4::TreeViewColumnSizing::Fixed); // ⭐ Fixed sizing
-    tree_view.append_column(&info_column);
+        list_item.set_child(Some(&hbox));
+    });
 
-    // Load initial directory and update current_path
+    factory.connect_bind(|_, list_item| {
+        let list_item = list_item.downcast_ref::<gtk4::ListItem>().unwrap();
+        let entry = list_item.item()
+            .and_downcast::<FileEntry>()
+            .expect("Item must be FileEntry");
+
+        let hbox = list_item.child()
+            .and_downcast::<gtk4::Box>()
+            .expect("Child must be Box");
+
+        let icon = hbox.first_child()
+            .and_downcast::<gtk4::Image>()
+            .expect("First child must be Image");
+        icon.set_icon_name(Some(&entry.icon_name()));
+
+        let name_label = icon.next_sibling()
+            .and_downcast::<Label>()
+            .expect("Second child must be Label");
+        name_label.set_text(&entry.filename());
+
+        let size_label = name_label.next_sibling()
+            .and_downcast::<Label>()
+            .expect("Third child must be Label");
+        size_label.set_text(&entry.size_info());
+
+        // da icone budu accen boje
+        icon.add_css_class("accent");
+
+        // Set tooltip on the row widget
+        let filename = entry.filename();
+        let size_info = entry.size_info();
+        if entry.is_directory() {
+            hbox.set_tooltip_text(Some(&filename));
+        } else if !size_info.is_empty() && size_info != "Parent" {
+            hbox.set_tooltip_text(Some(&format!("{}\n\nSize: {}", filename, size_info)));
+        }
+    });
+
+    // Create selection model and ListView
+    let selection_model = gtk4::SingleSelection::new(Some(list_store.clone()));
+    selection_model.set_autoselect(false);
+    selection_model.set_can_unselect(true);
+
+    let list_view = gtk4::ListView::new(Some(selection_model.clone()), Some(factory));
+    list_view.set_show_separators(false);
+    //list_view.add_css_class("navigation-sidebar");
+    list_view.set_margin_start(0);
+    list_view.set_margin_end(0);
+
+    // Kompaktan red — minimalni padding za list view
+        let compact_css = gtk4::CssProvider::new();
+        compact_css.load_from_data(
+            "listview > row {
+            padding-top: 5px;
+            padding-bottom: 5px;
+            padding-left: 10px;
+            padding-right: 5px;
+            min-height: 0; }"
+        );
+        gtk4::style_context_add_provider_for_display(
+            &gdk::Display::default().unwrap(),
+            &compact_css,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+
+    // Load initial directory
     *current_path.borrow_mut() = initial_path.clone();
-    load_directory(&tree_store, &initial_path);
+    load_directory(&list_store, &initial_path);
     update_breadcrumb();
 
-    // Handle double-click
-    let tree_store_clone = tree_store.clone();
+    // Handle double-click / activation
+    let list_store_clone = list_store.clone();
     let app_clone = app_instance.clone();
     let current_path_clone = current_path.clone();
     let update_breadcrumb_clone = update_breadcrumb.clone();
+    let selection_model_for_activate = selection_model.clone();
+    let list_store_for_select = list_store.clone();
 
-    tree_view.connect_row_activated(move |tree_view_param, path, _| {
-        if let Some(iter) = tree_store_clone.iter(path) {
-            let is_dir_value = tree_store_clone.get_value(&iter, 4);
-            let path_value = tree_store_clone.get_value(&iter, 2);
-            let name_value = tree_store_clone.get_value(&iter, 1);
+    list_view.connect_activate(move |_list_view, position| {
+        if let Some(item) = list_store_clone.item(position) {
+            if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                let is_dir = entry.is_directory();
+                let path_str = entry.full_path();
+                let file_name = entry.filename();
 
-            if let (Ok(is_dir), Ok(path_str), Ok(file_name)) = (
-                is_dir_value.get::<bool>(),
-                path_value.get::<String>(),
-                name_value.get::<String>()
-            ) {
                 if is_dir {
-                    // NOVO: Za parent directory ("..") - zapamti trenutni folder
                     if file_name == ".." {
                         let current_folder_name = current_path_clone.borrow()
                             .file_name()
                             .map(|name| name.to_string_lossy().to_string());
 
-                        load_directory(&tree_store_clone, &PathBuf::from(path_str.clone()));
+                        load_directory(&list_store_clone, &PathBuf::from(path_str.clone()));
                         *current_path_clone.borrow_mut() = PathBuf::from(path_str);
                         update_breadcrumb_clone();
 
-                        // Selektuj prethodni folder
                         if let Some(folder_name) = current_folder_name {
-                            select_item_by_name(tree_view_param, &tree_store_clone, &folder_name);
+                            let sel = selection_model_for_activate.clone();
+                            let ls = list_store_for_select.clone();
+                            gtk4::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                                select_item_by_name(&sel, &ls, &folder_name);
+                                gtk4::glib::ControlFlow::Break
+                            });
                         }
                     } else {
-                        // Obična navigacija u subdirektorij
-                        load_directory(&tree_store_clone, &PathBuf::from(path_str.clone()));
+                        load_directory(&list_store_clone, &PathBuf::from(path_str.clone()));
                         *current_path_clone.borrow_mut() = PathBuf::from(path_str);
                         update_breadcrumb_clone();
                     }
                 } else {
-                    // NOVO: File loading logika (postojeći kod ostaje isti)
                     let path_lower = path_str.to_lowercase();
 
                     if is_video_file(&path_lower) {
-                        // Učitaj video file u glavnu aplikaciju
                         println!("Double-click: Loading video file: {}", path_str);
                         app_clone.borrow_mut().load_video_file(path_str);
-
-                        // Prebaci na main window (processing page)
                         let main_stack = app_clone.borrow().main_stack.clone();
                         main_stack.set_visible_child_name("processing");
 
                     } else if is_subtitle_file(&path_lower) {
-                        // PRVO: Proveri da li postoji učitan video fajl
                         let has_video = if let Ok(app_ref) = app_clone.try_borrow() {
                             if let Ok(state_ref) = app_ref.state.try_borrow() {
                                 state_ref.input_file.as_ref().map_or(false, |file| !file.is_empty())
@@ -361,24 +397,17 @@ use libadwaita as adw;
                         };
 
                         if has_video {
-                            // Video postoji - učitaj subtitle i aktiviraj remux+srt mod
                             println!("Double-click: Loading subtitle file: {}", path_str);
                             app_clone.borrow_mut().set_srt_file(path_str);
-
-                            // Prebaci na processing view
                             let main_stack = app_clone.borrow().main_stack.clone();
                             main_stack.set_visible_child_name("processing");
-
-                            // NOVO: Aktiviraj embed_srt mod programski
                             let embed_radio = app_clone.borrow().embed_radio.clone();
-                            embed_radio.set_active(true); // Ovo će pokrenuti connect_toggled handler
+                            embed_radio.set_active(true);
                         } else {
-                            // Nema video - blokiraj učitavanje SRT-a
                             println!("Cannot load subtitle: No video file loaded. Load video first.");
                         }
 
                     } else if is_audio_file(&path_lower) {
-                        // PRVO: Proveri da li postoji učitan video fajl
                         let has_video = if let Ok(app_ref) = app_clone.try_borrow() {
                             if let Ok(state_ref) = app_ref.state.try_borrow() {
                                 state_ref.input_file.as_ref().map_or(false, |file| !file.is_empty())
@@ -390,19 +419,13 @@ use libadwaita as adw;
                         };
 
                         if has_video {
-                            // Video postoji - učitaj audio i aktiviraj advanced mod
                             println!("Double-click: Loading audio file: {}", path_str);
                             app_clone.borrow_mut().set_external_audio_file(path_str);
-
-                            // Prebaci na processing view
                             let main_stack = app_clone.borrow().main_stack.clone();
                             main_stack.set_visible_child_name("processing");
-
-                            // NOVO: Aktiviraj advanced mod programski
                             let advanced_radio = app_clone.borrow().advanced_radio.clone();
                             advanced_radio.set_active(true);
                         } else {
-                            // Nema video - blokiraj učitavanje audio-a
                             println!("Cannot load audio: No video file loaded. Load video first.");
                         }
                     }
@@ -411,96 +434,73 @@ use libadwaita as adw;
         }
     });
 
-    // Omogući tooltips
-    tree_view.set_has_tooltip(true);
+    scroll.set_child(Some(&list_view));
 
-    // Postavi tooltip callback
-    tree_view.connect_query_tooltip(move |tree, x, y, _keyboard_mode, tooltip| {
-        if let Some((Some(path), ..)) = tree.path_at_pos(x, y) {
-            if let Some(model) = tree.model() {
-                if let Some(iter) = model.iter(&path) {
-                    let name_value = model.get_value(&iter, 1);
-                    let size_value = model.get_value(&iter, 3);
-                    let is_dir_value = model.get_value(&iter, 4);
-
-                    if let (Ok(name), Ok(size), Ok(is_dir)) = (
-                        name_value.get::<String>(),
-                        size_value.get::<String>(),
-                        is_dir_value.get::<bool>()
-                    ) {
-                        if is_dir {
-                            // ⭐ Tooltip za foldere - samo puno ime
-                            tooltip.set_text(Some(&name));
-                            return true;
-                        } else if !size.is_empty() && size != "Parent" {
-                            // ⭐ Tooltip za fajlove - ime + size
-                            tooltip.set_text(Some(&format!("{}\n\nSize: {}", name, size)));
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        false
-    });
-
-    scroll.set_child(Some(&tree_view));
-
-    // NOVO: Setup context menu na right-click
+    // Setup context menu on right-click
     let context_menu = create_file_context_menu();
-
-    // ⭐ KLJUČNO: Postavi parent na SCROLL, ne na tree_view!
     context_menu.set_parent(&scroll);
 
-    // Setup context menu actions
-    setup_file_context_actions(&context_menu, &tree_view, &tree_store, current_path.clone(), app_instance.clone());
+    setup_file_context_actions(&context_menu, &selection_model, &list_store, current_path.clone(), app_instance.clone());
 
     let gesture_right_click = gtk4::GestureClick::new();
     gesture_right_click.set_button(3);
 
     let context_menu_clone = context_menu.clone();
-    // POSTOJEĆI gesture handler
+    let selection_model_for_right_click = selection_model.clone();
     gesture_right_click.connect_pressed(move |gesture, n_press, x, y| {
         if n_press == 1 {
-            if let Some(widget) = gesture.widget() {
-                if let Some(tree_view) = widget.downcast_ref::<TreeView>() {
-                    let rect = gdk::Rectangle::new(x as i32, y as i32, 1, 1);
-                    context_menu_clone.set_pointing_to(Some(&rect));
+            let rect = gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+            context_menu_clone.set_pointing_to(Some(&rect));
 
-                    // Proveri da li je kliknuto na red ili prazno
-                    if let Some((Some(path), ..)) = tree_view.path_at_pos(x as i32, y as i32) {
-                        // Klik na red - selektuj red
-                        tree_view.selection().select_path(&path);
-                        println!("Context menu opened on row at ({}, {})", x, y);
-                    } else {
-                        // Klik na prazno - očisti selekciju
-                        tree_view.selection().unselect_all();
+            // Try to find which row was clicked using pick
+            if let Some(widget) = gesture.widget() {
+                if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) {
+                    // Walk up to find a widget with position data or ListItem
+                    let mut current = Some(picked);
+                    let mut found_position = false;
+                    while let Some(w) = current {
+                        // Try to find position by iterating list store items
+                        // The ListView assigns positions implicitly
+                        if w.type_().name() == "GtkColumnViewRowWidget" || w.type_().name() == "GtkListItemWidget" {
+                            // Found a list item widget - try to determine position
+                            // Use allocation to calculate approximate position
+                            found_position = true;
+                            break;
+                        }
+                        current = w.parent();
+                    }
+
+                    if !found_position {
+                        // Clicked on empty space - unselect
+                        selection_model_for_right_click.set_selected(gtk4::INVALID_LIST_POSITION);
                         println!("Context menu opened on empty space at ({}, {})", x, y);
                     }
-                    context_menu_clone.popup();
                 }
             }
+
+            context_menu_clone.popup();
         }
     });
 
-    tree_view.add_controller(gesture_right_click);
+    list_view.add_controller(gesture_right_click);
 
     // Setup keyboard shortcuts
     let key_controller = gtk4::EventControllerKey::new();
-    let tree_view_clone_key = tree_view.clone();
+    let selection_model_key = selection_model.clone();
+    let list_store_key = list_store.clone();
     let app_clone_key = app_instance.clone();
     let current_path_clone_key = current_path.clone();
-    let tree_store_clone_key = tree_store.clone();
     let update_breadcrumb_clone_key = update_breadcrumb.clone();
 
     key_controller.connect_key_pressed(move |_, key, _code, modifiers| {
         match (key, modifiers) {
             // Ctrl+C - Copy
             (gtk4::gdk::Key::c, gtk4::gdk::ModifierType::CONTROL_MASK) => {
-                if let Some((model, iter)) = tree_view_clone_key.selection().selected() {
-                    let path_value = model.get_value(&iter, 2);
-                    let name_value = model.get_value(&iter, 1);
-                    if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
+                let pos = selection_model_key.selected();
+                if let Some(item) = list_store_key.item(pos) {
+                    if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                        let file_path = entry.full_path();
+                        let file_name = entry.filename();
                         if let Ok(app_ref) = app_clone_key.try_borrow_mut() {
                             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                                 state_ref.clipboard_file_path = Some(file_path.clone());
@@ -511,18 +511,17 @@ use libadwaita as adw;
                     }
                 }
 
-                // 👇 CSS bez unwrap i bez b""
                 let provider = gtk4::CssProvider::new();
                 provider.load_from_data(
                     "
-                    treeview:focus {
+                    listview:focus {
                         outline: none;
                         box-shadow: none;
                     }
                 ",
                 );
 
-                gtk4::StyleContext::add_provider_for_display(
+                gtk4::style_context_add_provider_for_display(
                     &gdk::Display::default().unwrap(),
                     &provider,
                     gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
@@ -531,14 +530,13 @@ use libadwaita as adw;
                 return glib::Propagation::Stop;
             },
 
-
-
             // Ctrl+X - Cut
             (gtk4::gdk::Key::x, gtk4::gdk::ModifierType::CONTROL_MASK) => {
-                if let Some((model, iter)) = tree_view_clone_key.selection().selected() {
-                    let path_value = model.get_value(&iter, 2);
-                    let name_value = model.get_value(&iter, 1);
-                    if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
+                let pos = selection_model_key.selected();
+                if let Some(item) = list_store_key.item(pos) {
+                    if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                        let file_path = entry.full_path();
+                        let file_name = entry.filename();
                         if let Ok(app_ref) = app_clone_key.try_borrow_mut() {
                             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                                 state_ref.clipboard_file_path = Some(file_path.clone());
@@ -549,18 +547,17 @@ use libadwaita as adw;
                     }
                 }
 
-                // 👇 CSS da ukloni border na fokus
                 let provider = gtk4::CssProvider::new();
                 provider.load_from_data(
                     "
-                    treeview:focus {
+                    listview:focus {
                         outline: none;
                         box-shadow: none;
                     }
                 ",
                 );
 
-                gtk4::StyleContext::add_provider_for_display(
+                gtk4::style_context_add_provider_for_display(
                     &gdk::Display::default().unwrap(),
                     &provider,
                     gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
@@ -581,25 +578,24 @@ use libadwaita as adw;
                                     source_file,
                                     &dest_path,
                                     &state_ref.clipboard_operation,
-                                    tree_store_clone_key.clone()
+                                    list_store_key.clone()
                                 );
                             }
                         }
                     }
                 }
 
-                // CSS da ukloni plavi border na fokusu
                 let provider = gtk4::CssProvider::new();
                 provider.load_from_data(
                     "
-                    treeview:focus {
+                    listview:focus {
                         outline: none;
                         box-shadow: none;
                     }
                 ",
                 );
 
-                gtk4::StyleContext::add_provider_for_display(
+                gtk4::style_context_add_provider_for_display(
                     &gdk::Display::default().unwrap(),
                     &provider,
                     gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
@@ -610,12 +606,13 @@ use libadwaita as adw;
 
             // Delete - Delete file
             (gtk4::gdk::Key::Delete, _) => {
-                if let Some((model, iter)) = tree_view_clone_key.selection().selected() {
-                    let path_value = model.get_value(&iter, 2);
-                    let name_value = model.get_value(&iter, 1);
-                    if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
+                let pos = selection_model_key.selected();
+                if let Some(item) = list_store_key.item(pos) {
+                    if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                        let file_path = entry.full_path();
+                        let file_name = entry.filename();
                         let current_dir = current_path_clone_key.borrow().clone();
-                        show_delete_confirmation(&file_name, &file_path, tree_store_clone_key.clone(), &current_dir, app_clone_key.clone());
+                        show_delete_confirmation(&file_name, &file_path, list_store_key.clone(), &current_dir, app_clone_key.clone());
                     }
                 }
                 return glib::Propagation::Stop;
@@ -640,17 +637,15 @@ use libadwaita as adw;
                     };
 
                     if let Some(parent_dir) = parent_path {
-                        // Sada je sigurno da uradiš mut borrow
                         *current_path_clone_key.borrow_mut() = parent_dir.clone();
-                        load_directory(&tree_store_clone_key, &parent_dir);
+                        load_directory(&list_store_key, &parent_dir);
                         update_breadcrumb_clone_key();
 
-                        // Selektuj folder iz kojeg smo izašli
                         if let Some(folder_name) = current_folder_name {
-                            let tree_view_clone_esc = tree_view_clone_key.clone();
-                            let tree_store_clone_esc = tree_store_clone_key.clone();
+                            let sel_clone = selection_model_key.clone();
+                            let ls_clone = list_store_key.clone();
                             gtk4::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-                                select_item_by_name(&tree_view_clone_esc, &tree_store_clone_esc, &folder_name);
+                                select_item_by_name(&sel_clone, &ls_clone, &folder_name);
                                 gtk4::glib::ControlFlow::Break
                             });
                         }
@@ -662,12 +657,13 @@ use libadwaita as adw;
 
             // F2 - Rename
             (gtk4::gdk::Key::F2, _) => {
-                if let Some((model, iter)) = tree_view_clone_key.selection().selected() {
-                    let path_value = model.get_value(&iter, 2);
-                    let name_value = model.get_value(&iter, 1);
-                    if let (Ok(file_path), Ok(file_name)) = (path_value.get::<String>(), name_value.get::<String>()) {
+                let pos = selection_model_key.selected();
+                if let Some(item) = list_store_key.item(pos) {
+                    if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                        let file_path = entry.full_path();
+                        let file_name = entry.filename();
                         let current_dir = current_path_clone_key.borrow().clone();
-                        show_rename_dialog(&file_name, &file_path, tree_store_clone_key.clone(), &current_dir, app_clone_key.clone());
+                        show_rename_dialog(&file_name, &file_path, list_store_key.clone(), &current_dir, app_clone_key.clone());
                     }
                 }
                 return glib::Propagation::Stop;
@@ -677,30 +673,22 @@ use libadwaita as adw;
         }
     });
 
-    tree_view.add_controller(key_controller);
+    list_view.add_controller(key_controller);
 
     // Setup drag source
     let drag_source = DragSource::new();
     drag_source.set_actions(gdk::DragAction::COPY);
 
-    let tree_store_for_drag = tree_store.clone();
-    drag_source.connect_prepare(move |source, x, y| {
-        if let Some(widget) = source.widget() {
-            if let Ok(tree_view) = widget.downcast::<TreeView>() {
-                if let Some((Some(path), ..)) = tree_view.path_at_pos(x as i32, y as i32) {
-                    if let Some(iter) = tree_store_for_drag.iter(&path) {
-                        let path_value = tree_store_for_drag.get_value(&iter, 2);
-                        let is_dir_value = tree_store_for_drag.get_value(&iter, 4);
-
-                        if let (Ok(file_path), Ok(is_dir)) = (path_value.get::<String>(), is_dir_value.get::<bool>()) {
-                            if !is_dir && !file_path.is_empty() {
-                                println!("🎯 Dragging file: {}", file_path);
-                                // Kreiraj gio::File umesto string
-                                let file = gio::File::for_path(&file_path);
-                                return Some(gdk::ContentProvider::for_value(&file.to_value()));
-                            }
-                        }
-                    }
+    let list_store_for_drag = list_store.clone();
+    let selection_model_for_drag = selection_model.clone();
+    drag_source.connect_prepare(move |_source, _x, _y| {
+        let pos = selection_model_for_drag.selected();
+        if let Some(item) = list_store_for_drag.item(pos) {
+            if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                if !entry.is_directory() && !entry.full_path().is_empty() {
+                    println!("Dragging file: {}", entry.full_path());
+                    let file = gio::File::for_path(&entry.full_path());
+                    return Some(gdk::ContentProvider::for_value(&file.to_value()));
                 }
             }
         }
@@ -708,10 +696,10 @@ use libadwaita as adw;
     });
 
     drag_source.connect_drag_begin(|_, _| {
-        println!("🎯 Drag started from file browser");
+        println!("Drag started from file browser");
     });
 
-    tree_view.add_controller(drag_source);
+    list_view.add_controller(drag_source);
 
     let update_fn = {
         let update_breadcrumb_clone = update_breadcrumb.clone();
@@ -720,24 +708,23 @@ use libadwaita as adw;
         })
     };
 
-    (scroll, current_path, tree_store, update_fn)
+    (scroll, current_path, list_store, update_fn)
 }
 
-pub fn load_directory(tree_store: &TreeStore, path: &Path) {
-    tree_store.clear();
+pub fn load_directory(list_store: &gio::ListStore, path: &Path) {
+    list_store.remove_all();
 
-    println!("📁 Loading directory: {:?}", path);
+    println!("Loading directory: {:?}", path);
 
     // Add parent directory entry if not at root
     if path.parent().is_some() {
-        let iter = tree_store.append(None);
-        tree_store.set(&iter, &[
-            (0, &"go-up-symbolic"),
-            (1, &".."),
-            (2, &path.parent().unwrap().to_string_lossy().to_string()),
-            (3, &"Parent"),
-            (4, &true),
-        ]);
+        list_store.append(&FileEntry::new(
+            "go-up-symbolic",
+            "..",
+            &path.parent().unwrap().to_string_lossy(),
+            "Parent",
+            true,
+        ));
     }
 
     // Read directory
@@ -768,18 +755,18 @@ pub fn load_directory(tree_store: &TreeStore, path: &Path) {
         dir_entries.sort_by(|a, b| a.0.cmp(&b.0));
         file_entries.sort_by(|a, b| a.0.cmp(&b.0));
 
-        println!("📊 Loaded {} directories and {} files", dir_entries.len(), file_entries.len());
+        println!("Loaded {} directories and {} files", dir_entries.len(), file_entries.len());
+
         // Add directories first
         for (name, path) in dir_entries {
-            let iter = tree_store.append(None);
-            tree_store.set(&iter, &[
-                (0, &"folder-symbolic"), // Promenjena ikona
-                (1, &name),
-                (2, &path.to_string_lossy().to_string()),
-                (3, &"Folder"),
-                (4, &true),
-            ]);
-            }
+            list_store.append(&FileEntry::new(
+                "folder-symbolic",
+                &name,
+                &path.to_string_lossy(),
+                "Folder",
+                true,
+            ));
+        }
 
         // Add files
         for (name, path, metadata) in file_entries {
@@ -788,17 +775,16 @@ pub fn load_directory(tree_store: &TreeStore, path: &Path) {
                 .map(|m| format_size(m.len()))
                 .unwrap_or_else(|| String::new());
 
-            let iter = tree_store.append(None);
-            tree_store.set(&iter, &[
-                (0, &icon),
-                (1, &name),
-                (2, &path.to_string_lossy().to_string()),
-                (3, &size),
-                (4, &false),
-            ]);
+            list_store.append(&FileEntry::new(
+                icon,
+                &name,
+                &path.to_string_lossy(),
+                &size,
+                false,
+            ));
         }
     } else {
-        println!("❌ Failed to read directory: {:?}", path);
+        println!("Failed to read directory: {:?}", path);
     }
 }
 
@@ -893,31 +879,27 @@ fn format_size(size: u64) -> String {
 }
 
     fn get_fallback_initial_path() -> PathBuf {
-    // Prvo pokušaj hardkodovani path (stari behavior)
         let hardcoded_path = PathBuf::from("/run/media/milos/Red_Book/Radno");
         if hardcoded_path.exists() {
-            println!("📂 Using hardcoded fallback: {}", hardcoded_path.display());
+            println!("Using hardcoded fallback: {}", hardcoded_path.display());
             return hardcoded_path;
         }
 
-        // Zatim pokušaj Videos folder
         if let Some(videos_dir) = dirs::video_dir() {
             if videos_dir.exists() {
-                println!("📂 Using Videos folder: {}", videos_dir.display());
+                println!("Using Videos folder: {}", videos_dir.display());
                 return videos_dir;
             }
         }
 
-        // Zatim Home folder
         if let Some(home_dir) = dirs::home_dir() {
             if home_dir.exists() {
-                println!("📂 Using Home folder: {}", home_dir.display());
+                println!("Using Home folder: {}", home_dir.display());
                 return home_dir;
             }
         }
 
-        // Konačno, root
-        println!("📂 Using root folder as last resort");
+        println!("Using root folder as last resort");
         PathBuf::from("/")
     }
 
@@ -925,55 +907,52 @@ fn format_size(size: u64) -> String {
         source_file: &str,
         dest_dir: &Path,
         operation: &ClipboardOperation,
-        tree_store: TreeStore
+        list_store: gio::ListStore
     ) {
         use std::fs;
 
         let source_path = Path::new(source_file);
         if !source_path.exists() {
-            println!("❌ Source file doesn't exist: {}", source_file);
+            println!("Source file doesn't exist: {}", source_file);
             return;
         }
 
         let file_name = source_path.file_name().unwrap().to_string_lossy();
         let mut dest_path = dest_dir.join(&*file_name);
 
-        // Check if destination exists and create unique name
         if dest_path.exists() {
             dest_path = get_unique_filename(&dest_path);
-            println!("🔄 File exists, using: {}", dest_path.display());
+            println!("File exists, using: {}", dest_path.display());
         }
 
         match operation {
             ClipboardOperation::Copy => {
                 match fs::copy(source_path, &dest_path) {
                     Ok(_) => {
-                        println!("✅ File copied: {} -> {}", source_file, dest_path.display());
-                        load_directory(&tree_store, dest_dir);
+                        println!("File copied: {} -> {}", source_file, dest_path.display());
+                        load_directory(&list_store, dest_dir);
                     },
-                    Err(e) => println!("❌ Copy failed: {}", e)
+                    Err(e) => println!("Copy failed: {}", e)
                 }
             },
             ClipboardOperation::Cut => {
-                // Cut u isti folder nema smisla
                 if source_path.parent() == Some(dest_dir) {
-                    println!("⚠️ Cannot cut file to same directory");
+                    println!("Cannot cut file to same directory");
                     return;
                 }
 
                 match fs::rename(source_path, &dest_path) {
                     Ok(_) => {
-                        println!("✅ File moved: {} -> {}", source_file, dest_path.display());
-                        load_directory(&tree_store, dest_dir);
+                        println!("File moved: {} -> {}", source_file, dest_path.display());
+                        load_directory(&list_store, dest_dir);
                     },
-                    Err(e) => println!("❌ Move failed: {}", e)
+                    Err(e) => println!("Move failed: {}", e)
                 }
             },
             _ => {}
         }
     }
 
-    // Helper funkcija za kreiranje unique imena
     fn get_unique_filename(original_path: &Path) -> PathBuf {
         let parent = original_path.parent().unwrap();
         let file_name = original_path.file_stem().unwrap().to_string_lossy();
@@ -993,27 +972,23 @@ fn format_size(size: u64) -> String {
         }
     }
 
-    fn show_delete_confirmation(file_name: &str, file_path: &str, tree_store: TreeStore, dest_dir: &Path, app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    fn show_delete_confirmation(file_name: &str, file_path: &str, list_store: gio::ListStore, dest_dir: &Path, app_instance: Rc<RefCell<MkvProcessorApp>>) {
         let window = if let Ok(app_ref) = app_instance.try_borrow() {
             Some(app_ref.window.clone())
         } else {
             None
         };
 
-        // Kreiramo dijalog bez teksta u konstruktoru
     let dialog = adw::MessageDialog::new(window.as_ref(), Some("Delete File"), None);
     dialog.set_size_request(400, -1);
 
-    // Glavni box koji ide u dialog
     let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
 
-    // Labela za pitanje
     let question_label = gtk4::Label::new(Some("Are you sure you want to delete:"));
     question_label.set_wrap(true);
-    question_label.set_xalign(0.5); // levo poravnanje
+    question_label.set_xalign(0.5);
     vbox.append(&question_label);
 
-    // Labela za ime fajla
     let file_label = gtk4::Label::new(Some(file_name));
     file_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
     file_label.set_max_width_chars(47);
@@ -1036,7 +1011,7 @@ fn format_size(size: u64) -> String {
             match std::fs::remove_file(&file_path_clone) {
                 Ok(_) => {
                     println!("File deleted: {}", file_path_clone);
-                    load_directory(&tree_store, &dest_dir_clone);
+                    load_directory(&list_store, &dest_dir_clone);
                 }
                 Err(e) => println!("Delete failed: {}", e),
             }
@@ -1046,8 +1021,8 @@ fn format_size(size: u64) -> String {
 
     dialog.present();
 }
-    //Rename funkcija
-    fn show_rename_dialog(current_name: &str, file_path: &str, tree_store: TreeStore, dest_dir: &Path, app_instance: Rc<RefCell<MkvProcessorApp>>) {
+
+    fn show_rename_dialog(current_name: &str, file_path: &str, list_store: gio::ListStore, dest_dir: &Path, app_instance: Rc<RefCell<MkvProcessorApp>>) {
     let window = if let Ok(app_ref) = app_instance.try_borrow() {
         Some(app_ref.window.clone())
     } else {
@@ -1056,20 +1031,17 @@ fn format_size(size: u64) -> String {
 
     let current_name = current_name.to_string();
 
-    // Kreiramo dijalog bez teksta u konstruktoru
     let dialog = adw::MessageDialog::new(window.as_ref(), Some("Rename File"), None);
     dialog.set_size_request(400, -1);
 
     let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
 
-    // Labela za pitanje
     let question_label = gtk4::Label::new(Some("Rename file:"));
     question_label.set_wrap(true);
     question_label.set_halign(gtk4::Align::Center);
     question_label.set_hexpand(true);
     vbox.append(&question_label);
 
-    // Labela za trenutno ime fajla
     let file_label = gtk4::Label::new(Some(&current_name));
     file_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
     file_label.set_max_width_chars(47);
@@ -1077,10 +1049,8 @@ fn format_size(size: u64) -> String {
     file_label.set_hexpand(true);
     vbox.append(&file_label);
 
-    // Entry za novo ime
     let entry = gtk4::Entry::new();
     entry.set_text(&current_name);
-    // NOVO: Selektuj tekst do poslednje tačke (bez ekstenzije) - sa delay
     let current_name_clone = current_name.clone();
     let entry_clone = entry.clone();
     gtk4::glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
@@ -1123,7 +1093,7 @@ fn format_size(size: u64) -> String {
                 match std::fs::rename(&file_path_clone, &new_path) {
                     Ok(_) => {
                         println!("File renamed: {} -> {}", file_path_clone, new_path.display());
-                        load_directory(&tree_store, &dest_dir_clone);
+                        load_directory(&list_store, &dest_dir_clone);
                     }
                     Err(e) => println!("Rename failed: {}", e),
                 }
@@ -1138,6 +1108,7 @@ fn format_size(size: u64) -> String {
 
     dialog.present();
 }
+
 fn is_video_file(filename: &str) -> bool {
     filename.ends_with(".mkv") ||
     filename.ends_with(".mp4") ||
@@ -1153,6 +1124,7 @@ fn is_subtitle_file(filename: &str) -> bool {
     filename.ends_with(".ssa") ||
     filename.ends_with(".sub")
 }
+
 fn is_audio_file(filename: &str) -> bool {
     filename.ends_with(".mp3") ||
     filename.ends_with(".aac") ||
@@ -1165,25 +1137,17 @@ fn is_audio_file(filename: &str) -> bool {
     filename.ends_with(".opus") ||
     filename.ends_with(".eac3")
 }
-fn select_item_by_name(tree_view: &TreeView, tree_store: &TreeStore, target_name: &str) {
-    let model = tree_store.upcast_ref::<gtk4::TreeModel>();
 
-    if let Some(iter) = model.iter_first() {
-        loop {
-            let name_value = model.get_value(&iter, 1);
-            if let Ok(name) = name_value.get::<String>() {
-                if name == target_name {
-                    let path = model.path(&iter);
-                    tree_view.selection().select_path(&path);
-                    tree_view.scroll_to_cell(Some(&path), None, false, 0.0, 0.0);
-                    break;
+fn select_item_by_name(selection_model: &gtk4::SingleSelection, list_store: &gio::ListStore, target_name: &str) {
+    let n = list_store.n_items();
+    for i in 0..n {
+        if let Some(item) = list_store.item(i) {
+            if let Some(entry) = item.downcast_ref::<FileEntry>() {
+                if entry.filename() == target_name {
+                    selection_model.set_selected(i);
+                    return;
                 }
-            }
-
-            if !model.iter_next(&iter) {
-                break;
             }
         }
     }
 }
-

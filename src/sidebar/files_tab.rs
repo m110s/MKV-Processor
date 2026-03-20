@@ -2,7 +2,7 @@
 use gtk4::prelude::*;
 use gtk4::{
     Box as GtkBox, Orientation, Label, ScrolledWindow, PolicyType,
-    ListBox, Frame, Button, TreeStore
+    ListBox, Frame, Button, gio
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -28,16 +28,16 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     let (browser_header, breadcrumb_label, refresh_button) = create_browser_header();
 
     // Proslijedi label u create_file_browser
-    let (browser_content, current_path, tree_store, update_breadcrumb) = create_file_browser(app_instance.clone(), breadcrumb_label.clone());
+    let (browser_content, current_path, list_store, update_breadcrumb) = create_file_browser(app_instance.clone(), breadcrumb_label.clone());
 
     // Connect refresh button logic (dodaj POSLE create_file_browser poziva)
     let current_path_for_refresh = current_path.clone();
-    let tree_store_for_refresh = tree_store.clone();
+    let list_store_for_refresh = list_store.clone();
     let update_breadcrumb_for_refresh = update_breadcrumb.clone();
     refresh_button.connect_clicked(move |_| {
         let path = current_path_for_refresh.borrow().clone();
-        println!("🔄 Manual refresh of directory: {:?}", path);
-        load_directory(&tree_store_for_refresh, &path);
+        println!("Manual refresh of directory: {:?}", path);
+        load_directory(&list_store_for_refresh, &path);
         update_breadcrumb_for_refresh();
     });
 
@@ -55,15 +55,15 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     let (bookmarks_content, bookmark_manager, bookmarks_listbox) = create_bookmarks_section(
         app_instance.clone(),
         current_path.clone(),
-        tree_store.clone(),
-        update_breadcrumb.clone()  // ⭐ DODAJ .clone()
+        list_store.clone(),
+        update_breadcrumb.clone()
     );
 
     // Povezivanje + dugmeta - dodaćemo logiku nakon što dobijemo current_path
     let current_path_clone = current_path.clone();
     let bookmark_manager_clone = bookmark_manager.clone();
     let listbox_clone = bookmarks_listbox.clone();
-    let tree_store_for_handler = tree_store.clone();
+    let list_store_for_handler = list_store.clone();
     let update_breadcrumb_for_handler = update_breadcrumb.clone();
     add_bookmark_btn.connect_clicked(move |_| {
         let current_folder = current_path_clone.borrow();
@@ -73,30 +73,26 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
             .unwrap_or("Unknown")
             .to_string();
 
-        // Dodaj u manager
-        bookmark_manager_clone.add_bookmark(format!("📁 {}", folder_name), path_str.clone());
+        bookmark_manager_clone.add_bookmark(folder_name.clone(), path_str.clone());
 
-        // ⭐ Snimi u config
         let all_bookmarks = bookmark_manager_clone.get_bookmarks();
         ConfigManager::save_bookmarks(&all_bookmarks);
 
-        // ⭐ KREIRAJ navigation callback za novi bookmark
         let current_path_for_new = current_path_clone.clone();
-        let tree_store_for_new = tree_store_for_handler.clone();
+        let list_store_for_new = list_store_for_handler.clone();
         let update_breadcrumb_for_new = update_breadcrumb_for_handler.clone();
 
         let nav_callback_new = Some(Box::new(move |clicked_path: &str| {
-            println!("🔄 Navigating to new bookmark: {}", clicked_path);
+            println!("Navigating to new bookmark: {}", clicked_path);
             let new_path = std::path::PathBuf::from(clicked_path);
             *current_path_for_new.borrow_mut() = new_path.clone();
 
-            // Reload directory
-            crate::sidebar::components::file_browser::load_directory(&tree_store_for_new, &new_path);
+            crate::sidebar::components::file_browser::load_directory(&list_store_for_new, &new_path);
             update_breadcrumb_for_new();
         }) as Box<dyn Fn(&str)>);
 
         // Dodaj u UI sa navigation callback
-        let new_row = create_bookmark_row(&format!("📁 {}", folder_name), &path_str, bookmark_manager_clone.clone(), nav_callback_new, None);
+        let new_row = create_bookmark_row(&folder_name, &path_str, bookmark_manager_clone.clone(), nav_callback_new, None);
         listbox_clone.prepend(&new_row);
     });
 
@@ -118,37 +114,45 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     main_container
 }
 
-fn create_browser_header() -> (GtkBox, Label, Button) {  // Dodaj Button u povratni tip
+fn create_browser_header() -> (GtkBox, Label, Button) {
     let header_box = GtkBox::new(Orientation::Horizontal, 8);
     header_box.set_margin_top(8);
     header_box.set_margin_bottom(8);
     header_box.set_margin_start(8);
     header_box.set_margin_end(8);
 
-    // Breadcrumb label (will be updated dynamically)
-    let breadcrumb_label = Label::new(Some("🏠 Home › Videos"));
+    // Folder ikonica
+    let folder_icon = gtk4::Image::from_icon_name("folder-symbolic");
+    folder_icon.set_icon_size(gtk4::IconSize::Normal);
+    folder_icon.add_css_class("accent");
+    folder_icon.set_margin_end(4);
+
+    // Breadcrumb label
+    let breadcrumb_label = Label::new(Some("Home"));
     breadcrumb_label.set_halign(gtk4::Align::Start);
-    breadcrumb_label.set_hexpand(true);  // Ovo će gurnuti refresh dugme desno
+    breadcrumb_label.set_hexpand(true);
     breadcrumb_label.add_css_class("heading");
     breadcrumb_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     breadcrumb_label.set_has_tooltip(true);
+    breadcrumb_label.set_margin_start(4);
 
-    // Manual refresh button
+    // Refresh dugme
     let refresh_button = Button::new();
     refresh_button.set_icon_name("view-refresh-symbolic");
     refresh_button.set_tooltip_text(Some("Refresh directory"));
     refresh_button.add_css_class("flat");
 
+    header_box.append(&folder_icon);
     header_box.append(&breadcrumb_label);
     header_box.append(&refresh_button);
 
-    (header_box, breadcrumb_label, refresh_button)  // Vrati sve troje
+    (header_box, breadcrumb_label, refresh_button)
 }
 
 fn create_bookmarks_section(
     _app_instance: Rc<RefCell<MkvProcessorApp>>,
     current_path: Rc<RefCell<std::path::PathBuf>>,
-    tree_store: TreeStore,
+    list_store: gio::ListStore,
     update_breadcrumb: Rc<dyn Fn()>
 ) -> (ScrolledWindow, Rc<BookmarkManager>, ListBox) {
     let scroll = ScrolledWindow::new();
@@ -169,28 +173,27 @@ fn create_bookmarks_section(
 
         // Callback za navigaciju u file browser
         let current_path_for_nav = current_path.clone();
-        let tree_store_clone = tree_store.clone();
+        let list_store_clone = list_store.clone();
         let update_breadcrumb_clone = update_breadcrumb.clone();
 
         let nav_callback = Some(Box::new(move |clicked_path: &str| {
             let new_path = std::path::PathBuf::from(clicked_path);
             *current_path_for_nav.borrow_mut() = new_path.clone();
 
-            // Reload directory
-            load_directory(&tree_store_clone, &new_path);
-            update_breadcrumb_clone(); // Direktno pozovi
+            load_directory(&list_store_clone, &new_path);
+            update_breadcrumb_clone();
         }) as Box<dyn Fn(&str)>);
 
-        // ⭐ REFRESH callback
+        // REFRESH callback
         let listbox_for_refresh = listbox.clone();
         let bookmark_manager_for_refresh = bookmark_manager.clone();
         let current_path_for_refresh = current_path.clone();
-        let tree_store_for_refresh = tree_store.clone();
+        let list_store_for_refresh = list_store.clone();
         let update_breadcrumb_for_refresh = update_breadcrumb.clone();
 
         let refresh_callback = Some(Rc::new(move || {
             refresh_bookmarks_section(&listbox_for_refresh, &bookmark_manager_for_refresh,
-                                    current_path_for_refresh.clone(), tree_store_for_refresh.clone(),
+                                    current_path_for_refresh.clone(), list_store_for_refresh.clone(),
                                     update_breadcrumb_for_refresh.clone());
         }) as Rc<dyn Fn()>);
 
@@ -210,7 +213,12 @@ fn create_bookmarks_header_with_button() -> (GtkBox, Button) {
     header_box.set_margin_start(8);
     header_box.set_margin_end(8);
 
-    let title_label = Label::new(Some("⭐ Bookmarks"));
+    let title_label = Label::new(Some("Bookmarks"));
+
+    let star_icon = gtk4::Image::from_icon_name("starred-symbolic");
+    star_icon.add_css_class("accent");
+    star_icon.set_margin_end(4);
+
     title_label.set_halign(gtk4::Align::Start);
     title_label.set_hexpand(true);
     title_label.add_css_class("heading");
@@ -220,6 +228,7 @@ fn create_bookmarks_header_with_button() -> (GtkBox, Button) {
     add_btn.add_css_class("flat");
     add_btn.add_css_class("circular");
 
+    header_box.append(&star_icon);
     header_box.append(&title_label);
     header_box.append(&add_btn);
 
@@ -230,7 +239,7 @@ fn refresh_bookmarks_section(
     listbox: &ListBox,
     bookmark_manager: &Rc<BookmarkManager>,
     current_path: Rc<RefCell<std::path::PathBuf>>,
-    tree_store: TreeStore,
+    list_store: gio::ListStore,
     update_breadcrumb: Rc<dyn Fn()>
 ) {
 
@@ -245,28 +254,28 @@ fn refresh_bookmarks_section(
 
         // Navigation callback
         let current_path_for_nav = current_path.clone();
-        let tree_store_clone = tree_store.clone();
+        let list_store_clone = list_store.clone();
         let update_breadcrumb_clone = update_breadcrumb.clone();
 
         let nav_callback = Some(Box::new(move |clicked_path: &str| {
-            println!("🔄 Navigating to bookmark: {}", clicked_path);
+            println!("Navigating to bookmark: {}", clicked_path);
             let new_path = std::path::PathBuf::from(clicked_path);
             *current_path_for_nav.borrow_mut() = new_path.clone();
 
-            load_directory(&tree_store_clone, &new_path);
+            load_directory(&list_store_clone, &new_path);
             update_breadcrumb_clone();
         }) as Box<dyn Fn(&str)>);
 
-        // ⭐ RECURSIVE refresh callback
+        // RECURSIVE refresh callback
         let listbox_clone = listbox.clone();
         let bookmark_manager_clone = bookmark_manager.clone();
         let current_path_clone = current_path.clone();
-        let tree_store_clone = tree_store.clone();
+        let list_store_clone = list_store.clone();
         let update_breadcrumb_clone = update_breadcrumb.clone();
 
         let refresh_callback = Some(Rc::new(move || {
             refresh_bookmarks_section(&listbox_clone, &bookmark_manager_clone,
-                                    current_path_clone.clone(), tree_store_clone.clone(),
+                                    current_path_clone.clone(), list_store_clone.clone(),
                                     update_breadcrumb_clone.clone());
         }) as Rc<dyn Fn()>);
 

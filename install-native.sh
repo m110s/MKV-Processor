@@ -1,109 +1,180 @@
 #!/bin/bash
 
-# Install MKV Processor natively on GNOME system
+# MKV Processor Installation Script
 set -e
 
-echo "🚀 Installing MKV Processor natively..."
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+YELLOW='\033[1;33m'
+NC='\033[0m' # No Color
 
-echo "✅ FFmpeg already available - skipping installation"
+# App info
+APP_NAME="mkv-processor"
+APP_ID="com.example.MkvProcessor"
+BINARY_NAME="mkv-processor"
 
-# Build the Rust application
-echo "🔨 Building Rust application..."
-cargo build --release
+echo -e "${BLUE}🚀 Installing MKV Processor...${NC}"
+
+# Get the original user info when running with sudo
+if [[ -n "$SUDO_USER" ]]; then
+    ORIGINAL_USER="$SUDO_USER"
+    ORIGINAL_HOME=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+else
+    ORIGINAL_USER="$USER"
+    ORIGINAL_HOME="$HOME"
+fi
+
+# Check if running as root for system installation
+if [[ $EUID -eq 0 ]]; then
+    echo -e "${YELLOW}⚠️  Running as root - installing system-wide${NC}"
+    echo -e "${BLUE}👤 Original user: $ORIGINAL_USER${NC}"
+    USER_INSTALL=false
+    INSTALL_DIR="/usr/local/bin"
+    DESKTOP_DIR="/usr/share/applications"
+    ICON_DIR="/usr/share/icons/hicolor"
+else
+    echo -e "${BLUE}📁 Installing for current user${NC}"
+    USER_INSTALL=true
+    INSTALL_DIR="$HOME/.local/bin"
+    DESKTOP_DIR="$HOME/.local/share/applications"
+    ICON_DIR="$HOME/.local/share/icons/hicolor"
+fi
 
 # Create directories
-echo "📁 Creating application directories..."
-sudo mkdir -p /usr/local/bin
-sudo mkdir -p /usr/local/share/applications
-sudo mkdir -p /usr/local/share/icons/hicolor/scalable/apps
-sudo mkdir -p /usr/local/share/metainfo
+echo -e "${BLUE}📂 Creating directories...${NC}"
+mkdir -p "$INSTALL_DIR"
+mkdir -p "$DESKTOP_DIR"
+mkdir -p "$ICON_DIR/48x48/apps"
+mkdir -p "$ICON_DIR/64x64/apps"
+mkdir -p "$ICON_DIR/128x128/apps"
+mkdir -p "$ICON_DIR/256x256/apps"
+mkdir -p "$ICON_DIR/scalable/apps"
+
+# Build the application
+echo -e "${BLUE}🔨 Building MKV Processor...${NC}"
+if [[ $EUID -eq 0 ]] && [[ -n "$SUDO_USER" ]]; then
+    echo -e "${BLUE}👤 Building as user: $ORIGINAL_USER${NC}"
+    sudo -u "$ORIGINAL_USER" cargo build --release
+else
+    cargo build --release
+fi
+
+if [ ! -f "target/release/$BINARY_NAME" ]; then
+    echo -e "${RED}❌ Build failed - binary not found!${NC}"
+    exit 1
+fi
 
 # Install binary
-echo "📦 Installing binary..."
-sudo cp target/release/mkv-processor /usr/local/bin/
+echo -e "${BLUE}📦 Installing binary...${NC}"
+cp "target/release/$BINARY_NAME" "$INSTALL_DIR/$APP_NAME"
+chmod +x "$INSTALL_DIR/$APP_NAME"
 
-# Install desktop file
-echo "📋 Installing desktop entry..."
-sudo cp com.example.MkvProcessor.desktop /usr/local/share/applications/
+# Install icons
+echo -e "${BLUE}🎨 Installing icons...${NC}"
 
-# Install icon (create simple SVG if it doesn't exist)
-if [ ! -f com.example.MkvProcessor.svg ]; then
-    echo "🎨 Creating application icon..."
-    cat > com.example.MkvProcessor.svg << 'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
-  <rect width="128" height="128" rx="16" fill="#3584e4"/>
-  <text x="64" y="80" font-family="Arial" font-size="32" font-weight="bold" text-anchor="middle" fill="white">MKV</text>
-  <text x="64" y="100" font-family="Arial" font-size="12" text-anchor="middle" fill="white">Processor</text>
-</svg>
-EOF
+# Traži ikonicu u project direktorijumu
+ICON_FILE=""
+if [ -f "com.example.MkvProcessor.svg" ]; then
+    ICON_FILE="com.example.MkvProcessor.svg"
+elif [ -f "mkv-processor.svg" ]; then
+    ICON_FILE="mkv-processor.svg"
+elif [ -f "icons/mkv-processor.svg" ]; then
+    ICON_FILE="icons/mkv-processor.svg"
+elif [ -f "icon.svg" ]; then
+    ICON_FILE="icon.svg"
 fi
 
-sudo cp com.example.MkvProcessor.svg /usr/local/share/icons/hicolor/scalable/apps/
+if [ -n "$ICON_FILE" ]; then
+    echo -e "${GREEN}📁 Found icon file: $ICON_FILE${NC}"
 
-# Create metainfo file if it doesn't exist
-if [ ! -f com.example.MkvProcessor.metainfo.xml ]; then
-    echo "📄 Creating metainfo file..."
-    cat > com.example.MkvProcessor.metainfo.xml << 'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<component type="desktop-application">
-  <id>com.example.MkvProcessor</id>
-  <metadata_license>MIT</metadata_license>
-  <project_license>MIT</project_license>
-  <name>MKV Processor</name>
-  <summary>Video Processing Tool for MKV and MP4 files</summary>
-  <description>
-    <p>
-      A GTK4/Libadwaita application for processing MKV and MP4 video files.
-      Features include stream selection, subtitle embedding, and remuxing capabilities.
-    </p>
-    <ul>
-      <li>Support for MKV and MP4 input files</li>
-      <li>Stream selection (video, audio, subtitles)</li>
-      <li>External SRT subtitle embedding</li>
-      <li>Drag and drop support</li>
-      <li>Modern GNOME interface</li>
-    </ul>
-  </description>
-  <launchable type="desktop-id">com.example.MkvProcessor.desktop</launchable>
-  <provides>
-    <binary>mkv-processor</binary>
-  </provides>
-  <categories>
-    <category>AudioVideo</category>
-    <category>Video</category>
-  </categories>
-  <content_rating type="oars-1.1"/>
-  <releases>
-    <release version="1.0.0" date="2024-06-21">
-      <description>
-        <p>Initial release with full MKV and MP4 processing capabilities.</p>
-      </description>
-    </release>
-  </releases>
-</component>
-EOF
+    # Instaliraj SVG (scalable)
+    cp "$ICON_FILE" "$ICON_DIR/scalable/apps/$APP_ID.svg"
+
+    # Generiši PNG ikonice u svim rezolucijama
+    if command -v rsvg-convert &> /dev/null; then
+        echo -e "${BLUE}📐 Generating PNG icons...${NC}"
+        rsvg-convert -w 48  -h 48  "$ICON_FILE" > "$ICON_DIR/48x48/apps/$APP_ID.png"
+        rsvg-convert -w 64  -h 64  "$ICON_FILE" > "$ICON_DIR/64x64/apps/$APP_ID.png"
+        rsvg-convert -w 128 -h 128 "$ICON_FILE" > "$ICON_DIR/128x128/apps/$APP_ID.png"
+        rsvg-convert -w 256 -h 256 "$ICON_FILE" > "$ICON_DIR/256x256/apps/$APP_ID.png"
+        echo -e "${GREEN}✅ PNG icons generated${NC}"
+    else
+        echo -e "${YELLOW}⚠️  rsvg-convert not found, only SVG icon installed${NC}"
+        echo -e "${YELLOW}   Install with: sudo apt install librsvg2-bin${NC}"
+    fi
+else
+    echo -e "${YELLOW}⚠️  No icon file found, skipping icon installation${NC}"
 fi
 
-# Install metainfo
-echo "📄 Installing metadata..."
-sudo cp com.example.MkvProcessor.metainfo.xml /usr/local/share/metainfo/
+# Create .desktop file
+echo -e "${BLUE}🖥️  Creating desktop entry...${NC}"
+cat > "$DESKTOP_DIR/$APP_ID.desktop" << EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=MKV Processor
+Comment=Video Processing Tool for MKV and MP4 files
+Icon=/usr/share/icons/hicolor/256x256/apps/$APP_ID.png
+Exec=$INSTALL_DIR/$APP_NAME %U
+Terminal=false
+Categories=AudioVideo;Video;GTK;
+MimeType=video/x-matroska;video/mp4;
+Keywords=video;mkv;mp4;processor;subtitle;
+StartupNotify=true
+EOF
 
-# Update desktop database
-echo "🔄 Updating desktop database..."
-sudo update-desktop-database /usr/local/share/applications/
-sudo gtk-update-icon-cache /usr/local/share/icons/hicolor/ || true
+chmod 644 "$DESKTOP_DIR/$APP_ID.desktop"
 
-# Set permissions
-echo "🔐 Setting permissions..."
-sudo chmod +x /usr/local/bin/mkv-processor
+# Validiraj desktop fajl
+if command -v desktop-file-validate &> /dev/null; then
+    if desktop-file-validate "$DESKTOP_DIR/$APP_ID.desktop"; then
+        echo -e "${GREEN}✅ Desktop file validated${NC}"
+    else
+        echo -e "${RED}❌ Desktop file validation failed${NC}"
+    fi
+fi
 
+# Update desktop database i icon cache
+echo -e "${BLUE}🔄 Updating desktop database and icon cache...${NC}"
+if [ "$USER_INSTALL" = true ]; then
+    if command -v update-desktop-database &> /dev/null; then
+        update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+    fi
+    if command -v gtk-update-icon-cache &> /dev/null; then
+        gtk-update-icon-cache -f "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+    fi
+else
+    if command -v update-desktop-database &> /dev/null; then
+        update-desktop-database "/usr/share/applications" 2>/dev/null || true
+    fi
+    if command -v gtk-update-icon-cache &> /dev/null; then
+        gtk-update-icon-cache -f "/usr/share/icons/hicolor" 2>/dev/null || true
+    fi
+fi
+
+# Add to PATH if user install and not already there
+if [ "$USER_INSTALL" = true ]; then
+    if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
+        echo -e "${YELLOW}📝 Adding ~/.local/bin to PATH in ~/.bashrc${NC}"
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
+        echo -e "${YELLOW}🔄 Please run: source ~/.bashrc or restart your terminal${NC}"
+    fi
+fi
+
+# Success message
 echo ""
-echo "✅ Installation complete!"
+echo -e "${GREEN}✅ MKV Processor installed successfully!${NC}"
 echo ""
-echo "🎯 MKV Processor is now installed and available:"
-echo "   • Command line: mkv-processor"
-echo "   • Applications menu: Search for 'MKV Processor'"
-echo "   • Right-click MKV files: 'Open with MKV Processor'"
+echo -e "${BLUE}📍 Installation details:${NC}"
+echo -e "   Binary:  ${YELLOW}$INSTALL_DIR/$APP_NAME${NC}"
+echo -e "   Desktop: ${YELLOW}$DESKTOP_DIR/$APP_ID.desktop${NC}"
+echo -e "   Icons:   ${YELLOW}$ICON_DIR/*/apps/$APP_ID.*${NC}"
 echo ""
-echo "🚀 You can now use the application!"
+echo -e "${GREEN}🚀 You can now launch MKV Processor from:${NC}"
+echo -e "   • Application menu"
+echo -e "   • Command line: ${YELLOW}$APP_NAME${NC}"
+echo -e "   • Activities overview"
+echo ""
+echo -e "${BLUE}💡 To uninstall, run: ./uninstall.sh with same privileges${NC}"

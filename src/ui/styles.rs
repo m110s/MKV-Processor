@@ -474,10 +474,22 @@ pub fn setup_css() {
         .file-context-menu {
             min-width: 120px;
         }
-        
-                /* ========== TOOLTIPS ========== */
-        /* Default GTK/libadwaita tooltip styling */
-        
+
+        /* ========== TOOLTIPS ========== */
+        /* Tamna accent boja sa belim tekstom */
+        tooltip {
+        /* background-color: shade(@accent_bg_color, 0.8);
+            color: white;
+            border: 1px solid alpha(@accent_bg_color, 0.9); */
+            border-radius: 10px;
+            padding: 16px 16px;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+        }
+
+        tooltip label {
+            color: white;
+        }
+
          ";
 
     css_provider.load_from_data(css_content);

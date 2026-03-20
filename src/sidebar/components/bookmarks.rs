@@ -24,19 +24,19 @@ impl BookmarkManager {
         if let Some(downloads) = dirs::download_dir() {
             let downloads_path = downloads.to_string_lossy().to_string();
             if !bookmarks.iter().any(|(_, p)| p == &downloads_path) { // iter() umesto values()
-                bookmarks.push(("⬇️ Downloads".to_string(), downloads_path)); // push tuple
+                bookmarks.push(("Downloads".to_string(), downloads_path)); // push tuple
             }
         }
         if let Some(videos) = dirs::video_dir() {
             let videos_path = videos.to_string_lossy().to_string();
             if !bookmarks.iter().any(|(_, p)| p == &videos_path) {
-                bookmarks.push(("🎬 Videos".to_string(), videos_path));
+                bookmarks.push(("Videos".to_string(), videos_path));
             }
         }
         if let Some(home) = dirs::home_dir() {
             let home_path = home.to_string_lossy().to_string();
             if !bookmarks.iter().any(|(_, p)| p == &home_path) {
-                bookmarks.push(("🏡 Home".to_string(), home_path));
+                bookmarks.push(("Home".to_string(), home_path));
             }
         }
 
@@ -68,7 +68,7 @@ impl BookmarkManager {
     // ⭐ NOVA METODA: Reorder bookmark
     pub fn reorder_bookmark(&self, dragged_name: &str, target_name: &str) {
         let mut bookmarks = self.bookmarks.borrow_mut();
-        
+
         // Pronađi indekse
         if let (Some(dragged_idx), Some(target_idx)) = (
             bookmarks.iter().position(|(name, _)| name == dragged_name),
@@ -76,16 +76,16 @@ impl BookmarkManager {
         ) {
             // Ukloni dragged item
             let dragged_item = bookmarks.remove(dragged_idx);
-            
+
             // ⭐ NOVA LOGIKA: Ubaci na poziciju target-a
             let insert_idx = if dragged_idx < target_idx {
                 target_idx - 1  // Ako dragging na dole, insert pre target-a
             } else {
                 target_idx      // Ako dragging na gore, insert na target poziciju
             };
-            
+
             bookmarks.insert(insert_idx, dragged_item);
-            
+
         }
     }
     // ⭐ NOVA METODA: Move bookmark to end
@@ -101,21 +101,21 @@ impl BookmarkManager {
     // ⭐ NOVA METODA: Insert bookmark after target
     pub fn insert_after(&self, dragged_name: &str, target_name: &str) {
         let mut bookmarks = self.bookmarks.borrow_mut();
-        
+
         if let (Some(dragged_idx), Some(target_idx)) = (
             bookmarks.iter().position(|(name, _)| name == dragged_name),
             bookmarks.iter().position(|(name, _)| name == target_name)
         ) {
             // Ukloni dragged item
             let dragged_item = bookmarks.remove(dragged_idx);
-            
+
             // ⭐ Insert AFTER target (target_idx + 1)
             let insert_idx = if dragged_idx < target_idx {
                 target_idx  // Ako je dragged bio pre target-a, target_idx je sada -1, pa +1 = target_idx
             } else {
                 target_idx + 1  // Ako je dragged bio posle target-a, dodaj +1
             };
-            
+
             bookmarks.insert(insert_idx, dragged_item);
         }
     }
@@ -132,11 +132,11 @@ pub fn create_bookmark_row(
     path: &str,
     bookmark_manager: Rc<BookmarkManager>,
     on_click: Option<Box<dyn Fn(&str)>>,
-    on_refresh: Option<Rc<dyn Fn()>> 
+    on_refresh: Option<Rc<dyn Fn()>>
 ) -> adw::ActionRow {
     let row = adw::ActionRow::new();
     let _row_for_removal = row.clone();
-    
+
     // ⭐ NOVI PRISTUP: Kreiraj glavni container koji drži content + dugme
     let main_container = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
     main_container.set_margin_start(8);
@@ -146,26 +146,55 @@ pub fn create_bookmark_row(
 
     // Content box sa title i subtitle
     let content_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-    content_box.set_hexpand(true); // Uzima najveći deo prostora
+    content_box.set_hexpand(true);
 
     // Title label
     let title_label = gtk4::Label::new(Some(name));
     title_label.set_halign(gtk4::Align::Start);
     title_label.add_css_class("body");
-    title_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle); 
+    title_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
 
-    // Subtitle label sa ellipsize
+    // Folder ikonica + title u jedan red
+
+    let icon_name = if path.contains("/Downloads") {
+        "folder-download-symbolic"
+    } else if path.contains("/Videos") {
+        "folder-videos-symbolic"
+    } else if path.contains("/Music") {
+        "folder-music-symbolic"
+    } else if path.contains("/Pictures") {
+        "folder-pictures-symbolic"
+    } else if path.contains("/Documents") {
+        "folder-documents-symbolic"
+    } else if path == dirs::home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default() {
+        "user-home-symbolic"
+    } else {
+        "folder-symbolic"
+    };
+
+    let icon = gtk4::Image::from_icon_name(icon_name);
+
+    icon.set_icon_size(gtk4::IconSize::Normal);
+    icon.add_css_class("accent");
+    icon.set_valign(gtk4::Align::Center);
+    icon.set_margin_end(4);
+
+    let title_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+    title_row.append(&icon);
+    title_row.append(&title_label);
+
+    // Subtitle label
     let subtitle_label = gtk4::Label::new(Some(path));
     subtitle_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
     subtitle_label.set_halign(gtk4::Align::Start);
     subtitle_label.add_css_class("caption");
     subtitle_label.set_max_width_chars(50);
-    subtitle_label.set_margin_top(4);        // Razmak od title-a
-    subtitle_label.set_margin_start(16);      // Levi margin (indent)
-    subtitle_label.set_margin_end(0);        // Desni margin  
+    subtitle_label.set_margin_top(4);
+    subtitle_label.set_margin_start(16);
+    subtitle_label.set_margin_end(0);
     subtitle_label.set_margin_bottom(0);
 
-    content_box.append(&title_label);
+    content_box.append(&title_row);
     content_box.append(&subtitle_label);
 
     // Delete dugme
@@ -181,7 +210,7 @@ pub fn create_bookmark_row(
     let row_clone = row.clone();
     remove_btn.connect_clicked(move |_| {
         bookmark_manager_clone.remove_bookmark(&name_clone);
-        
+
         // Save to config after removal
         let remaining_bookmarks = bookmark_manager_clone.get_bookmarks();
         crate::app::config::ConfigManager::save_bookmarks(&remaining_bookmarks);
@@ -198,7 +227,8 @@ pub fn create_bookmark_row(
     // Dodaj content i dugme u glavni container
     main_container.append(&content_box);
     main_container.append(&remove_btn);
-    
+
+
     // ⭐ NOVO: Dodaj DnD za reordering
     let drag_source = gtk4::DragSource::new();
     drag_source.set_actions(gtk4::gdk::DragAction::MOVE);
@@ -219,7 +249,7 @@ pub fn create_bookmark_row(
     let drop_target = gtk4::DropTarget::new(gtk4::glib::Type::STRING, gtk4::gdk::DragAction::MOVE);
     let bookmark_name_for_drop = name.to_string();
     let bookmark_manager_for_drop = bookmark_manager.clone();
-    
+
     let on_refresh_for_drop = on_refresh.clone();
     drop_target.connect_drop(move |drop_target, value, _x, y| {
         if let Ok(dragged_name) = value.get::<String>() {
@@ -228,21 +258,21 @@ pub fn create_bookmark_row(
                 if let Some(widget) = drop_target.widget() {
                     let height = widget.height();
                     let is_drop_after = y > (height as f64 / 2.0);
-                    
+
                     if is_drop_after {
                         bookmark_manager_for_drop.insert_after(&dragged_name, &bookmark_name_for_drop);
                     } else {
                         bookmark_manager_for_drop.reorder_bookmark(&dragged_name, &bookmark_name_for_drop);
                     }
                 }
-                
+
                 let updated_bookmarks = bookmark_manager_for_drop.get_bookmarks();
                 crate::app::config::ConfigManager::save_bookmarks(&updated_bookmarks);
-                
+
                 if let Some(ref refresh_fn) = on_refresh_for_drop {
                     refresh_fn();
                 }
-                
+
                 return true;
             }
         }

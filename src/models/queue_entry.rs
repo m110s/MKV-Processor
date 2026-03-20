@@ -7,6 +7,8 @@ pub struct QueueEntry {
     pub operation_label: String,
     pub status: QueueStatus,
     pub error_message: Option<String>,
+    pub processing_time: Option<String>,
+    pub processing_duration_secs: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
