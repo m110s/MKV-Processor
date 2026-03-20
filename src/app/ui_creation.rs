@@ -71,7 +71,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     file_label.set_hexpand(true);
     file_label.set_margin_start(8);
     file_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-    file_label.set_has_tooltip(true);  // DODAJTE OVO
+    file_label.set_has_tooltip(true);
     
     file_section.append(&file_label);
 
@@ -104,7 +104,6 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     title_textview.set_right_margin(8);
     title_textview.set_top_margin(12);
     title_textview.set_bottom_margin(12);
-    title_textview.set_wrap_mode(gtk4::WrapMode::None);
     
     let title_edit_button = Button::new();
     title_edit_button.set_icon_name("edit-symbolic");

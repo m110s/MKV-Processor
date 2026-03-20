@@ -481,6 +481,8 @@ fn create_stream_row(stream: &Stream) -> GtkBox {
     let subtitle = subtitle_parts.join("\n");
     let subtitle_label = Label::new(Some(&subtitle));
     subtitle_label.set_halign(gtk4::Align::Start);
+    subtitle_label.set_wrap(true);
+    subtitle_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
     subtitle_label.add_css_class("dim-label");
     subtitle_label.add_css_class("caption");
     row_box.append(&subtitle_label);
@@ -858,15 +860,12 @@ fn create_file_header_with_ellipsize(filename: &str) -> gtk4::Box {
     title_label.set_markup(&format!("<b>{}</b>", filename));
     title_label.set_halign(gtk4::Align::Center);
     title_label.set_valign(gtk4::Align::Center);
-    title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End); // Ovo sada radi!
+    title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     title_label.add_css_class("heading");
-    //title_label.add_css_class("info-header");
 
-        // Ukloni interno spacing
     title_label.set_margin_start(12);
     title_label.set_margin_end(12);
     title_label.set_margin_top(16);
-    //title_label.set_margin_bottom(12);
 
     header_box.append(&title_label);
     header_box

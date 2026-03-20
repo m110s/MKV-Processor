@@ -184,7 +184,7 @@ use libadwaita as adw;
         breadcrumb_label: Label
     ) -> (ScrolledWindow, Rc<RefCell<PathBuf>>, gio::ListStore, Rc<dyn Fn()>) {
     let scroll = ScrolledWindow::new();
-    scroll.set_policy(PolicyType::Automatic, PolicyType::Automatic);
+    scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
     scroll.set_vexpand(true);
 
     // Create ListStore with FileEntry items
