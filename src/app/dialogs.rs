@@ -33,41 +33,33 @@ pub fn show_about_dialog(app_instance: Rc<RefCell<MkvProcessorApp>>) {
 pub fn show_config_dialog(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     let window = app_instance.borrow().window.clone();
     
-    let dialog = adw::PreferencesWindow::new();
-    dialog.set_modal(true);
-    dialog.set_transient_for(Some(&window));
-    dialog.set_title(Some("Preferences"));
-    dialog.set_default_size(650, 750);
-    
-    // 🔧 DEBUG: Eksplicitno dodaj CSS klasu
-    dialog.add_css_class("debug-preferences");
-    
+    let dialog = adw::PreferencesDialog::new();
+    dialog.set_title("Preferences");
+    dialog.set_content_width(650);
+
     // General preferences page
     let general_page = create_general_page(app_instance.clone());
     dialog.add(&general_page);
-    
-    // Encoding preferences page  
+
+    // Encoding preferences page
     let encoding_page = create_encoding_page(app_instance.clone());
     dialog.add(&encoding_page);
-    
+
     // Language preferences page
     let language_page = create_language_page(app_instance.clone());
     dialog.add(&language_page);
-    
-    // NOVO: Refresh dropdown meniji kad se dialog zatvara
+
+    // Refresh dropdown meniji kad se dialog zatvara
     let app_clone_for_refresh = app_instance.clone();
-    dialog.connect_close_request(move |_| {
+    dialog.connect_closed(move |_| {
         println!("🔄 Settings dialog closing - refreshing dropdowns...");
         refresh_all_dropdowns(app_clone_for_refresh.clone());
-        
-        // 🎯 NOVO: Refresh engine indicator takođe!
+
         crate::app::application::update_engine_indicator(app_clone_for_refresh.clone());
         println!("🔧 Engine indicator refreshed after settings change");
-    
-        gtk4::glib::Propagation::Proceed
     });
-    
-    dialog.present();
+
+    dialog.present(Some(&window));
 }
 
 // NOVO: Refresh all dropdown menus in the main UI
