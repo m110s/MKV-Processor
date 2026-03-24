@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{
-    AboutDialog, Button, CheckButton, Label, ToggleButton, Orientation, Align, ListBox, 
-    ScrolledWindow, PolicyType, DragSource, DropTarget, gdk::{DragAction, ContentProvider}, 
+    Button, CheckButton, Label, ToggleButton, Orientation, Align, ListBox,
+    ScrolledWindow, PolicyType, DragSource, DropTarget, gdk::{DragAction, ContentProvider},
     glib, Widget
 };
 use gtk4::{Box as GtkBox};
@@ -15,20 +15,19 @@ use crate::utils::open_folder_dialog;
 
 pub fn show_about_dialog(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     let window = app_instance.borrow().window.clone();
-    
-    let about_dialog = AboutDialog::builder()
-        .program_name("MKV Processor")
+
+    let about_dialog = adw::AboutDialog::builder()
+        .application_name("MKV Processor")
         .version("1.0.0")
         .copyright("© 2024")
         .license_type(gtk4::License::MitX11)
         .website("https://github.com/your-repo")
-        .comments("A GTK4/Libadwaita application for processing MKV and MP4 video files\n\nCreated by:\nMilos & Claude.ai")
-        .authors(vec!["Created by:".to_string(), "Milos".to_string(), "Claude.ai".to_string()])
-        .modal(true)
-        .transient_for(&window)
+        .comments("A GTK4/Libadwaita application for processing MKV and MP4 video files")
+        .developers(vec!["Milos".to_string(), "Claude.ai".to_string()])
+        .application_icon("com.example.MkvProcessor")
         .build();
-    
-    about_dialog.present();
+
+    about_dialog.present(Some(&window));
 }
 
 pub fn show_config_dialog(app_instance: Rc<RefCell<MkvProcessorApp>>) {
