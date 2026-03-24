@@ -66,72 +66,32 @@ pub fn show_config_dialog(app_instance: Rc<RefCell<MkvProcessorApp>>) {
 fn refresh_all_dropdowns(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     if let Ok(app_ref) = app_instance.try_borrow() {
         // Refresh SRT encoding dropdown
-        refresh_dropdown_with_order(&app_ref.encoding_combo, &ConfigManager::load_encoding_order());
+        refresh_combo_row_with_order(&app_ref.encoding_combo, &ConfigManager::load_encoding_order());
         
         // Refresh SRT language dropdown
-        refresh_dropdown_with_order(&app_ref.language_combo, &ConfigManager::load_language_order());
+        refresh_combo_row_with_order(&app_ref.language_combo, &ConfigManager::load_language_order());
         
         // Refresh external audio language dropdown
-        refresh_dropdown_with_order(&app_ref.external_audio_language_combo, &ConfigManager::load_language_order());
+        refresh_combo_row_with_order(&app_ref.external_audio_language_combo, &ConfigManager::load_language_order());
         
         println!("✅ All dropdowns refreshed with new order!");
     }
 }
 
-// NOVO: Helper function to refresh a dropdown with new order
-fn refresh_dropdown_with_order(dropdown: &gtk4::DropDown, new_order: &[String]) {
-    use gtk4::{StringList, SignalListItemFactory, ListItem, StringObject, Align, Label};
-    
-    // Create new StringList with updated order
+// Helper function to refresh a ComboRow with new order
+fn refresh_combo_row_with_order(combo_row: &adw::ComboRow, new_order: &[String]) {
+    use gtk4::StringList;
+
     let string_refs: Vec<&str> = new_order.iter().map(|s| s.as_str()).collect();
     let new_list = StringList::new(&string_refs);
-    
-    // Remember current selection
-    let current_selection = dropdown.selected();
-    
-    // Set new model
-    dropdown.set_model(Some(&new_list));
-    
-    // Re-setup factory (needed for proper display)
-    let factory = SignalListItemFactory::new();
-    factory.connect_setup(move |_, list_item_obj| {
-        let list_item = list_item_obj
-            .downcast_ref::<ListItem>()
-            .expect("Should be ListItem");
-        
-        let label = Label::new(None);
-        label.set_halign(Align::Center);
-        label.set_hexpand(true);
-        list_item.set_child(Some(&label));
-    });
-    
-    factory.connect_bind(move |_, list_item_obj| {
-        let list_item = list_item_obj
-            .downcast_ref::<ListItem>()
-            .expect("Should be ListItem");
-        
-        let item = list_item
-            .item()
-            .expect("Should have item")
-            .downcast::<StringObject>()
-            .expect("Should be StringObject");
-        
-        let label = list_item
-            .child()
-            .expect("Should have child")
-            .downcast::<Label>()
-            .expect("Should be Label");
-        
-        label.set_text(&item.string());
-    });
-    
-    dropdown.set_factory(Some(&factory));
-    
-    // Try to restore selection, otherwise select first item
+
+    let current_selection = combo_row.selected();
+    combo_row.set_model(Some(&new_list));
+
     if current_selection < new_order.len() as u32 {
-        dropdown.set_selected(current_selection);
+        combo_row.set_selected(current_selection);
     } else {
-        dropdown.set_selected(0);
+        combo_row.set_selected(0);
     }
 }
 

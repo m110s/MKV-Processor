@@ -1,5 +1,7 @@
 use gtk4::prelude::*;
-use gtk4::{Button, CheckButton, DropDown, Entry};
+use gtk4::{Button, CheckButton, Entry};
+use libadwaita as adw;
+use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -379,7 +381,7 @@ pub fn setup_extract_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
 }
 
 // FIX: Async encoding combo handler to avoid double borrow
-pub fn setup_encoding_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, encoding_combo: DropDown) {
+pub fn setup_encoding_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, encoding_combo: adw::ComboRow) {
     let app_clone = app_instance.clone();
     encoding_combo.connect_selected_notify(move |combo| {
         let selected = combo.selected();
@@ -405,7 +407,7 @@ pub fn setup_encoding_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
 }
 
 // FIX: Async language combo handler to avoid double borrow
-pub fn setup_language_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, language_combo: DropDown) {
+pub fn setup_language_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, language_combo: adw::ComboRow) {
     let app_clone = app_instance.clone();
     language_combo.connect_selected_notify(move |combo| {
         let selected = combo.selected();

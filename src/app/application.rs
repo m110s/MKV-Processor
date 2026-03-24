@@ -1,6 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Button, DropDown, Label, ListBox, TextView, Entry, Frame,
+    Button, Label, ListBox, TextView, Entry, Frame,
     ProgressBar, ToggleButton, gio,
     Box as GtkBox, Stack, CheckButton,
 };
@@ -32,18 +32,18 @@ pub struct MkvProcessorApp {
     pub srt_section: GtkBox,
     pub advanced_section: GtkBox,
     pub srt_file_label: Label,
-    pub encoding_combo: DropDown,
-    pub language_combo: DropDown,
+    pub encoding_combo: adw::ComboRow,
+    pub language_combo: adw::ComboRow,
     pub srt_default_check: CheckButton,
     pub srt_forced_check: CheckButton,
 
     // External Audio komponente
     pub external_audio_file_label: Label,
     pub external_audio_file_button: Button,
-    pub external_audio_language_combo: DropDown,
-    pub external_audio_volume_combo: DropDown,
-    pub external_audio_quality_combo: DropDown,
-    pub external_audio_format_combo: DropDown,
+    pub external_audio_language_combo: adw::ComboRow,
+    pub external_audio_volume_combo: adw::ComboRow,
+    pub external_audio_quality_combo: adw::ComboRow,
+    pub external_audio_format_combo: adw::ComboRow,
     pub external_audio_delay_input: Entry,
     pub external_audio_default_check: CheckButton,
     pub external_audio_forced_check: CheckButton,

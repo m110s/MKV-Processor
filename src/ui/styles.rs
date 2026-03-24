@@ -417,6 +417,12 @@ pub fn setup_css() {
              opacity: 0.3;
          }
 
+         /* ComboRow - centered layout with inset padding */
+         .combo-row-wide {
+             padding-left: 50px;
+             padding-right: 60px;
+         }
+
          /* Engine Indicator Styles */
          .engine-indicator {
              font-size: 0.85em;

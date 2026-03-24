@@ -1,9 +1,9 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Button, DropDown, Frame, Label, ListBox, TextView, Entry,
+    Button, Frame, Label, ListBox, TextView, Entry,
     Orientation, ProgressBar, ToggleButton,
     Align, Box as GtkBox, PolicyType, SelectionMode,
-    StringList, Expression, SignalListItemFactory, ListItem, StringObject,
+    StringList, SignalListItemFactory, ListItem, StringObject,
     ScrolledWindow, CheckButton,
 };
 use libadwaita as adw;
@@ -23,18 +23,18 @@ pub struct UIComponents {
     pub srt_section: GtkBox,
     pub advanced_section: GtkBox,
     pub srt_file_label: Label,
-    pub encoding_combo: DropDown,
-    pub language_combo: DropDown,
+    pub encoding_combo: adw::ComboRow,
+    pub language_combo: adw::ComboRow,
     pub srt_default_check: CheckButton,
     pub srt_forced_check: CheckButton,
     
     // NOVO: External Audio komponente
     pub external_audio_file_label: Label,
     pub external_audio_file_button: Button,
-    pub external_audio_language_combo: DropDown,
-    pub external_audio_volume_combo: DropDown,
-    pub external_audio_quality_combo: DropDown,
-    pub external_audio_format_combo: DropDown,
+    pub external_audio_language_combo: adw::ComboRow,
+    pub external_audio_volume_combo: adw::ComboRow,
+    pub external_audio_quality_combo: adw::ComboRow,
+    pub external_audio_format_combo: adw::ComboRow,
     pub external_audio_delay_input: Entry,
     pub external_audio_default_check: CheckButton,
     pub external_audio_forced_check: CheckButton,
@@ -253,10 +253,10 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
 struct AdvancedComponents {
     external_audio_file_label: Label,
     external_audio_file_button: Button,
-    external_audio_language_combo: DropDown,
-    external_audio_volume_combo: DropDown,
-    external_audio_quality_combo: DropDown,
-    external_audio_format_combo: DropDown,
+    external_audio_language_combo: adw::ComboRow,
+    external_audio_volume_combo: adw::ComboRow,
+    external_audio_quality_combo: adw::ComboRow,
+    external_audio_format_combo: adw::ComboRow,
     external_audio_delay_input: Entry,
     external_audio_default_check: CheckButton,
     external_audio_forced_check: CheckButton,
@@ -315,37 +315,16 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
     audio_file_row.set_child(Some(&audio_file_box));
 
     // Language selection
-    let language_box = GtkBox::new(Orientation::Horizontal, 8);
-    language_box.set_margin_top(8);
-    language_box.set_margin_bottom(8);
-    language_box.set_margin_start(8);
-    language_box.set_margin_end(8);
-    
     let language_strings = ConfigManager::load_language_order();
     let language_list = StringList::new(&language_strings.iter().map(|s| s.as_str()).collect::<Vec<&str>>());
-    let language_combo = DropDown::new(Some(language_list), None::<&Expression>);
+    let language_combo = adw::ComboRow::new();
+    language_combo.set_title("Audio language");
+    language_combo.set_model(Some(&language_list));
     language_combo.set_selected(0);
-    language_combo.set_size_request(200, 35);
-    setup_dropdown_factory(&language_combo);
-    
-    let language_desc_label = Label::new(Some("Choose audio language"));
-    language_desc_label.set_halign(Align::Start);
-    language_desc_label.set_hexpand(true);
-    language_desc_label.add_css_class("dim-label");
-    
-    language_box.append(&language_combo);
-    language_box.append(&language_desc_label);
-    
-    let language_row = adw::ActionRow::new();
-    language_row.set_child(Some(&language_box));
+    language_combo.add_css_class("combo-row-wide");
+    setup_combo_row_factory(&language_combo);
 
     // Volume selection
-    let volume_box = GtkBox::new(Orientation::Horizontal, 8);
-    volume_box.set_margin_top(8);
-    volume_box.set_margin_bottom(8);
-    volume_box.set_margin_start(8);
-    volume_box.set_margin_end(8);
-    
     let volume_strings = vec![
         "No change (100%)",
         "Quiet (50%)",
@@ -354,29 +333,14 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
         "Much louder (150%)"
     ];
     let volume_list = StringList::new(&volume_strings);
-    let volume_combo = DropDown::new(Some(volume_list), None::<&Expression>);
+    let volume_combo = adw::ComboRow::new();
+    volume_combo.set_title("Volume adjustment");
+    volume_combo.set_model(Some(&volume_list));
     volume_combo.set_selected(0);
-    volume_combo.set_size_request(200, 35);
-    setup_dropdown_factory(&volume_combo);
-    
-    let volume_desc_label = Label::new(Some("Volume adjustment"));
-    volume_desc_label.set_halign(Align::Start);
-    volume_desc_label.set_hexpand(true);
-    volume_desc_label.add_css_class("dim-label");
-    
-    volume_box.append(&volume_combo);
-    volume_box.append(&volume_desc_label);
-    
-    let volume_row = adw::ActionRow::new();
-    volume_row.set_child(Some(&volume_box));
+    volume_combo.add_css_class("combo-row-wide");
+    setup_combo_row_factory(&volume_combo);
 
     // Quality selection
-    let quality_box = GtkBox::new(Orientation::Horizontal, 8);
-    quality_box.set_margin_top(8);
-    quality_box.set_margin_bottom(8);
-    quality_box.set_margin_start(8);
-    quality_box.set_margin_end(8);
-    
     let quality_strings = vec![
         "Copy original (recomm.)",
         "High quality (320k)",
@@ -384,29 +348,14 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
         "Standard quality (192k)"
     ];
     let quality_list = StringList::new(&quality_strings);
-    let quality_combo = DropDown::new(Some(quality_list), None::<&Expression>);
+    let quality_combo = adw::ComboRow::new();
+    quality_combo.set_title("Audio quality");
+    quality_combo.set_model(Some(&quality_list));
     quality_combo.set_selected(0);
-    quality_combo.set_size_request(200, 35);
-    setup_dropdown_factory(&quality_combo);
-    
-    let quality_desc_label = Label::new(Some("Audio quality"));
-    quality_desc_label.set_halign(Align::Start);
-    quality_desc_label.set_hexpand(true);
-    quality_desc_label.add_css_class("dim-label");
-    
-    quality_box.append(&quality_combo);
-    quality_box.append(&quality_desc_label);
-    
-    let quality_row = adw::ActionRow::new();
-    quality_row.set_child(Some(&quality_box));
+    quality_combo.add_css_class("combo-row-wide");
+    setup_combo_row_factory(&quality_combo);
 
     // Format selection
-    let format_box = GtkBox::new(Orientation::Horizontal, 8);
-    format_box.set_margin_top(8);
-    format_box.set_margin_bottom(8);
-    format_box.set_margin_start(8);
-    format_box.set_margin_end(8);
-    
     let format_strings = vec![
         "Keep original format",
         "Convert to AAC",
@@ -414,21 +363,12 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
         "Convert to MP3"
     ];
     let format_list = StringList::new(&format_strings);
-    let format_combo = DropDown::new(Some(format_list), None::<&Expression>);
+    let format_combo = adw::ComboRow::new();
+    format_combo.set_title("Audio format");
+    format_combo.set_model(Some(&format_list));
     format_combo.set_selected(0);
-    format_combo.set_size_request(200, 35);
-    setup_dropdown_factory(&format_combo);
-    
-    let format_desc_label = Label::new(Some("Audio format"));
-    format_desc_label.set_halign(Align::Start);
-    format_desc_label.set_hexpand(true);
-    format_desc_label.add_css_class("dim-label");
-    
-    format_box.append(&format_combo);
-    format_box.append(&format_desc_label);
-    
-    let format_row = adw::ActionRow::new();
-    format_row.set_child(Some(&format_box));
+    format_combo.add_css_class("combo-row-wide");
+    setup_combo_row_factory(&format_combo);
 
     // Delay input
     let delay_box = GtkBox::new(Orientation::Horizontal, 8);
@@ -477,10 +417,10 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
     
     // Add audio rows to group
     advanced_preference_group.add(&audio_file_row);
-    advanced_preference_group.add(&language_row);
-    advanced_preference_group.add(&volume_row);
-    advanced_preference_group.add(&quality_row);
-    advanced_preference_group.add(&format_row);
+    advanced_preference_group.add(&language_combo);
+    advanced_preference_group.add(&volume_combo);
+    advanced_preference_group.add(&quality_combo);
+    advanced_preference_group.add(&format_combo);
     advanced_preference_group.add(&delay_row);
     advanced_preference_group.add(&disposition_row);
 
@@ -571,7 +511,7 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
 }
 
 // SRT sekcija sa kontrolisanim scroll-om
-fn create_srt_section() -> (GtkBox, Label, Button, DropDown, DropDown, CheckButton, CheckButton, GtkBox, gtk4::MenuButton) {
+fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow, CheckButton, CheckButton, GtkBox, gtk4::MenuButton) {
     let srt_preference_group = adw::PreferencesGroup::new();
     srt_preference_group.set_margin_start(7);
     srt_preference_group.set_margin_end(7);
@@ -632,56 +572,24 @@ fn create_srt_section() -> (GtkBox, Label, Button, DropDown, DropDown, CheckButt
     srt_file_row.set_child(Some(&srt_file_box));
 
     // Encoding selection
-    let encoding_box = GtkBox::new(Orientation::Horizontal, 8);
-    encoding_box.set_margin_top(8);
-    encoding_box.set_margin_bottom(8);
-    encoding_box.set_margin_start(8);
-    encoding_box.set_margin_end(8);
-    
     let encoding_strings = ConfigManager::load_encoding_order();
     let encoding_list = StringList::new(&encoding_strings.iter().map(|s| s.as_str()).collect::<Vec<&str>>());
-    let encoding_combo = DropDown::new(Some(encoding_list), None::<&Expression>);
+    let encoding_combo = adw::ComboRow::new();
+    encoding_combo.set_title("Subtitle encoding");
+    encoding_combo.set_model(Some(&encoding_list));
     encoding_combo.set_selected(0);
-    encoding_combo.set_size_request(200, 35);
-    
-    setup_dropdown_factory(&encoding_combo);
-    
-    let encoding_desc_label = Label::new(Some("Choose subtitle encoding"));
-    encoding_desc_label.set_halign(Align::Start);
-    encoding_desc_label.set_hexpand(true);
-    encoding_desc_label.add_css_class("dim-label");
-    
-    encoding_box.append(&encoding_combo);
-    encoding_box.append(&encoding_desc_label);
-    
-    let encoding_row = adw::ActionRow::new();
-    encoding_row.set_child(Some(&encoding_box));
+    encoding_combo.add_css_class("combo-row-wide");
+    setup_combo_row_factory(&encoding_combo);
 
     // Language selection
-    let language_box = GtkBox::new(Orientation::Horizontal, 8);
-    language_box.set_margin_top(8);
-    language_box.set_margin_bottom(8);
-    language_box.set_margin_start(8);
-    language_box.set_margin_end(8);
-    
     let language_strings = ConfigManager::load_language_order();
     let language_list = StringList::new(&language_strings.iter().map(|s| s.as_str()).collect::<Vec<&str>>());
-    let language_combo = DropDown::new(Some(language_list), None::<&Expression>);
+    let language_combo = adw::ComboRow::new();
+    language_combo.set_title("Subtitle language");
+    language_combo.set_model(Some(&language_list));
     language_combo.set_selected(0);
-    language_combo.set_size_request(200, 35);
-    
-    setup_dropdown_factory(&language_combo);
-    
-    let language_desc_label = Label::new(Some("Choose subtitle language"));
-    language_desc_label.set_halign(Align::Start);
-    language_desc_label.set_hexpand(true);
-    language_desc_label.add_css_class("dim-label");
-    
-    language_box.append(&language_combo);
-    language_box.append(&language_desc_label);
-    
-    let language_row = adw::ActionRow::new();
-    language_row.set_child(Some(&language_box));
+    language_combo.add_css_class("combo-row-wide");
+    setup_combo_row_factory(&language_combo);
     
     // Disposition checkboxes
     let disposition_box = GtkBox::new(Orientation::Horizontal, 16);
@@ -706,8 +614,8 @@ fn create_srt_section() -> (GtkBox, Label, Button, DropDown, DropDown, CheckButt
     disposition_row.set_child(Some(&disposition_box));
     
     srt_preference_group.add(&srt_file_row);
-    srt_preference_group.add(&encoding_row);
-    srt_preference_group.add(&language_row);
+    srt_preference_group.add(&encoding_combo);
+    srt_preference_group.add(&language_combo);
     srt_preference_group.add(&disposition_row);
     
     // Container sa scroll kontrolom
@@ -733,37 +641,43 @@ fn create_srt_section() -> (GtkBox, Label, Button, DropDown, DropDown, CheckButt
     (srt_section, srt_file_label, srt_file_button, encoding_combo, language_combo, srt_default_check, srt_forced_check, srt_file_box, srt_recent_button)
 }
 
-fn setup_dropdown_factory(dropdown: &DropDown) {
-    let factory = SignalListItemFactory::new();
-    factory.connect_setup(move |_, list_item_obj| {
-        let list_item = list_item_obj
-            .downcast_ref::<ListItem>()
-            .expect("Should be ListItem");
-        
+/// Sets custom factories on a ComboRow so both popup and selected value show full text.
+fn setup_combo_row_factory(combo_row: &adw::ComboRow) {
+    // Factory for the selected value display (no ellipsis)
+    let selected_factory = SignalListItemFactory::new();
+    selected_factory.connect_setup(|_, list_item_obj| {
+        let list_item = list_item_obj.downcast_ref::<ListItem>().unwrap();
         let label = Label::new(None);
-        label.set_halign(Align::Center);
-        label.set_hexpand(true);
+        label.set_ellipsize(gtk4::pango::EllipsizeMode::None);
         list_item.set_child(Some(&label));
     });
-    
-    factory.connect_bind(move |_, list_item_obj| {
-        let list_item = list_item_obj
-            .downcast_ref::<ListItem>()
-            .expect("Should be ListItem");
-        
-        let item = list_item
-            .item()
-            .expect("Should have item")
-            .downcast::<StringObject>()
-            .expect("Should be StringObject");
-        
-        let label = list_item
-            .child()
-            .expect("Should have child")
-            .downcast::<Label>()
-            .expect("Should be Label");
-        
+    selected_factory.connect_bind(|_, list_item_obj| {
+        let list_item = list_item_obj.downcast_ref::<ListItem>().unwrap();
+        let item = list_item.item().unwrap().downcast::<StringObject>().unwrap();
+        let label = list_item.child().unwrap().downcast::<Label>().unwrap();
         label.set_text(&item.string());
     });
-    dropdown.set_factory(Some(&factory));
+    combo_row.set_factory(Some(&selected_factory));
+
+    // Factory for popup list items (no ellipsis, with padding)
+    let list_factory = SignalListItemFactory::new();
+    list_factory.connect_setup(|_, list_item_obj| {
+        let list_item = list_item_obj.downcast_ref::<ListItem>().unwrap();
+        let label = Label::new(None);
+        label.set_halign(Align::Start);
+        label.set_ellipsize(gtk4::pango::EllipsizeMode::None);
+        label.set_margin_start(8);
+        label.set_margin_end(8);
+        label.set_margin_top(6);
+        label.set_margin_bottom(6);
+        list_item.set_child(Some(&label));
+    });
+    list_factory.connect_bind(|_, list_item_obj| {
+        let list_item = list_item_obj.downcast_ref::<ListItem>().unwrap();
+        let item = list_item.item().unwrap().downcast::<StringObject>().unwrap();
+        let label = list_item.child().unwrap().downcast::<Label>().unwrap();
+        label.set_text(&item.string());
+    });
+    combo_row.set_list_factory(Some(&list_factory));
 }
+

@@ -1,6 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::glib;
 use libadwaita as adw;
+use libadwaita::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::process::Command;
