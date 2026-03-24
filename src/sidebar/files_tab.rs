@@ -28,7 +28,7 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     let (browser_header, breadcrumb_label, refresh_button) = create_browser_header();
 
     // Proslijedi label u create_file_browser
-    let (browser_content, current_path, list_store, update_breadcrumb) = create_file_browser(app_instance.clone(), breadcrumb_label.clone());
+    let (browser_content, current_path, list_store, update_breadcrumb, restart_monitor) = create_file_browser(app_instance.clone(), breadcrumb_label.clone());
 
     // Store file browser state in app for refresh from queue
     {
@@ -63,7 +63,8 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         app_instance.clone(),
         current_path.clone(),
         list_store.clone(),
-        update_breadcrumb.clone()
+        update_breadcrumb.clone(),
+        restart_monitor.clone()
     );
 
     // Povezivanje + dugmeta - dodaćemo logiku nakon što dobijemo current_path
@@ -72,6 +73,7 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     let listbox_clone = bookmarks_listbox.clone();
     let list_store_for_handler = list_store.clone();
     let update_breadcrumb_for_handler = update_breadcrumb.clone();
+    let restart_monitor_for_handler = restart_monitor.clone();
     add_bookmark_btn.connect_clicked(move |_| {
         let current_folder = current_path_clone.borrow();
         let path_str = current_folder.to_string_lossy().to_string();
@@ -89,6 +91,7 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         let list_store_for_new = list_store_for_handler.clone();
         let update_breadcrumb_for_new = update_breadcrumb_for_handler.clone();
 
+        let restart_monitor_for_new = restart_monitor_for_handler.clone();
         let nav_callback_new = Some(Box::new(move |clicked_path: &str| {
             println!("Navigating to new bookmark: {}", clicked_path);
             let new_path = std::path::PathBuf::from(clicked_path);
@@ -96,6 +99,7 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
 
             crate::sidebar::components::file_browser::load_directory(&list_store_for_new, &new_path);
             update_breadcrumb_for_new();
+            restart_monitor_for_new();
         }) as Box<dyn Fn(&str)>);
 
         // Dodaj u UI sa navigation callback
@@ -160,7 +164,8 @@ fn create_bookmarks_section(
     _app_instance: Rc<RefCell<MkvProcessorApp>>,
     current_path: Rc<RefCell<std::path::PathBuf>>,
     list_store: gio::ListStore,
-    update_breadcrumb: Rc<dyn Fn()>
+    update_breadcrumb: Rc<dyn Fn()>,
+    restart_monitor: Rc<dyn Fn()>
 ) -> (ScrolledWindow, Rc<BookmarkManager>, ListBox) {
     let scroll = ScrolledWindow::new();
     scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
@@ -182,6 +187,7 @@ fn create_bookmarks_section(
         let current_path_for_nav = current_path.clone();
         let list_store_clone = list_store.clone();
         let update_breadcrumb_clone = update_breadcrumb.clone();
+        let restart_monitor_nav = restart_monitor.clone();
 
         let nav_callback = Some(Box::new(move |clicked_path: &str| {
             let new_path = std::path::PathBuf::from(clicked_path);
@@ -189,6 +195,7 @@ fn create_bookmarks_section(
 
             load_directory(&list_store_clone, &new_path);
             update_breadcrumb_clone();
+            restart_monitor_nav();
         }) as Box<dyn Fn(&str)>);
 
         // REFRESH callback
@@ -198,10 +205,11 @@ fn create_bookmarks_section(
         let list_store_for_refresh = list_store.clone();
         let update_breadcrumb_for_refresh = update_breadcrumb.clone();
 
+        let restart_monitor_refresh = restart_monitor.clone();
         let refresh_callback = Some(Rc::new(move || {
             refresh_bookmarks_section(&listbox_for_refresh, &bookmark_manager_for_refresh,
                                     current_path_for_refresh.clone(), list_store_for_refresh.clone(),
-                                    update_breadcrumb_for_refresh.clone());
+                                    update_breadcrumb_for_refresh.clone(), restart_monitor_refresh.clone());
         }) as Rc<dyn Fn()>);
 
         let row = create_bookmark_row(&name, &path, manager_clone, nav_callback, refresh_callback);
@@ -247,7 +255,8 @@ fn refresh_bookmarks_section(
     bookmark_manager: &Rc<BookmarkManager>,
     current_path: Rc<RefCell<std::path::PathBuf>>,
     list_store: gio::ListStore,
-    update_breadcrumb: Rc<dyn Fn()>
+    update_breadcrumb: Rc<dyn Fn()>,
+    restart_monitor: Rc<dyn Fn()>
 ) {
 
     // Clear all
@@ -263,6 +272,7 @@ fn refresh_bookmarks_section(
         let current_path_for_nav = current_path.clone();
         let list_store_clone = list_store.clone();
         let update_breadcrumb_clone = update_breadcrumb.clone();
+        let restart_monitor_nav = restart_monitor.clone();
 
         let nav_callback = Some(Box::new(move |clicked_path: &str| {
             println!("Navigating to bookmark: {}", clicked_path);
@@ -271,6 +281,7 @@ fn refresh_bookmarks_section(
 
             load_directory(&list_store_clone, &new_path);
             update_breadcrumb_clone();
+            restart_monitor_nav();
         }) as Box<dyn Fn(&str)>);
 
         // RECURSIVE refresh callback
@@ -279,11 +290,12 @@ fn refresh_bookmarks_section(
         let current_path_clone = current_path.clone();
         let list_store_clone = list_store.clone();
         let update_breadcrumb_clone = update_breadcrumb.clone();
+        let restart_monitor_recursive = restart_monitor.clone();
 
         let refresh_callback = Some(Rc::new(move || {
             refresh_bookmarks_section(&listbox_clone, &bookmark_manager_clone,
                                     current_path_clone.clone(), list_store_clone.clone(),
-                                    update_breadcrumb_clone.clone());
+                                    update_breadcrumb_clone.clone(), restart_monitor_recursive.clone());
         }) as Rc<dyn Fn()>);
 
         let row = create_bookmark_row(&name, &path, manager_clone, nav_callback, refresh_callback);

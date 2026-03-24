@@ -6,7 +6,7 @@ use gtk4::{
     glib, Label, PopoverMenu
 };
 use gtk4::{DragSource, gdk, gio};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::path::{Path, PathBuf};
 use std::fs;
@@ -182,7 +182,7 @@ use libadwaita as adw;
     pub fn create_file_browser(
         app_instance: Rc<RefCell<MkvProcessorApp>>,
         breadcrumb_label: Label
-    ) -> (ScrolledWindow, Rc<RefCell<PathBuf>>, gio::ListStore, Rc<dyn Fn()>) {
+    ) -> (ScrolledWindow, Rc<RefCell<PathBuf>>, gio::ListStore, Rc<dyn Fn()>, Rc<dyn Fn()>) {
     let scroll = ScrolledWindow::new();
     scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
     scroll.set_vexpand(true);
@@ -338,6 +338,70 @@ use libadwaita as adw;
     load_directory(&list_store, &initial_path);
     update_breadcrumb();
 
+    // File monitor for auto-refresh when files change externally (e.g. Nautilus)
+    let file_monitor: Rc<RefCell<Option<gio::FileMonitor>>> = Rc::new(RefCell::new(None));
+    let debounce_timer: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+
+    let start_monitor = {
+        let file_monitor = file_monitor.clone();
+        let debounce_timer = debounce_timer.clone();
+        let list_store_mon = list_store.clone();
+        let current_path_mon = current_path.clone();
+
+        Rc::new(move || {
+            // Cancel previous monitor
+            if let Some(old_monitor) = file_monitor.borrow_mut().take() {
+                old_monitor.cancel();
+            }
+
+            let path = current_path_mon.borrow().clone();
+            let gio_file = gio::File::for_path(&path);
+
+            match gio_file.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+                Ok(monitor) => {
+                    let list_store_cb = list_store_mon.clone();
+                    let current_path_cb = current_path_mon.clone();
+                    let debounce = debounce_timer.clone();
+
+                    monitor.connect_changed(move |_, _, _, event| {
+                        match event {
+                            gio::FileMonitorEvent::Created |
+                            gio::FileMonitorEvent::Deleted |
+                            gio::FileMonitorEvent::Renamed |
+                            gio::FileMonitorEvent::MovedIn |
+                            gio::FileMonitorEvent::MovedOut => {
+                                // Debounce: bump version, schedule refresh after 500ms
+                                let version = debounce.get().wrapping_add(1);
+                                debounce.set(version);
+
+                                let list_store_d = list_store_cb.clone();
+                                let current_path_d = current_path_cb.clone();
+                                let debounce_d = debounce.clone();
+
+                                glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+                                    if debounce_d.get() == version {
+                                        let p = current_path_d.borrow().clone();
+                                        load_directory(&list_store_d, &p);
+                                    }
+                                    glib::ControlFlow::Break
+                                });
+                            }
+                            _ => {}
+                        }
+                    });
+
+                    *file_monitor.borrow_mut() = Some(monitor);
+                }
+                Err(e) => {
+                    println!("File monitor setup failed: {}", e);
+                }
+            }
+        })
+    };
+
+    // Start initial monitor
+    start_monitor();
+
     // Handle double-click / activation
     let list_store_clone = list_store.clone();
     let app_clone = app_instance.clone();
@@ -345,6 +409,7 @@ use libadwaita as adw;
     let update_breadcrumb_clone = update_breadcrumb.clone();
     let selection_model_for_activate = selection_model.clone();
     let list_store_for_select = list_store.clone();
+    let start_monitor_activate = start_monitor.clone();
 
     list_view.connect_activate(move |_list_view, position| {
         if let Some(item) = list_store_clone.item(position) {
@@ -362,6 +427,7 @@ use libadwaita as adw;
                         load_directory(&list_store_clone, &PathBuf::from(path_str.clone()));
                         *current_path_clone.borrow_mut() = PathBuf::from(path_str);
                         update_breadcrumb_clone();
+                        start_monitor_activate();
 
                         if let Some(folder_name) = current_folder_name {
                             let sel = selection_model_for_activate.clone();
@@ -375,6 +441,7 @@ use libadwaita as adw;
                         load_directory(&list_store_clone, &PathBuf::from(path_str.clone()));
                         *current_path_clone.borrow_mut() = PathBuf::from(path_str);
                         update_breadcrumb_clone();
+                        start_monitor_activate();
                     }
                 } else {
                     let path_lower = path_str.to_lowercase();
@@ -491,6 +558,7 @@ use libadwaita as adw;
     let app_clone_key = app_instance.clone();
     let current_path_clone_key = current_path.clone();
     let update_breadcrumb_clone_key = update_breadcrumb.clone();
+    let start_monitor_key = start_monitor.clone();
 
     key_controller.connect_key_pressed(move |_, key, _code, modifiers| {
         match (key, modifiers) {
@@ -640,6 +708,7 @@ use libadwaita as adw;
                         *current_path_clone_key.borrow_mut() = parent_dir.clone();
                         load_directory(&list_store_key, &parent_dir);
                         update_breadcrumb_clone_key();
+                        start_monitor_key();
 
                         if let Some(folder_name) = current_folder_name {
                             let sel_clone = selection_model_key.clone();
@@ -708,7 +777,7 @@ use libadwaita as adw;
         })
     };
 
-    (scroll, current_path, list_store, update_fn)
+    (scroll, current_path, list_store, update_fn, start_monitor)
 }
 
 pub fn load_directory(list_store: &gio::ListStore, path: &Path) {
