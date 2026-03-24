@@ -163,10 +163,12 @@ impl MkvProcessorApp {
         if let Some(ref srt_file) = state.srt_file {
             let srt_name = get_filename_from_path(srt_file);
             self.srt_file_label.set_text(&srt_name);
+            self.srt_file_label.set_tooltip_text(Some(&srt_name));
             self.srt_file_label.remove_css_class("dim-label");
             self.srt_file_label.add_css_class("file-loaded");
         } else {
             self.srt_file_label.set_text("No SRT file selected");
+            self.srt_file_label.set_tooltip_text(None);
             self.srt_file_label.remove_css_class("file-loaded");
             self.srt_file_label.add_css_class("dim-label");
         }
