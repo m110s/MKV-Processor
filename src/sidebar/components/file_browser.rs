@@ -979,8 +979,8 @@ fn format_size(size: u64) -> String {
             None
         };
 
-    let dialog = adw::MessageDialog::new(window.as_ref(), Some("Delete File"), None);
-    dialog.set_size_request(400, -1);
+    let dialog = adw::AlertDialog::new(Some("Delete File"), None);
+    dialog.set_content_width(400);
 
     let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
 
@@ -1006,7 +1006,7 @@ fn format_size(size: u64) -> String {
 
     let file_path_clone = file_path.to_string();
     let dest_dir_clone = dest_dir.to_path_buf();
-    dialog.connect_response(None, move |dialog, response| {
+    dialog.connect_response(None, move |_dialog, response| {
         if response == "delete" {
             match std::fs::remove_file(&file_path_clone) {
                 Ok(_) => {
@@ -1016,10 +1016,13 @@ fn format_size(size: u64) -> String {
                 Err(e) => println!("Delete failed: {}", e),
             }
         }
-        dialog.close();
     });
 
-    dialog.present();
+    if let Some(ref win) = window {
+        dialog.present(Some(win));
+    } else {
+        dialog.present(gtk4::Widget::NONE);
+    }
 }
 
     fn show_rename_dialog(current_name: &str, file_path: &str, list_store: gio::ListStore, dest_dir: &Path, app_instance: Rc<RefCell<MkvProcessorApp>>) {
@@ -1031,8 +1034,8 @@ fn format_size(size: u64) -> String {
 
     let current_name = current_name.to_string();
 
-    let dialog = adw::MessageDialog::new(window.as_ref(), Some("Rename File"), None);
-    dialog.set_size_request(400, -1);
+    let dialog = adw::AlertDialog::new(Some("Rename File"), None);
+    dialog.set_content_width(400);
 
     let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
 
@@ -1078,35 +1081,47 @@ fn format_size(size: u64) -> String {
     dialog.add_response("rename", "Rename");
     dialog.set_default_response(Some("rename"));
 
-    let file_path_clone = file_path.to_string();
-    let dest_dir_clone = dest_dir.to_path_buf();
-    let entry_clone = entry.clone();
-    let dialog_clone = dialog.clone();
+    let file_path_owned = file_path.to_string();
+    let dest_dir_owned = dest_dir.to_path_buf();
+    let current_name_for_rename = current_name.clone();
+    let entry_for_rename = entry.clone();
+    let list_store_for_rename = list_store.clone();
 
-    dialog.connect_response(None, move |dialog, response| {
-        if response == "rename" {
-            let new_name = entry_clone.text();
-            if !new_name.is_empty() && new_name != current_name {
-                let old_path = std::path::Path::new(&file_path_clone);
-                let new_path = old_path.parent().unwrap().join(&*new_name);
+    let do_rename = Rc::new(move || {
+        let new_name = entry_for_rename.text();
+        if !new_name.is_empty() && new_name != current_name_for_rename {
+            let old_path = std::path::Path::new(&file_path_owned);
+            let new_path = old_path.parent().unwrap().join(&*new_name);
 
-                match std::fs::rename(&file_path_clone, &new_path) {
-                    Ok(_) => {
-                        println!("File renamed: {} -> {}", file_path_clone, new_path.display());
-                        load_directory(&list_store, &dest_dir_clone);
-                    }
-                    Err(e) => println!("Rename failed: {}", e),
+            match std::fs::rename(&file_path_owned, &new_path) {
+                Ok(_) => {
+                    println!("File renamed: {} -> {}", file_path_owned, new_path.display());
+                    load_directory(&list_store_for_rename, &dest_dir_owned);
                 }
+                Err(e) => println!("Rename failed: {}", e),
             }
         }
-        dialog.close();
     });
 
+    let do_rename_response = do_rename.clone();
+    dialog.connect_response(None, move |_dialog, response| {
+        if response == "rename" {
+            do_rename_response();
+        }
+    });
+
+    let do_rename_activate = do_rename.clone();
+    let dialog_clone = dialog.clone();
     entry.connect_activate(move |_| {
-        dialog_clone.response("rename");
+        do_rename_activate();
+        dialog_clone.force_close();
     });
 
-    dialog.present();
+    if let Some(ref win) = window {
+        dialog.present(Some(win));
+    } else {
+        dialog.present(gtk4::Widget::NONE);
+    }
 }
 
 fn is_video_file(filename: &str) -> bool {

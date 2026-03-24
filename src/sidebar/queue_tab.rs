@@ -624,6 +624,15 @@ fn process_next_in_queue(
 
             refresh_poll();
 
+            // Refresh file browser after completed job
+            {
+                let app_ref = app_poll.borrow();
+                if let (Some(list_store), Some(current_path)) = (&app_ref.file_browser_list_store, &app_ref.file_browser_current_path) {
+                    let path = current_path.borrow().clone();
+                    crate::sidebar::components::file_browser::load_directory(list_store, &path);
+                }
+            }
+
             // Advance to next
             index_poll.set(idx + 1);
             process_next_in_queue(

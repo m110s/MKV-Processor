@@ -71,6 +71,10 @@ pub struct MkvProcessorApp {
 
     // 🎯 NOVO: Engine indicator
     pub engine_indicator_label: Label,
+
+    // File browser state for refresh after processing
+    pub file_browser_list_store: Option<gio::ListStore>,
+    pub file_browser_current_path: Option<Rc<RefCell<std::path::PathBuf>>>,
 }
 
 impl MkvProcessorApp {
@@ -236,6 +240,9 @@ impl MkvProcessorApp {
 
             // 🎯 NOVO: Engine indicator
             engine_indicator_label,
+
+            file_browser_list_store: None,
+            file_browser_current_path: None,
         }));
 
         setup_all_handlers(app_instance.clone());

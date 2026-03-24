@@ -30,6 +30,13 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     // Proslijedi label u create_file_browser
     let (browser_content, current_path, list_store, update_breadcrumb) = create_file_browser(app_instance.clone(), breadcrumb_label.clone());
 
+    // Store file browser state in app for refresh from queue
+    {
+        let mut app_ref = app_instance.borrow_mut();
+        app_ref.file_browser_list_store = Some(list_store.clone());
+        app_ref.file_browser_current_path = Some(current_path.clone());
+    }
+
     // Connect refresh button logic (dodaj POSLE create_file_browser poziva)
     let current_path_for_refresh = current_path.clone();
     let list_store_for_refresh = list_store.clone();

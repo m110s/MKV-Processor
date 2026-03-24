@@ -151,6 +151,10 @@ impl MkvProcessorApp {
         let cancel_flag_for_success_clone = cancel_flag_for_success.clone();
         let is_cancel_for_reset_clone = is_cancel_for_reset.clone();
 
+        // File browser refresh after processing
+        let fb_list_store = self.file_browser_list_store.clone();
+        let fb_current_path = self.file_browser_current_path.clone();
+
         // 🎯 FIXED: Clone processing_start_time for the closure
         let processing_start_time_for_completion = processing_start_time;
 
@@ -174,6 +178,12 @@ impl MkvProcessorApp {
                                 cancel_flag_for_success_clone.clone(),
                                 is_cancel_for_reset_clone.clone(),
                             );
+
+                            // Refresh file browser to show new file
+                            if let (Some(list_store), Some(current_path)) = (&fb_list_store, &fb_current_path) {
+                                let path = current_path.borrow().clone();
+                                crate::sidebar::components::file_browser::load_directory(list_store, &path);
+                            }
                         }
                         Err(error) => {
                             handle_processing_error(
