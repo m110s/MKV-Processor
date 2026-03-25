@@ -2,7 +2,7 @@ use gtk4::prelude::*;
 use gtk4::{
     Button, Label, ListBox, TextView, Entry, Frame,
     ProgressBar, ToggleButton, gio,
-    Box as GtkBox, Stack, CheckButton,
+    Box as GtkBox, Stack,
 };
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -34,8 +34,6 @@ pub struct MkvProcessorApp {
     pub srt_file_label: Label,
     pub encoding_combo: adw::ComboRow,
     pub language_combo: adw::ComboRow,
-    pub srt_default_check: CheckButton,
-    pub srt_forced_check: CheckButton,
 
     // External Audio komponente
     pub external_audio_file_label: Label,
@@ -45,8 +43,6 @@ pub struct MkvProcessorApp {
     pub external_audio_quality_combo: adw::ComboRow,
     pub external_audio_format_combo: adw::ComboRow,
     pub external_audio_delay_input: Entry,
-    pub external_audio_default_check: CheckButton,
-    pub external_audio_forced_check: CheckButton,
     pub external_audio_file_box: GtkBox,
 
     // Extract komponente
@@ -68,6 +64,7 @@ pub struct MkvProcessorApp {
     pub srt_file_box: GtkBox,
     pub recent_button: gtk4::MenuButton,
     pub srt_recent_button: gtk4::MenuButton,
+    pub srt_overlap_label: Label,
 
     // 🎯 NOVO: Engine indicator
     pub engine_indicator_label: Label,
@@ -204,8 +201,6 @@ impl MkvProcessorApp {
             srt_file_label: ui_components.srt_file_label,
             encoding_combo: ui_components.encoding_combo,
             language_combo: ui_components.language_combo,
-            srt_default_check: ui_components.srt_default_check,
-            srt_forced_check: ui_components.srt_forced_check,
 
             // External Audio komponente
             external_audio_file_label: ui_components.external_audio_file_label,
@@ -215,8 +210,6 @@ impl MkvProcessorApp {
             external_audio_quality_combo: ui_components.external_audio_quality_combo,
             external_audio_format_combo: ui_components.external_audio_format_combo,
             external_audio_delay_input: ui_components.external_audio_delay_input,
-            external_audio_default_check: ui_components.external_audio_default_check,
-            external_audio_forced_check: ui_components.external_audio_forced_check,
             external_audio_file_box: ui_components.external_audio_file_box,
 
             // Extract komponente
@@ -238,6 +231,7 @@ impl MkvProcessorApp {
             srt_file_box: ui_components.srt_file_box,
             recent_button,
             srt_recent_button: ui_components.srt_recent_button,
+            srt_overlap_label: ui_components.srt_overlap_label,
 
             // 🎯 NOVO: Engine indicator
             engine_indicator_label,

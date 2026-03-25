@@ -1,5 +1,5 @@
 use gtk4::prelude::*;
-use gtk4::{Button, CheckButton, Entry};
+use gtk4::{Button, Entry};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
@@ -322,43 +322,6 @@ pub fn setup_external_audio_delay_handler(app_instance: Rc<RefCell<MkvProcessorA
 }
 
 // External audio disposition handlers
-pub fn setup_external_audio_disposition_handlers(
-    app_instance: Rc<RefCell<MkvProcessorApp>>,
-    default_check: CheckButton,
-    forced_check: CheckButton
-) {
-    let app_clone_default = app_instance.clone();
-    default_check.connect_toggled(move |check| {
-        let is_active = check.is_active();
-        if let Ok(app_ref) = app_clone_default.try_borrow() {
-            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.external_audio_default = is_active;
-                println!("🏷️ External Audio Default: {}", is_active);
-            }
-        }
-
-        // Update stream in list if external audio is loaded
-        if let Ok(mut app_ref) = app_clone_default.try_borrow_mut() {
-            app_ref.update_external_audio_stream_in_list();
-        }
-    });
-
-    let app_clone_forced = app_instance.clone();
-    forced_check.connect_toggled(move |check| {
-        let is_active = check.is_active();
-        if let Ok(app_ref) = app_clone_forced.try_borrow() {
-            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.external_audio_forced = is_active;
-                println!("🏷️ External Audio Forced: {}", is_active);
-            }
-        }
-
-        // Update stream in list if external audio is loaded
-        if let Ok(mut app_ref) = app_clone_forced.try_borrow_mut() {
-            app_ref.update_external_audio_stream_in_list();
-        }
-    });
-}
 
 // Extract button handler
 pub fn setup_extract_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, extract_button: Button) {
@@ -433,56 +396,6 @@ pub fn setup_language_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
     });
 }
 
-// FIX: Async disposition handlers to avoid double borrow
-pub fn setup_disposition_handlers(
-    app_instance: Rc<RefCell<MkvProcessorApp>>,
-    srt_default_check: CheckButton,
-    srt_forced_check: CheckButton
-) {
-    let app_clone_default = app_instance.clone();
-    srt_default_check.connect_toggled(move |check| {
-        let is_active = check.is_active();
-
-        // First update state
-        if let Ok(app_ref) = app_clone_default.try_borrow() {
-            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.srt_default = is_active;
-                println!("🏷️ SRT Default: {}", is_active);
-            }
-        }
-
-        // Schedule async SRT stream update to avoid double borrow
-        let app_clone_for_update = app_clone_default.clone();
-        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
-            if let Ok(mut app_ref) = app_clone_for_update.try_borrow_mut() {
-                app_ref.update_srt_stream_in_list();
-            }
-            gtk4::glib::ControlFlow::Break
-        });
-    });
-
-    let app_clone_forced = app_instance.clone();
-    srt_forced_check.connect_toggled(move |check| {
-        let is_active = check.is_active();
-
-        // First update state
-        if let Ok(app_ref) = app_clone_forced.try_borrow() {
-            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.srt_forced = is_active;
-                println!("🏷️ SRT Forced: {}", is_active);
-            }
-        }
-
-        // Schedule async SRT stream update to avoid double borrow
-        let app_clone_for_update = app_clone_forced.clone();
-        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
-            if let Ok(mut app_ref) = app_clone_for_update.try_borrow_mut() {
-                app_ref.update_srt_stream_in_list();
-            }
-            gtk4::glib::ControlFlow::Break
-        });
-    });
-}
 
 pub fn setup_process_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, process_button: Button) {
     let app_clone = app_instance.clone();

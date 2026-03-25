@@ -230,10 +230,11 @@ impl MkvProcessorApp {
         self.encoding_combo.set_selected(0);
         self.encoding_combo.set_tooltip_text(Some("Choose subtitle encoding"));
 
+        // Reset overlap row
+        self.srt_overlap_label.set_text("Load SRT to check");
+
         // Reset other SRT controls to defaults
         self.language_combo.set_selected(0);
-        self.srt_default_check.set_active(true);
-        self.srt_forced_check.set_active(true);
 
         println!("🧹 SRT state cleared when loading new video file");
     }
@@ -295,7 +296,58 @@ impl MkvProcessorApp {
         // 🎯 REFRESH UI to show cleared flags
         self.refresh_streams_list_ui();
 
+        // Check for subtitle overlaps
+        self.check_srt_overlaps(&file_path);
+
         println!("✅ SRT file set with EXTERNAL auto-clear of all subtitle dispositions");
+    }
+
+    /// Check SRT file for overlapping subtitles and update the overlap row
+    fn check_srt_overlaps(&self, file_path: &str) {
+        use std::fs;
+
+        let content = match fs::read(file_path) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).to_string(),
+            Err(_) => {
+                self.srt_overlap_label.set_text("Could not read file");
+                return;
+            }
+        };
+
+        // Parse SRT timestamps
+        let mut times: Vec<(i64, i64)> = Vec::new();
+        let time_re = regex::Regex::new(r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})").unwrap();
+
+        for cap in time_re.captures_iter(&content) {
+            let start_ms = cap[1].parse::<i64>().unwrap_or(0) * 3_600_000
+                + cap[2].parse::<i64>().unwrap_or(0) * 60_000
+                + cap[3].parse::<i64>().unwrap_or(0) * 1_000
+                + cap[4].parse::<i64>().unwrap_or(0);
+            let end_ms = cap[5].parse::<i64>().unwrap_or(0) * 3_600_000
+                + cap[6].parse::<i64>().unwrap_or(0) * 60_000
+                + cap[7].parse::<i64>().unwrap_or(0) * 1_000
+                + cap[8].parse::<i64>().unwrap_or(0);
+            times.push((start_ms, end_ms));
+        }
+
+        if times.is_empty() {
+            self.srt_overlap_label.set_text("⚠️ No subtitles found");
+            return;
+        }
+
+        // Count overlaps (where previous end_ms > next start_ms)
+        let mut overlap_count = 0;
+        for i in 1..times.len() {
+            if times[i - 1].1 > times[i].0 {
+                overlap_count += 1;
+            }
+        }
+
+        if overlap_count == 0 {
+            self.srt_overlap_label.set_text(&format!("✅ No overlaps ({} subtitles)", times.len()));
+        } else {
+            self.srt_overlap_label.set_text(&format!("⚠️ {} overlap(s) found ({} subtitles)", overlap_count, times.len()));
+        }
     }
 
     /// Add SRT as virtual stream to the list
@@ -535,8 +587,6 @@ impl MkvProcessorApp {
 
         self.encoding_combo.set_selected(0);
         self.language_combo.set_selected(0);
-        self.srt_default_check.set_active(true);
-        self.srt_forced_check.set_active(true);
 
         // Reset advanced controls
         self.external_audio_language_combo.set_selected(0);
@@ -544,8 +594,6 @@ impl MkvProcessorApp {
         self.external_audio_quality_combo.set_selected(0);
         self.external_audio_format_combo.set_selected(0);
         self.external_audio_delay_input.set_text("0");
-        self.external_audio_default_check.set_active(true);
-        self.external_audio_forced_check.set_active(false);
         println!("✅ [11] All combo boxes and checkboxes reset");
 
         // Reset title fields

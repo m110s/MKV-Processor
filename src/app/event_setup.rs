@@ -20,22 +20,12 @@ pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     setup_external_audio_file_button_handler(app_instance.clone(), app_instance.borrow().external_audio_file_button.clone());
     setup_external_audio_combo_handlers(app_instance.clone());
     setup_external_audio_delay_handler(app_instance.clone(), app_instance.borrow().external_audio_delay_input.clone());
-    setup_external_audio_disposition_handlers(
-        app_instance.clone(), 
-        app_instance.borrow().external_audio_default_check.clone(), 
-        app_instance.borrow().external_audio_forced_check.clone()
-    );
     
     // NOVO: Setup Extract button handler
     setup_extract_button_handler(app_instance.clone(), app_instance.borrow().extract_button.clone());
     
     setup_encoding_combo_handler(app_instance.clone(), app_instance.borrow().encoding_combo.clone());
     setup_language_combo_handler(app_instance.clone(), app_instance.borrow().language_combo.clone());
-    setup_disposition_handlers(
-        app_instance.clone(), 
-        app_instance.borrow().srt_default_check.clone(), 
-        app_instance.borrow().srt_forced_check.clone()
-    );
     setup_process_button_handler(app_instance.clone(), app_instance.borrow().process_button.clone());
     
     // Setup title handlers

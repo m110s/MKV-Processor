@@ -4,7 +4,7 @@ use gtk4::{
     Orientation, ProgressBar, ToggleButton,
     Align, Box as GtkBox, PolicyType, SelectionMode,
     StringList, SignalListItemFactory, ListItem, StringObject,
-    ScrolledWindow, CheckButton,
+    ScrolledWindow,
 };
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -25,9 +25,7 @@ pub struct UIComponents {
     pub srt_file_label: Label,
     pub encoding_combo: adw::ComboRow,
     pub language_combo: adw::ComboRow,
-    pub srt_default_check: CheckButton,
-    pub srt_forced_check: CheckButton,
-    
+
     // NOVO: External Audio komponente
     pub external_audio_file_label: Label,
     pub external_audio_file_button: Button,
@@ -36,8 +34,6 @@ pub struct UIComponents {
     pub external_audio_quality_combo: adw::ComboRow,
     pub external_audio_format_combo: adw::ComboRow,
     pub external_audio_delay_input: Entry,
-    pub external_audio_default_check: CheckButton,
-    pub external_audio_forced_check: CheckButton,
     pub external_audio_file_box: GtkBox,
     
     // NOVO: Extract komponente
@@ -50,7 +46,8 @@ pub struct UIComponents {
     pub srt_file_button: Button,
     pub file_section: GtkBox,
     pub srt_file_box: GtkBox,
-    pub srt_recent_button: gtk4::MenuButton,  // NOVO: SRT Recent dugme
+    pub srt_recent_button: gtk4::MenuButton,
+    pub srt_overlap_label: Label,
 }
 
 pub fn create_processing_page() -> (GtkBox, UIComponents) {
@@ -78,6 +75,8 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     // Title section
     let title_input_box = GtkBox::new(Orientation::Horizontal, 0);
     title_input_box.add_css_class("title-input-box");
+    title_input_box.add_css_class("view");
+    title_input_box.add_css_class("card");
     title_input_box.set_margin_start(8);
     title_input_box.set_margin_end(8);
     
@@ -119,8 +118,12 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
 
     // Streams section - POČETNO STANJE: vexpand(true) za remux mod
     let streams_frame = Frame::new(None);
-    streams_frame.set_margin_start(4);        // NOVO: Suziti za 2px sa leve
-    streams_frame.set_margin_end(4);          // NOVO: Suziti za 2px sa desne
+    streams_frame.add_css_class("view");
+    streams_frame.add_css_class("card");
+    streams_frame.set_margin_start(8);
+    streams_frame.set_margin_end(8);
+    streams_frame.set_margin_top(4);
+    streams_frame.set_margin_bottom(4);
     
     let streams_scroll = ScrolledWindow::new();
     streams_scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
@@ -161,7 +164,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     operations_box.append(&advanced_radio);
 
     // SRT section - sa scroll kontrolom
-    let (srt_section, srt_file_label, srt_file_button, encoding_combo, language_combo, srt_default_check, srt_forced_check, srt_file_box, srt_recent_button) = create_srt_section();
+    let (srt_section, srt_file_label, srt_file_button, encoding_combo, language_combo, srt_file_box, srt_recent_button, srt_overlap_label) = create_srt_section();
 
     // Advanced section - sa scroll kontrolom
     let (advanced_section, advanced_components) = create_advanced_section();
@@ -220,9 +223,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
         srt_file_label,
         encoding_combo,
         language_combo,
-        srt_default_check,
-        srt_forced_check,
-        
+
         // Advanced komponente
         external_audio_file_label: advanced_components.external_audio_file_label,
         external_audio_file_button: advanced_components.external_audio_file_button,
@@ -231,8 +232,6 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
         external_audio_quality_combo: advanced_components.external_audio_quality_combo,
         external_audio_format_combo: advanced_components.external_audio_format_combo,
         external_audio_delay_input: advanced_components.external_audio_delay_input,
-        external_audio_default_check: advanced_components.external_audio_default_check,
-        external_audio_forced_check: advanced_components.external_audio_forced_check,
         external_audio_file_box: advanced_components.external_audio_file_box,
         extract_button: advanced_components.extract_button,
         
@@ -243,7 +242,8 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
         srt_file_button,
         file_section,
         srt_file_box,
-        srt_recent_button,  // NOVO: Dodano SRT Recent dugme
+        srt_recent_button,
+        srt_overlap_label,
     };
 
     (processing_page, ui_components)
@@ -258,38 +258,17 @@ struct AdvancedComponents {
     external_audio_quality_combo: adw::ComboRow,
     external_audio_format_combo: adw::ComboRow,
     external_audio_delay_input: Entry,
-    external_audio_default_check: CheckButton,
-    external_audio_forced_check: CheckButton,
     external_audio_file_box: GtkBox,
     extract_button: Button,
 }
 
 // Advanced sekcija sa kontrolisanim scroll-om
 fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
-    let advanced_preference_group = adw::PreferencesGroup::new();
-    advanced_preference_group.set_margin_start(7);
-    advanced_preference_group.set_margin_end(7);
-    
-    // External Audio header
-    let audio_header_box = GtkBox::new(Orientation::Horizontal, 8);
-    audio_header_box.set_margin_top(0);
-    audio_header_box.set_margin_bottom(8);
-    audio_header_box.set_margin_start(12);
-    audio_header_box.set_margin_end(12);
-    audio_header_box.set_halign(Align::Start);
-    
-    let audio_title_label = Label::new(Some("🎵 External Audio"));
-    audio_title_label.set_halign(Align::Start);
-    audio_title_label.add_css_class("heading");
-    
-    let audio_desc_label = Label::new(Some("Add external audio file"));
-    audio_desc_label.set_halign(Align::Start);
-    audio_desc_label.add_css_class("dim-label");
-    audio_desc_label.set_margin_start(8);
-    
-    audio_header_box.append(&audio_title_label);
-    audio_header_box.append(&audio_desc_label);
-    
+    // Flat ListBox — all rows directly inside, no PreferencesGroup nesting
+    let advanced_listbox = ListBox::new();
+    advanced_listbox.set_selection_mode(SelectionMode::None);
+    advanced_listbox.add_css_class("boxed-list");
+
     // Audio file selection
     let audio_file_box = GtkBox::new(Orientation::Horizontal, 8);
     audio_file_box.set_margin_top(8);
@@ -374,8 +353,8 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
     let delay_box = GtkBox::new(Orientation::Horizontal, 8);
     delay_box.set_margin_top(8);
     delay_box.set_margin_bottom(8);
-    delay_box.set_margin_start(8);
-    delay_box.set_margin_end(8);
+    delay_box.set_margin_start(20);
+    delay_box.set_margin_end(20);
     
     let delay_input = Entry::new();
     delay_input.set_text("0");
@@ -394,103 +373,91 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
     delay_row.set_child(Some(&delay_box));
 
     // Disposition checkboxes
-    let disposition_box = GtkBox::new(Orientation::Horizontal, 16);
-    disposition_box.set_margin_top(8);
-    disposition_box.set_margin_bottom(8);
-    disposition_box.set_margin_start(8);
-    disposition_box.set_margin_end(8);
-    disposition_box.set_halign(Align::Center);
-    
-    let audio_default_check = CheckButton::with_label("Default audio");
-    audio_default_check.set_active(true);
-    audio_default_check.set_margin_end(8);
-    
-    let audio_forced_check = CheckButton::with_label("Forced audio");
-    audio_forced_check.set_active(false);
-    audio_forced_check.set_margin_start(8);
-    
-    disposition_box.append(&audio_default_check);
-    disposition_box.append(&audio_forced_check);
-    
-    let disposition_row = adw::ActionRow::new();
-    disposition_row.set_child(Some(&disposition_box));
-    
-    // Add audio rows to group
-    advanced_preference_group.add(&audio_file_row);
-    advanced_preference_group.add(&language_combo);
-    advanced_preference_group.add(&volume_combo);
-    advanced_preference_group.add(&quality_combo);
-    advanced_preference_group.add(&format_combo);
-    advanced_preference_group.add(&delay_row);
-    advanced_preference_group.add(&disposition_row);
-
-    // Extract section - separate group
-    let extract_preference_group = adw::PreferencesGroup::new();
-    extract_preference_group.set_margin_start(7);
-    extract_preference_group.set_margin_end(7);
-    extract_preference_group.set_margin_top(16);
-    
-    // Extract header and button
+    // Extract header
     let extract_box = GtkBox::new(Orientation::Horizontal, 16);
     extract_box.set_margin_top(8);
     extract_box.set_margin_bottom(8);
     extract_box.set_margin_start(12);
     extract_box.set_margin_end(12);
-    
+
     let extract_title_label = Label::new(Some("📤 Extract Selected Streams"));
     extract_title_label.set_halign(Align::Start);
     extract_title_label.add_css_class("heading");
-    
+
     extract_box.append(&extract_title_label);
-    
+
     let extract_content_box = GtkBox::new(Orientation::Horizontal, 16);
     extract_content_box.set_margin_top(8);
     extract_content_box.set_margin_bottom(8);
     extract_content_box.set_margin_start(12);
     extract_content_box.set_margin_end(12);
-    
+
     let extract_button = Button::with_label("Extract to separate files");
     extract_button.add_css_class("suggested-action");
     extract_button.set_size_request(200, 35);
-    
+
     let extract_desc_label = Label::new(Some("Extracts selected streams to individual files with original format"));
     extract_desc_label.set_halign(Align::Start);
     extract_desc_label.set_hexpand(true);
     extract_desc_label.add_css_class("dim-label");
     extract_desc_label.set_wrap(true);
     extract_desc_label.set_wrap_mode(gtk4::pango::WrapMode::Word);
-    
+
     extract_content_box.append(&extract_button);
     extract_content_box.append(&extract_desc_label);
-    
+
     let extract_header_row = adw::ActionRow::new();
     extract_header_row.set_child(Some(&extract_box));
-    
+
     let extract_content_row = adw::ActionRow::new();
     extract_content_row.set_child(Some(&extract_content_box));
-    
-    extract_preference_group.add(&extract_header_row);
-    extract_preference_group.add(&extract_content_row);
-    
-    // Container sa scroll kontrolom
-    let preferences_container = GtkBox::new(Orientation::Vertical, 12);
-    preferences_container.set_margin_start(6);
-    preferences_container.set_margin_end(6);
-    preferences_container.set_margin_top(8);
-    preferences_container.set_margin_bottom(8);
-    preferences_container.append(&advanced_preference_group);
-    preferences_container.append(&extract_preference_group);
-    
+
+    // Audio header - same style as extract header
+    let audio_header_box = GtkBox::new(Orientation::Horizontal, 16);
+    audio_header_box.set_margin_top(8);
+    audio_header_box.set_margin_bottom(8);
+    audio_header_box.set_margin_start(12);
+    audio_header_box.set_margin_end(12);
+
+    let audio_title_label = Label::new(Some("🎵 External Audio"));
+    audio_title_label.set_halign(Align::Start);
+    audio_title_label.add_css_class("heading");
+
+    audio_header_box.append(&audio_title_label);
+
+    let audio_header_row = adw::ActionRow::new();
+    audio_header_row.set_child(Some(&audio_header_box));
+
+    // Add all rows to flat listbox
+    advanced_listbox.append(&extract_header_row);
+    advanced_listbox.append(&extract_content_row);
+    advanced_listbox.append(&audio_header_row);
+    advanced_listbox.append(&audio_file_row);
+    advanced_listbox.append(&language_combo);
+    advanced_listbox.append(&volume_combo);
+    advanced_listbox.append(&quality_combo);
+    advanced_listbox.append(&format_combo);
+    advanced_listbox.append(&delay_row);
+
     // ScrolledWindow za Advanced sekciju
     let scroll_window = ScrolledWindow::new();
     scroll_window.set_policy(PolicyType::Never, PolicyType::Automatic);
-    scroll_window.set_child(Some(&preferences_container));
-    scroll_window.set_vexpand(true); // SRT/Advanced sekcije se šire, stream lista ne
+    scroll_window.set_child(Some(&advanced_listbox));
+    scroll_window.set_vexpand(true);
     scroll_window.set_min_content_height(200);
-    println!("🔧 ADVANCED: Using controlled ScrolledWindow");
-    
+
+    // Frame sa zaobljenim ivicama
+    let advanced_frame = Frame::new(None);
+    advanced_frame.set_child(Some(&scroll_window));
+    advanced_frame.add_css_class("view");
+    advanced_frame.add_css_class("card");
+    advanced_frame.set_margin_start(8);
+    advanced_frame.set_margin_end(8);
+    advanced_frame.set_margin_top(4);
+    advanced_frame.set_margin_bottom(4);
+
     let advanced_section = GtkBox::new(Orientation::Vertical, 0);
-    advanced_section.append(&scroll_window);
+    advanced_section.append(&advanced_frame);
     advanced_section.set_visible(false);
 
     let advanced_components = AdvancedComponents {
@@ -501,8 +468,6 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
         external_audio_quality_combo: quality_combo,
         external_audio_format_combo: format_combo,
         external_audio_delay_input: delay_input,
-        external_audio_default_check: audio_default_check,
-        external_audio_forced_check: audio_forced_check,
         external_audio_file_box: audio_file_box,
         extract_button,
     };
@@ -511,10 +476,10 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
 }
 
 // SRT sekcija sa kontrolisanim scroll-om
-fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow, CheckButton, CheckButton, GtkBox, gtk4::MenuButton) {
-    let srt_preference_group = adw::PreferencesGroup::new();
-    srt_preference_group.set_margin_start(7);
-    srt_preference_group.set_margin_end(7);
+fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow, GtkBox, gtk4::MenuButton, Label) {
+    let srt_listbox = ListBox::new();
+    srt_listbox.set_selection_mode(SelectionMode::None);
+    srt_listbox.add_css_class("boxed-list");
     
     let srt_header_box = GtkBox::new(Orientation::Horizontal, 8);
     srt_header_box.set_margin_top(0);
@@ -591,54 +556,41 @@ fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow,
     language_combo.add_css_class("combo-row-wide");
     setup_combo_row_factory(&language_combo);
     
-    // Disposition checkboxes
-    let disposition_box = GtkBox::new(Orientation::Horizontal, 16);
-    disposition_box.set_margin_top(8);
-    disposition_box.set_margin_bottom(8);
-    disposition_box.set_margin_start(8);
-    disposition_box.set_margin_end(8);
-    disposition_box.set_halign(Align::Center);
-    
-    let srt_default_check = CheckButton::with_label("Default subtitle");
-    srt_default_check.set_active(true);
-    srt_default_check.set_margin_end(8);
-    
-    let srt_forced_check = CheckButton::with_label("Forced subtitle");
-    srt_forced_check.set_active(true);
-    srt_forced_check.set_margin_start(8);
-    
-    disposition_box.append(&srt_default_check);
-    disposition_box.append(&srt_forced_check);
-    
-    let disposition_row = adw::ActionRow::new();
-    disposition_row.set_child(Some(&disposition_box));
-    
-    srt_preference_group.add(&srt_file_row);
-    srt_preference_group.add(&encoding_combo);
-    srt_preference_group.add(&language_combo);
-    srt_preference_group.add(&disposition_row);
-    
-    // Container sa scroll kontrolom
-    let preferences_container = GtkBox::new(Orientation::Vertical, 12);
-    preferences_container.set_margin_start(6);
-    preferences_container.set_margin_end(6);
-    preferences_container.set_margin_top(8);
-    preferences_container.set_margin_bottom(8);
-    preferences_container.append(&srt_preference_group);
-    
-    // ScrolledWindow za SRT sekciju
+    // Overlap detection row — title left, result label right (same layout as ComboRow)
+    let overlap_row = adw::ActionRow::new();
+    overlap_row.set_title("Subtitle overlaps");
+    overlap_row.add_css_class("combo-row-wide");
+    let overlap_label = Label::new(Some("Load SRT to check"));
+    overlap_label.add_css_class("dim-label");
+    overlap_row.add_suffix(&overlap_label);
+
+    srt_listbox.append(&srt_file_row);
+    srt_listbox.append(&encoding_combo);
+    srt_listbox.append(&language_combo);
+    srt_listbox.append(&overlap_row);
+
+    // ScrolledWindow sa fiksnom visinom
     let scroll_window = ScrolledWindow::new();
     scroll_window.set_policy(PolicyType::Never, PolicyType::Automatic);
-    scroll_window.set_child(Some(&preferences_container));
-    scroll_window.set_vexpand(true); // SRT/Advanced sekcije se šire, stream lista ne
-    scroll_window.set_min_content_height(150);
-    println!("🔧 SRT: Using controlled ScrolledWindow");
-    
+    scroll_window.set_child(Some(&srt_listbox));
+    scroll_window.set_size_request(-1, 248);
+
+    // Frame sa .view .card klasama (isto kao Advanced)
+    let srt_frame = Frame::new(None);
+    srt_frame.set_child(Some(&scroll_window));
+    srt_frame.add_css_class("view");
+    srt_frame.add_css_class("card");
+    srt_frame.set_margin_start(8);
+    srt_frame.set_margin_end(8);
+    srt_frame.set_margin_top(4);
+    srt_frame.set_margin_bottom(4);
+
     let srt_section = GtkBox::new(Orientation::Vertical, 0);
-    srt_section.append(&scroll_window);
+    srt_section.set_vexpand(true);
+    srt_section.append(&srt_frame);
     srt_section.set_visible(false);
 
-    (srt_section, srt_file_label, srt_file_button, encoding_combo, language_combo, srt_default_check, srt_forced_check, srt_file_box, srt_recent_button)
+    (srt_section, srt_file_label, srt_file_button, encoding_combo, language_combo, srt_file_box, srt_recent_button, overlap_label)
 }
 
 /// Sets custom factories on a ComboRow so both popup and selected value show full text.
