@@ -155,9 +155,29 @@ pub fn parse_streams_bash_style(output: &str) -> Result<Vec<Stream>, String> {
                     let is_default = current_disposition.contains("default=1");
                     let is_forced = current_disposition.contains("forced=1");
 
-                    // 🎯 MOVED TO file_operations.rs: Auto-select logika
+                    // Detect embedded cover art: video stream with image codec (mjpeg/png)
+                    // or no bitrate + portrait/square dimensions typical of poster art
+                    let is_cover_art = current_codec_type == "video" && (
+                        matches!(current_codec.as_str(), "mjpeg" | "png" | "bmp" | "gif" | "tiff" | "webp" | "jpegls")
+                        || (current_bitrate.is_none()
+                            && current_width.is_some()
+                            && current_height.is_some()
+                            && current_height.unwrap_or(0) > current_width.unwrap_or(0))
+                    );
+
+                    let effective_stream_type = if is_cover_art {
+                        println!("🖼️ Stream {} detected as cover art ({}x{}, codec={}), reclassifying as cover_art",
+                            stream_index,
+                            current_width.unwrap_or(0), current_height.unwrap_or(0),
+                            current_codec);
+                        "cover_art".to_string()
+                    } else {
+                        current_codec_type.clone()
+                    };
+
+                    // Auto-select uses effective type so cover_art won't match "video" => true
                     let should_select = should_auto_select_stream(
-                        &current_codec_type,
+                        &effective_stream_type,
                         &current_language,
                         &current_title,
                         is_default
@@ -165,7 +185,7 @@ pub fn parse_streams_bash_style(output: &str) -> Result<Vec<Stream>, String> {
 
                     let mut stream = Stream::new(
                         stream_index,
-                        current_codec_type.clone(),
+                        effective_stream_type,
                         current_codec.clone(),
                         Some(current_language.clone()),
                         Some(current_title.clone()),

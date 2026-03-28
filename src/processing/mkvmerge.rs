@@ -95,7 +95,7 @@ fn build_mkvmerge_args(state: &AppState, input_file: &str, output_file: &str) ->
         let mut subtitle_track_info = Vec::new(); // (original_index, user_default, user_forced)
         
         for stream in &streams_in_order {
-            if stream.selected && stream.stream_type != "attachment" && stream.stream_type != "srt_external" {
+            if stream.selected && stream.is_mappable() && stream.stream_type != "srt_external" {
                 match stream.stream_type.as_str() {
                     "video" => selected_video_tracks.push(stream.index.to_string()),
                     "audio" => {
@@ -247,7 +247,7 @@ fn build_mkvmerge_args(state: &AppState, input_file: &str, output_file: &str) ->
         
         // Collect tracks
         for stream in &streams_in_order {
-            if stream.selected && stream.stream_type != "attachment" && stream.stream_type != "srt_external" {
+            if stream.selected && stream.is_mappable() && stream.stream_type != "srt_external" {
                 match stream.stream_type.as_str() {
                     "video" => selected_video_tracks.push(stream.index.to_string()),
                     "audio" => {
@@ -362,8 +362,8 @@ fn calculate_mkvmerge_track_order(state: &AppState) -> String {
                         track_order_pairs.push("1:0".to_string());
                         println!("🔄   SRT: 1:0 (input 1, track 0)");
                     }
-                    "attachment" => {
-                        // Skip chapters for track order
+                    "attachment" | "cover_art" => {
+                        // Skip chapters/cover art for track order
                         continue;
                     }
                     _ => {
@@ -381,7 +381,7 @@ fn calculate_mkvmerge_track_order(state: &AppState) -> String {
         println!("🔄 Calculating track order for REMUX mode");
         
         for stream in &streams_in_order {
-            if stream.selected && stream.stream_type != "attachment" && stream.stream_type != "srt_external" {
+            if stream.selected && stream.is_mappable() && stream.stream_type != "srt_external" {
                 track_order_pairs.push(format!("0:{}", stream.index));
                 println!("🔄   {}: 0:{} (input 0, track {})", 
                          stream.stream_type, stream.index, stream.index);

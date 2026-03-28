@@ -143,8 +143,8 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
                         subtitle_streams_for_disposition.push((stream.user_default, stream.user_forced));
                         println!("🎯 Mapped SRT file as subtitle");
                     }
-                    "attachment" => {
-                        // Skip attachments/chapters for now in embed mode
+                    "attachment" | "cover_art" => {
+                        // Skip attachments/chapters/cover art
                         continue;
                     }
                     _ => {
@@ -240,7 +240,7 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         
         // ISPRAVKA: Koristi isti redosled kao za mapiranje stream-ova
         for stream in &streams_in_order {
-            if stream.selected && stream.stream_type != "attachment" {
+            if stream.selected && stream.is_mappable() {
                 match stream.stream_type.as_str() {
                     "srt_external" => {
                         // ISPRAVKA: SRT metadata - mapira se PRVI jer je PRVI u redosledu
@@ -293,20 +293,23 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         args.extend(vec![
             "-c".to_string(), "copy".to_string(),
         ]);
-        
-        // Set SRT codec for first subtitle that is SRT
-        let mut srt_subtitle_index = 0;
+
+        // Set subtitle codec overrides: SRT for external SRT, convert mov_text→srt for MKV compatibility
+        let mut sub_output_idx = 0;
         for stream in &streams_in_order {
             if stream.selected && (stream.stream_type == "subtitle" || stream.stream_type == "srt_external") {
                 if stream.stream_type == "srt_external" {
-                    args.push(format!("-c:s:{}", srt_subtitle_index));
+                    args.push(format!("-c:s:{}", sub_output_idx));
                     args.push("srt".to_string());
-                    break;
+                } else if stream.codec == "mov_text" {
+                    args.push(format!("-c:s:{}", sub_output_idx));
+                    args.push("srt".to_string());
+                    println!("🔄 Converting mov_text subtitle at s:{} to srt for MKV compatibility", sub_output_idx);
                 }
-                srt_subtitle_index += 1;
+                sub_output_idx += 1;
             }
         }
-        
+
         // 🔧 NOVA ISPRAVKA: Dodaj max_interleave_delta za subtitle probleme
         args.extend(vec![
             "-max_interleave_delta".to_string(), 
@@ -388,7 +391,7 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
 
         // Map regular streams from main video file AND srt_external
         for stream in &streams_in_order {
-            if stream.selected && stream.stream_type != "attachment" && stream.stream_type != "audio_external" {
+            if stream.selected && stream.is_mappable() && stream.stream_type != "audio_external" {
                 if stream.stream_type == "srt_external" {
                     // Map SRT from its input
                     if has_srt {
@@ -487,29 +490,23 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         // Codec settings
         args.extend(vec!["-c:v".to_string(), "copy".to_string()]);
         
-        // Subtitle codec - set SRT codec if SRT is present
-        if has_srt {
-            // Find SRT position in subtitle streams
-            let srt_position = subtitle_streams_for_disposition.iter()
-                .enumerate()
-                .position(|(idx, _)| {
-                    streams_in_order.iter()
-                        .filter(|s| s.selected && (s.stream_type == "subtitle" || s.stream_type == "srt_external"))
-                        .nth(idx)
-                        .map(|s| s.stream_type == "srt_external")
-                        .unwrap_or(false)
-                })
-                .unwrap_or(0);
-            
-            args.push(format!("-c:s:{}", srt_position));
-            args.push("srt".to_string());
-            
-            // Copy other subtitles
-            args.extend(vec!["-c:s".to_string(), "copy".to_string()]);
-            
-            println!("📄 Set SRT codec at subtitle position {}", srt_position);
-        } else {
-            args.extend(vec!["-c:s".to_string(), "copy".to_string()]);
+        // Subtitle codec: default copy, then override SRT and mov_text streams
+        args.extend(vec!["-c:s".to_string(), "copy".to_string()]);
+
+        let mut sub_output_idx = 0;
+        for stream in &streams_in_order {
+            if stream.selected && (stream.stream_type == "subtitle" || stream.stream_type == "srt_external") {
+                if stream.stream_type == "srt_external" {
+                    args.push(format!("-c:s:{}", sub_output_idx));
+                    args.push("srt".to_string());
+                    println!("📄 Set SRT codec at subtitle position {}", sub_output_idx);
+                } else if stream.codec == "mov_text" {
+                    args.push(format!("-c:s:{}", sub_output_idx));
+                    args.push("srt".to_string());
+                    println!("🔄 Converting mov_text subtitle at s:{} to srt for MKV compatibility", sub_output_idx);
+                }
+                sub_output_idx += 1;
+            }
         }
         
         // Audio codec settings based on external audio configuration
@@ -622,7 +619,7 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         let mut has_subtitles = false;
 
         for stream in &streams_in_order {
-            if stream.selected && stream.stream_type != "attachment" && stream.stream_type != "srt_external" {
+            if stream.selected && stream.is_mappable() && stream.stream_type != "srt_external" {
                 args.push("-map".to_string());
                 args.push(format!("0:{}", stream.index));
                 
@@ -686,7 +683,20 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         
         // Copy codec and metadata
         args.extend(vec!["-c".to_string(), "copy".to_string()]);
-        
+
+        // Convert mov_text subtitles to srt for MKV compatibility
+        let mut sub_output_idx = 0;
+        for stream in &streams_in_order {
+            if stream.selected && stream.stream_type == "subtitle" {
+                if stream.codec == "mov_text" {
+                    args.push(format!("-c:s:{}", sub_output_idx));
+                    args.push("srt".to_string());
+                    println!("🔄 Converting mov_text subtitle at s:{} to srt for MKV compatibility", sub_output_idx);
+                }
+                sub_output_idx += 1;
+            }
+        }
+
         // Global MKV title
         if !state.mkv_title.is_empty() {
             args.push("-metadata".to_string());
@@ -728,7 +738,7 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         let mut output_subtitle_index = 0;
 
         for stream in &streams_in_order {
-            if stream.selected && stream.stream_type != "attachment" && stream.stream_type != "srt_external" {
+            if stream.selected && stream.is_mappable() && stream.stream_type != "srt_external" {
                 match stream.stream_type.as_str() {
                     "video" => {
                         let input_video_index = video_index_map[&stream.index];

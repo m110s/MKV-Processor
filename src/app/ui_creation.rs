@@ -35,10 +35,10 @@ pub struct UIComponents {
     pub external_audio_format_combo: adw::ComboRow,
     pub external_audio_delay_input: Entry,
     pub external_audio_file_box: GtkBox,
-    
+
     // NOVO: Extract komponente
     pub extract_button: Button,
-    
+
     pub progress_bar: ProgressBar,
     pub process_button: Button,
     pub status_label: Label,
@@ -61,7 +61,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     let file_section = GtkBox::new(Orientation::Horizontal, 12);
     file_section.set_valign(Align::Center);
     file_section.add_css_class("file-drop-area");
-    
+
     let file_label = Label::new(Some("No file selected"));
     file_label.set_halign(Align::Center);
     file_label.set_valign(Align::Center);
@@ -69,7 +69,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     file_label.set_margin_start(8);
     file_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
     file_label.set_has_tooltip(true);
-    
+
     file_section.append(&file_label);
 
     // Title section
@@ -79,17 +79,17 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     title_input_box.add_css_class("card");
     title_input_box.set_margin_start(8);
     title_input_box.set_margin_end(8);
-    
+
     let title_prefix_label = Label::new(Some("Title:"));
     title_prefix_label.add_css_class("title-prefix");
     title_prefix_label.add_css_class("heading");
     title_prefix_label.set_margin_start(12);
     title_prefix_label.set_margin_end(8);
-    
+
     let title_textview = TextView::new();
     let title_buffer = title_textview.buffer();
     title_buffer.set_text("Will be auto-generated from filename");
-    
+
     title_textview.set_hexpand(true);
     title_textview.set_editable(false);
     title_textview.set_cursor_visible(false);
@@ -103,7 +103,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     title_textview.set_right_margin(8);
     title_textview.set_top_margin(12);
     title_textview.set_bottom_margin(12);
-    
+
     let title_edit_button = Button::new();
     title_edit_button.set_icon_name("edit-symbolic");
     title_edit_button.add_css_class("flat");
@@ -111,7 +111,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     title_edit_button.set_tooltip_text(Some("Edit title"));
     title_edit_button.set_size_request(40, 40);
     title_edit_button.set_margin_end(4);
-    
+
     title_input_box.append(&title_prefix_label);
     title_input_box.append(&title_textview);
     title_input_box.append(&title_edit_button);
@@ -124,18 +124,18 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     streams_frame.set_margin_end(8);
     streams_frame.set_margin_top(4);
     streams_frame.set_margin_bottom(4);
-    
+
     let streams_scroll = ScrolledWindow::new();
     streams_scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
     streams_scroll.set_min_content_height(200);
     streams_scroll.set_max_content_height(400);
     streams_scroll.set_size_request(-1, 300);
-    
+
     let streams_listbox = ListBox::new();
     streams_listbox.set_selection_mode(SelectionMode::None);
     streams_scroll.set_child(Some(&streams_listbox));
     streams_frame.set_child(Some(&streams_scroll));
-    
+
     // POČETNO STANJE: vexpand(true) jer je remux default
     streams_frame.set_vexpand(true);
     streams_frame.set_size_request(-1, 300);
@@ -146,11 +146,11 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     operations_box.set_margin_bottom(8);
     operations_box.set_halign(Align::Center);
     operations_box.set_homogeneous(true);
-    
+
     let remux_radio = ToggleButton::with_label("Remux selected streams");
     let embed_radio = ToggleButton::with_label("Remux + external SRT");
     let advanced_radio = ToggleButton::with_label("Advanced");
-    
+
     remux_radio.set_active(true);
     remux_radio.set_hexpand(true);
     remux_radio.set_size_request(200, 40);
@@ -158,7 +158,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     embed_radio.set_size_request(200, 40);
     advanced_radio.set_hexpand(true);
     advanced_radio.set_size_request(200, 40);
-    
+
     operations_box.append(&remux_radio);
     operations_box.append(&embed_radio);
     operations_box.append(&advanced_radio);
@@ -172,29 +172,29 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     // Progress and status
     let progress_bar = ProgressBar::new();
     progress_bar.set_visible(false);
-    
+
     let status_label = Label::new(Some("Ready for processing"));
     status_label.add_css_class("dim-label");
-    
+
     // Bottom buttons
     let bottom_buttons_box = GtkBox::new(Orientation::Horizontal, 16);
     bottom_buttons_box.set_halign(Align::Center);
     bottom_buttons_box.set_margin_top(8);
     bottom_buttons_box.set_homogeneous(true);
     bottom_buttons_box.set_valign(Align::Center);
-    
+
     let clear_button_bottom = Button::with_label("Remove file");
     clear_button_bottom.add_css_class("destructive-action");
     clear_button_bottom.set_size_request(250, 40);
     clear_button_bottom.set_hexpand(true);
     clear_button_bottom.set_visible(false);
-    
+
     let process_button = Button::with_label("Process file");
     process_button.set_size_request(250, 40);
     process_button.set_hexpand(true);
     process_button.add_css_class("suggested-action");
     process_button.set_sensitive(false);
-    
+
     bottom_buttons_box.append(&clear_button_bottom);
     bottom_buttons_box.append(&process_button);
 
@@ -234,7 +234,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
         external_audio_delay_input: advanced_components.external_audio_delay_input,
         external_audio_file_box: advanced_components.external_audio_file_box,
         extract_button: advanced_components.extract_button,
-        
+
         progress_bar,
         process_button,
         status_label,
@@ -276,20 +276,21 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
     audio_file_box.set_margin_start(8);
     audio_file_box.set_margin_end(8);
     audio_file_box.add_css_class("srt-drop-area");
-    
+
     let audio_file_button = Button::with_label("Choose Audio file");
     audio_file_button.set_size_request(200, 35);
     audio_file_button.add_css_class("suggested-action");
-    
+
     let audio_file_label = Label::new(Some("No audio file selected"));
-    audio_file_label.set_halign(Align::Start);
+    audio_file_label.set_halign(Align::End);
     audio_file_label.set_hexpand(true);
+    audio_file_label.set_margin_end(60);
     audio_file_label.add_css_class("dim-label");
     audio_file_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-    
+
     audio_file_box.append(&audio_file_button);
     audio_file_box.append(&audio_file_label);
-    
+
     let audio_file_row = adw::ActionRow::new();
     audio_file_row.set_child(Some(&audio_file_box));
 
@@ -355,20 +356,20 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
     delay_box.set_margin_bottom(8);
     delay_box.set_margin_start(20);
     delay_box.set_margin_end(20);
-    
+
     let delay_input = Entry::new();
     delay_input.set_text("0");
     delay_input.set_size_request(200, 35);
     delay_input.set_input_purpose(gtk4::InputPurpose::Number);
-    
+
     let delay_desc_label = Label::new(Some("Audio delay (ms) - Positive = delay, Negative = advance"));
     delay_desc_label.set_halign(Align::Start);
     delay_desc_label.set_hexpand(true);
     delay_desc_label.add_css_class("dim-label");
-    
+
     delay_box.append(&delay_input);
     delay_box.append(&delay_desc_label);
-    
+
     let delay_row = adw::ActionRow::new();
     delay_row.set_child(Some(&delay_box));
 
@@ -396,12 +397,11 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
     extract_button.add_css_class("suggested-action");
     extract_button.set_size_request(200, 35);
 
-    let extract_desc_label = Label::new(Some("Extracts selected streams to individual files with original format"));
-    extract_desc_label.set_halign(Align::Start);
+    let extract_desc_label = Label::new(Some("Extract streams to separate files"));
+    extract_desc_label.set_halign(Align::End);
     extract_desc_label.set_hexpand(true);
+    extract_desc_label.set_margin_end(60);
     extract_desc_label.add_css_class("dim-label");
-    extract_desc_label.set_wrap(true);
-    extract_desc_label.set_wrap_mode(gtk4::pango::WrapMode::Word);
 
     extract_content_box.append(&extract_button);
     extract_content_box.append(&extract_desc_label);
@@ -480,28 +480,28 @@ fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow,
     let srt_listbox = ListBox::new();
     srt_listbox.set_selection_mode(SelectionMode::None);
     srt_listbox.add_css_class("boxed-list");
-    
+
     let srt_header_box = GtkBox::new(Orientation::Horizontal, 8);
     srt_header_box.set_margin_top(0);
     srt_header_box.set_margin_bottom(8);
     srt_header_box.set_margin_start(12);
     srt_header_box.set_margin_end(12);
     srt_header_box.set_halign(Align::Center);
-    
+
     let srt_title_label = Label::new(Some("SRT Subtitles"));
     srt_title_label.set_halign(Align::Center);
     srt_title_label.add_css_class("heading");
     srt_title_label.set_has_tooltip(true);
-    
+
     let srt_desc_label = Label::new(Some("Add SRT file as additional subtitle"));
     srt_desc_label.set_halign(Align::Center);
     srt_desc_label.set_hexpand(true);
     srt_desc_label.add_css_class("dim-label");
     srt_desc_label.set_margin_start(8);
-    
+
     srt_header_box.append(&srt_title_label);
     srt_header_box.append(&srt_desc_label);
-    
+
     // SRT file selection - DODATO RECENT DUGME
     let srt_file_box = GtkBox::new(Orientation::Horizontal, 8);
     srt_file_box.set_margin_top(8);
@@ -509,17 +509,17 @@ fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow,
     srt_file_box.set_margin_start(8);
     srt_file_box.set_margin_end(8);
     srt_file_box.add_css_class("srt-drop-area");
-    
+
     let srt_file_button = Button::with_label("Choose SRT file");
     srt_file_button.set_size_request(200, 35);
     srt_file_button.add_css_class("suggested-action");
-    
+
     let srt_file_label = Label::new(Some("No SRT file selected"));
     srt_file_label.set_halign(Align::Start);
     srt_file_label.set_hexpand(true);
     srt_file_label.add_css_class("dim-label");
     srt_file_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-    
+
     // NOVO: SRT Recent Files dugme - MINIMALNO FLAT
     let srt_recent_button = gtk4::MenuButton::new();
     srt_recent_button.set_icon_name("pan-down-symbolic"); // Trougao na dole
@@ -528,11 +528,11 @@ fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow,
     srt_recent_button.add_css_class("srt-recent-mini-button");
     srt_recent_button.set_tooltip_text(Some("Recent SRT files"));
     srt_recent_button.set_size_request(18, 18); // SMANJENO sa 24 na 18
-    
+
     srt_file_box.append(&srt_file_button);
     srt_file_box.append(&srt_file_label);
     srt_file_box.append(&srt_recent_button); // NOVO: Dodano na desnu stranu
-    
+
     let srt_file_row = adw::ActionRow::new();
     srt_file_row.set_child(Some(&srt_file_box));
 
@@ -555,7 +555,7 @@ fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow,
     language_combo.set_selected(0);
     language_combo.add_css_class("combo-row-wide");
     setup_combo_row_factory(&language_combo);
-    
+
     // Overlap detection row — title left, result label right (same layout as ComboRow)
     let overlap_row = adw::ActionRow::new();
     overlap_row.set_title("Subtitle overlaps");
@@ -632,4 +632,3 @@ fn setup_combo_row_factory(combo_row: &adw::ComboRow) {
     });
     combo_row.set_list_factory(Some(&list_factory));
 }
-

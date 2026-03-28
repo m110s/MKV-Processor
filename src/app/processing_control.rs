@@ -442,7 +442,7 @@ impl MkvProcessorApp {
 
         // Filtriraj selektovane stream-ove (bez attachment/chapters)
         let selected_streams: Vec<_> = state.streams.iter()
-            .filter(|s| s.selected && s.stream_type != "attachment" && s.stream_type != "srt_external")
+            .filter(|s| s.selected && s.is_mappable() && s.stream_type != "srt_external")
             .collect();
 
         if selected_streams.is_empty() {

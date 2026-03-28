@@ -52,6 +52,11 @@ impl Stream {
         }
     }
 
+    /// Returns true if this stream is a mappable media stream (not attachment/cover art)
+    pub fn is_mappable(&self) -> bool {
+        !matches!(self.stream_type.as_str(), "attachment" | "cover_art")
+    }
+
     /// NOVO: Create external SRT stream
     pub fn new_srt_external(
         index: usize,
@@ -122,6 +127,7 @@ pub fn format_stream_type(stream_type: &str) -> &str {
         "audio" => "Audio",
         "subtitle" => "Subtitle",
         "attachment" => "Chapters",
+        "cover_art" => "Cover Art",
         "srt_external" => "SRT", // NOVO: External SRT type
         "audio_external" => "Audio (Ext)", // NOVO: External Audio type
         _ => stream_type,
