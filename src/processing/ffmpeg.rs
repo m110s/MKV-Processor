@@ -389,50 +389,49 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         let mut subtitle_streams_for_disposition: Vec<(bool, bool)> = Vec::new();
         let mut has_user_default_audio = false;
 
-        // Map regular streams from main video file AND srt_external
+        // Map all streams in display order (including external audio and SRT)
+        // External audio input index: 1 if no SRT before it, or depends on input order
+        let external_audio_input_idx = if has_external_audio { 1 } else { 0 };
+
         for stream in &streams_in_order {
-            if stream.selected && stream.is_mappable() && stream.stream_type != "audio_external" {
-                if stream.stream_type == "srt_external" {
-                    // Map SRT from its input
-                    if has_srt {
+            if stream.selected && stream.is_mappable() {
+                match stream.stream_type.as_str() {
+                    "srt_external" => {
+                        if has_srt {
+                            args.push("-map".to_string());
+                            args.push(format!("{}:0", srt_input_index));
+                            subtitle_streams_for_disposition.push((stream.user_default, stream.user_forced));
+                            println!("📄 Mapped SRT stream from input {}", srt_input_index);
+                        }
+                    }
+                    "audio_external" => {
+                        if has_external_audio {
+                            args.push("-map".to_string());
+                            args.push(format!("{}:0", external_audio_input_idx));
+                            audio_streams_for_disposition.push((stream.user_default, stream.user_forced));
+                            if stream.user_default {
+                                has_user_default_audio = true;
+                            }
+                            println!("🎵 Mapped external audio stream in display order");
+                        }
+                    }
+                    _ => {
                         args.push("-map".to_string());
-                        args.push(format!("{}:0", srt_input_index));
-                        subtitle_streams_for_disposition.push((stream.user_default, stream.user_forced));
-                        println!("📄 Mapped SRT stream from input {}", srt_input_index);
-                    }
-                    continue;
-                }
-                
-                args.push("-map".to_string());
-                args.push(format!("0:{}", stream.index));
-                
-                // Collect audio disposition info
-                if stream.stream_type == "audio" {
-                    audio_streams_for_disposition.push((stream.user_default, stream.user_forced));
-                    if stream.user_default {
-                        has_user_default_audio = true;
+                        args.push(format!("0:{}", stream.index));
+
+                        if stream.stream_type == "audio" {
+                            audio_streams_for_disposition.push((stream.user_default, stream.user_forced));
+                            if stream.user_default {
+                                has_user_default_audio = true;
+                            }
+                        }
+
+                        if stream.stream_type == "subtitle" {
+                            subtitle_streams_for_disposition.push((stream.user_default, stream.user_forced));
+                        }
                     }
                 }
-                
-                // Collect subtitle disposition info
-                if stream.stream_type == "subtitle" {
-                    subtitle_streams_for_disposition.push((stream.user_default, stream.user_forced));
-                }
             }
-        }
-        
-        // Map external audio if present
-        if has_external_audio {
-            args.push("-map".to_string());
-            args.push("1:0".to_string()); // External audio is second input, first stream
-            
-            // Add external audio to disposition tracking
-            audio_streams_for_disposition.push((state.external_audio_default, state.external_audio_forced));
-            if state.external_audio_default {
-                has_user_default_audio = true;
-            }
-            
-            println!("🎵 Mapped external audio stream");
         }
 
         // Apply audio disposition with fallback logic for ADVANCED mode
@@ -582,9 +581,16 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         
         // Copy all stream metadata from main file
         args.extend(vec![
-            "-map_metadata:s".to_string(), "0".to_string(),    
+            "-map_metadata:s".to_string(), "0".to_string(),
         ]);
-        
+
+        // Ensure proper interleaving for large video streams (AV1/HEVC with DV/HDR)
+        args.extend(vec![
+            "-max_interleave_delta".to_string(),
+            "0".to_string()
+        ]);
+        println!("🔧 Added max_interleave_delta=0 for ADVANCED mode");
+
     } else {
         // REMUX mode - also use display order
         args.push("-i".to_string());
