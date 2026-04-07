@@ -146,21 +146,8 @@ impl MkvProcessorApp {
         recent_button.set_tooltip_text(Some("Recent files"));
         header_bar.pack_start(&recent_button);
 
-        // Create hamburger menu (right side)
-        let menu_button = gtk4::MenuButton::new();
-        menu_button.set_icon_name("open-menu-symbolic");
-        menu_button.set_tooltip_text(Some("Main Menu"));
-
-        // Create GMenu model
-        let menu_model = gio::Menu::new();
-        menu_model.append(Some("Settings"), Some("app.settings"));
-        menu_model.append(Some("About MKV Processor"), Some("app.about"));
-
-        menu_button.set_menu_model(Some(&menu_model));
-
-        // 🎯 NOVO: Header layout - Recent | Title | Engine | Menu
-        header_bar.pack_end(&menu_button);          // rightmost
-        header_bar.pack_end(&engine_indicator_label); // before menu
+        // 🎯 Header layout - Recent | Title | Engine
+        header_bar.pack_end(&engine_indicator_label);
 
         let main_container = GtkBox::new(gtk4::Orientation::Vertical, 0);
         main_container.append(&header_bar);

@@ -8,6 +8,7 @@ use crate::app::{MkvProcessorApp, config::ConfigManager, dialogs::{show_about_di
 use crate::app::handlers::*;
 use crate::ui::drag_drop::*;
 use crate::ui::recent_files::create_recent_files_popover;
+use crate::utils::open_file_dialog;
 
 pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     setup_clear_button_handler(app_instance.clone(), app_instance.borrow().clear_button_bottom.clone());
@@ -162,6 +163,72 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
         show_about_dialog(app_clone_about.clone());
     });
     app.add_action(&about_action);
+
+    // Add Video action
+    let add_video_action = gio::SimpleAction::new("add-video", None);
+    let app_clone_video = app_instance.clone();
+    add_video_action.connect_activate(move |_, _| {
+        let window = app_clone_video.borrow().window.clone();
+        let app_for_callback = app_clone_video.clone();
+        open_file_dialog(
+            &window,
+            "Choose video file for processing",
+            &[
+                ("Video files", &["*.mkv", "*.mp4"]),
+                ("MKV files", &["*.mkv"]),
+                ("MP4 files", &["*.mp4"]),
+                ("All files", &["*"]),
+            ],
+            move |path| {
+                if let Some(p) = path {
+                    println!("📁 Selected file: {}", p);
+                    app_for_callback.borrow_mut().load_video_file(p);
+                }
+            },
+        );
+    });
+    app.add_action(&add_video_action);
+
+    // Add Audio action
+    let add_audio_action = gio::SimpleAction::new("add-audio", None);
+    let app_clone_audio = app_instance.clone();
+    add_audio_action.connect_activate(move |_, _| {
+        let window = app_clone_audio.borrow().window.clone();
+        let app_for_callback = app_clone_audio.clone();
+        open_file_dialog(
+            &window,
+            "Choose Audio file",
+            &[
+                ("Audio files", &["*.mp3", "*.aac", "*.ac3", "*.flac", "*.wav", "*.ogg", "*.m4a"]),
+                ("All files", &["*"]),
+            ],
+            move |path| {
+                if let Some(p) = path {
+                    app_for_callback.borrow_mut().set_external_audio_file(p);
+                }
+            },
+        );
+    });
+    app.add_action(&add_audio_action);
+
+    // Add Subtitle action
+    let add_subtitle_action = gio::SimpleAction::new("add-subtitle", None);
+    let app_clone_sub = app_instance.clone();
+    add_subtitle_action.connect_activate(move |_, _| {
+        let window = app_clone_sub.borrow().window.clone();
+        let app_for_callback = app_clone_sub.clone();
+        open_file_dialog(
+            &window,
+            "Choose SRT file",
+            &[("SRT files", &["*.srt"]), ("All files", &["*"])],
+            move |path| {
+                if let Some(p) = path {
+                    app_for_callback.borrow_mut().set_srt_file(p);
+                }
+            },
+        );
+    });
+    app.add_action(&add_subtitle_action);
 }
 
 pub fn setup_window_size_tracking(app_instance: Rc<RefCell<MkvProcessorApp>>) {

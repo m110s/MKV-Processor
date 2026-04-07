@@ -1,57 +1,31 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="bg1" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" style="stop-color:#3584e4;stop-opacity:1" />
       <stop offset="100%" style="stop-color:#1a5fb4;stop-opacity:1" />
     </linearGradient>
-    <linearGradient id="arrowGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" style="stop-color:#99d4f1;stop-opacity:1" />
-      <stop offset="100%" style="stop-color:#62a0ea;stop-opacity:1" />
-    </linearGradient>
-    <linearGradient id="stripLeft" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" style="stop-color:rgba(255,255,255,0.25);stop-opacity:1" />
-      <stop offset="50%" style="stop-color:rgba(255,255,255,0.12);stop-opacity:1" />
-      <stop offset="100%" style="stop-color:rgba(255,255,255,0.05);stop-opacity:1" />
-    </linearGradient>
-    <linearGradient id="stripRight" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" style="stop-color:rgba(255,255,255,0.05);stop-opacity:1" />
-      <stop offset="50%" style="stop-color:rgba(255,255,255,0.12);stop-opacity:1" />
-      <stop offset="100%" style="stop-color:rgba(255,255,255,0.25);stop-opacity:1" />
-    </linearGradient>
   </defs>
-  <!-- Background -->
-  <rect width="128" height="128" rx="20" fill="url(#bg1)"/>
-  <!-- Film strip left -->
-  <rect x="12" y="20" width="24" height="88" rx="3" fill="url(#stripLeft)" stroke="rgba(255,255,255,0.1)" stroke-width="0.5"/>
-  <!-- Left highlight edge -->
-  <rect x="12" y="20" width="2" height="88" rx="1" fill="rgba(255,255,255,0.2)"/>
-  <rect x="15" y="26" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.55)"/>
-  <rect x="15" y="39" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.5)"/>
-  <rect x="15" y="52" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.45)"/>
-  <rect x="15" y="65" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.45)"/>
-  <rect x="15" y="78" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.5)"/>
-  <rect x="15" y="91" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.55)"/>
-  <!-- Film strip right -->
-  <rect x="92" y="20" width="24" height="88" rx="3" fill="url(#stripRight)" stroke="rgba(255,255,255,0.1)" stroke-width="0.5"/>
-  <!-- Right highlight edge -->
-  <rect x="114" y="20" width="2" height="88" rx="1" fill="rgba(255,255,255,0.2)"/>
-  <rect x="106" y="26" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.55)"/>
-  <rect x="106" y="39" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.5)"/>
-  <rect x="106" y="52" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.45)"/>
-  <rect x="106" y="65" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.45)"/>
-  <rect x="106" y="78" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.5)"/>
-  <rect x="106" y="91" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.55)"/>
-  <!-- Merge arrows converging to center file -->
-  <polygon points="40,50 52,64 40,78" fill="url(#arrowGrad)"/>
-  <polygon points="88,50 76,64 88,78" fill="url(#arrowGrad)"/>
-  <!-- Center file (document shape) -->
-  <rect x="52" y="40" width="24" height="48" rx="4" fill="white"/>
-  <!-- Dog-ear corner -->
-  <polygon points="66,40 76,50 66,50" fill="#c0dfff"/>
-  <!-- File content lines -->
-  <rect x="56" y="54" width="16" height="3" rx="1" fill="#3584e4"/>
-  <rect x="56" y="61" width="12" height="3" rx="1" fill="#7bc8a4"/>
-  <rect x="56" y="68" width="14" height="3" rx="1" fill="#3584e4"/>
-  <rect x="56" y="75" width="10" height="3" rx="1" fill="#62a0ea"/>
+  <rect width="128" height="128" rx="20" fill="url(#bg)"/>
+  <!-- Container shape (rounded box with depth) -->
+  <rect x="24" y="24" width="80" height="80" rx="12" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.65)" stroke-width="2"/>
+  <!-- Inner divider lines -->
+  <line x1="24" y1="52" x2="104" y2="52" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+  <line x1="24" y1="76" x2="104" y2="76" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+  <!-- Video section -->
+  <polygon points="38,34 38,46 48,40" fill="white"/>
+  <text x="86" y="43" font-family="sans-serif" font-size="9" font-weight="bold" text-anchor="middle" fill="white" opacity="0.8">Video</text>
+  <!-- Audio section -->
+  <rect x="36" y="58" width="3" height="10" rx="1" fill="#7bc8a4"/>
+  <rect x="42" y="55" width="3" height="16" rx="1" fill="#7bc8a4"/>
+  <rect x="48" y="59" width="3" height="8" rx="1" fill="#7bc8a4"/>
+  <rect x="54" y="56" width="3" height="14" rx="1" fill="#7bc8a4"/>
+  <rect x="60" y="58" width="3" height="10" rx="1" fill="#7bc8a4"/>
+  <text x="86" y="67" font-family="sans-serif" font-size="9" font-weight="bold" text-anchor="middle" fill="#7bc8a4" opacity="0.9">Audio</text>
+  <!-- Subtitle section -->
+  <rect x="36" y="82" width="26" height="4" rx="2" fill="#99d4f1"/>
+  <rect x="36" y="90" width="18" height="4" rx="2" fill="#99d4f1" opacity="0.7"/>
+  <text x="86" y="91" font-family="sans-serif" font-size="9" font-weight="bold" text-anchor="middle" fill="#99d4f1" opacity="0.9">Sub</text>
+  <!-- Corner badge -->
+  <circle cx="100" cy="28" r="12" fill="white"/>
+  <text x="100" y="33" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" fill="#3584e4">M</text>
 </svg>

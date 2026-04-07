@@ -170,7 +170,10 @@ fn create_general_page(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Prefe
 
     // 2/3 - Path label
     let current_initial_path = ConfigManager::load_file_browser_initial_path()
-        .unwrap_or_else(|| "/run/media/milos/Red_Book/Radno".to_string());
+        .unwrap_or_else(|| dirs::video_dir()
+            .or_else(|| dirs::home_dir())
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "/".to_string()));
 
     let path_label = Label::new(Some(&current_initial_path));
     path_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
@@ -477,7 +480,7 @@ fn create_general_page(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Prefe
 fn create_encoding_page(_app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::PreferencesPage {
     let encoding_page = adw::PreferencesPage::new();
     encoding_page.set_title("Encoding");
-    encoding_page.set_icon_name(Some("applications-development-symbolic"));
+    encoding_page.set_icon_name(Some("accessories-character-map-symbolic"));
     
     let encoding_group = adw::PreferencesGroup::new();
     encoding_group.set_title("Subtitle Encodings");
@@ -1165,11 +1168,13 @@ fn sort_available_list(listbox: &ListBox) {
 // Helper functions for default data
 fn get_sorted_available_encodings() -> Vec<String> {
     let mut encodings = vec![
+        "UTF-8 (recommended)".to_string(),
+        "CP1250 (Windows-1250)".to_string(),
+        "CP1251 (Windows Cyrillic)".to_string(),
+        "CP1252 (Windows Latin)".to_string(),
         "ISO-8859-1 (Latin-1)".to_string(),
         "ISO-8859-2 (Latin-2)".to_string(),
         "ISO-8859-5 (Cyrillic)".to_string(),
-        "CP1251 (Windows Cyrillic)".to_string(),
-        "CP1252 (Windows Latin)".to_string(),
         "KOI8-R (Russian)".to_string(),
         "KOI8-U (Ukrainian)".to_string(),
         "ASCII".to_string(),

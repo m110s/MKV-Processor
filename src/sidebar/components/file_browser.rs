@@ -971,12 +971,6 @@ fn format_size(size: u64) -> String {
 }
 
     fn get_fallback_initial_path() -> PathBuf {
-        let hardcoded_path = PathBuf::from("/run/media/milos/Red_Book/Radno");
-        if hardcoded_path.exists() {
-            println!("Using hardcoded fallback: {}", hardcoded_path.display());
-            return hardcoded_path;
-        }
-
         if let Some(videos_dir) = dirs::video_dir() {
             if videos_dir.exists() {
                 println!("Using Videos folder: {}", videos_dir.display());

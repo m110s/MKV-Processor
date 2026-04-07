@@ -84,8 +84,20 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Naviga
 
     // Create GMenu model
     let menu_model = gio::Menu::new();
-    menu_model.append(Some("Preferences"), Some("app.settings"));
-    menu_model.append(Some("About MKV Processor"), Some("app.about"));
+
+    let add_section = gio::Menu::new();
+    add_section.append(Some("Add Video"), Some("app.add-video"));
+    add_section.append(Some("Add Audio"), Some("app.add-audio"));
+    add_section.append(Some("Add Subtitle"), Some("app.add-subtitle"));
+    menu_model.append_section(None, &add_section);
+
+    let settings_section = gio::Menu::new();
+    settings_section.append(Some("Preferences"), Some("app.settings"));
+    menu_model.append_section(None, &settings_section);
+
+    let about_section = gio::Menu::new();
+    about_section.append(Some("About MKV Processor"), Some("app.about"));
+    menu_model.append_section(None, &about_section);
 
     menu_button.set_menu_model(Some(&menu_model));
     header_bar.pack_end(&menu_button);
