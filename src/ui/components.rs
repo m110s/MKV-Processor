@@ -1,13 +1,13 @@
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, Grid, Label, ListBox, Orientation,
-    Separator, glib,
+    Separator, PopoverMenu, gdk, gio, glib,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::models::{AppState, Stream, format_stream_type, format_language};
-use crate::ui::stream_drag_drop::*; 
+use crate::ui::stream_drag_drop::*;
 
 pub fn create_drag_drop_page() -> GtkBox {
     let drag_drop_page = GtkBox::new(Orientation::Vertical, 20);
@@ -111,10 +111,12 @@ where
     } // state_ref is dropped here
 
     // Create stream rows in display order
+    let total_streams = ordered_streams.len();
     for (display_idx, stream) in ordered_streams.iter().enumerate() {
         let row = create_draggable_stream_row(
             stream,
             display_idx,
+            total_streams,
             state.clone(),
             update_callback.clone(),
             listbox
@@ -178,6 +180,7 @@ fn create_streams_header(listbox: &ListBox) {
 fn create_draggable_stream_row<F>(
     stream: &Stream,
     display_idx: usize,
+    total_streams: usize,
     state: Rc<RefCell<AppState>>,
     update_callback: F,
     listbox: &ListBox,
@@ -207,8 +210,166 @@ where
     row_container.add_controller(drag_source);
     row_container.add_controller(drop_target);
 
+    // Context menu on right-click
+    setup_stream_context_menu(
+        &row_container, stream, display_idx, total_streams,
+        state.clone(), update_callback.clone(), listbox,
+    );
+
     row_container.append(&row_grid);
     row_container
+}
+
+/// Setup right-click context menu on a stream row
+fn setup_stream_context_menu<F>(
+    row_container: &GtkBox,
+    stream: &Stream,
+    display_idx: usize,
+    total_streams: usize,
+    state: Rc<RefCell<AppState>>,
+    update_callback: F,
+    listbox: &ListBox,
+)
+where
+    F: Fn() + 'static + Clone,
+{
+    let is_external = stream.stream_type == "srt_external" || stream.stream_type == "audio_external";
+    let is_selected = stream.selected;
+    let stream_type = stream.stream_type.clone();
+
+    // Build menu — Move first, then separator, then Select/Remove
+    let menu = gio::Menu::new();
+
+    // Move up/down (skip if at boundary)
+    if display_idx > 0 {
+        menu.append(Some("Move Up"), Some("stream.move-up"));
+    }
+    if display_idx + 1 < total_streams {
+        menu.append(Some("Move Down"), Some("stream.move-down"));
+    }
+
+    // Select/Deselect or Remove in separate section (creates separator)
+    let action_section = gio::Menu::new();
+    if is_external {
+        action_section.append(Some("Remove"), Some("stream.remove"));
+    } else if is_selected {
+        action_section.append(Some("Deselect"), Some("stream.toggle"));
+    } else {
+        action_section.append(Some("Select"), Some("stream.toggle"));
+    }
+    menu.append_section(None, &action_section);
+
+    let popover = PopoverMenu::from_model(Some(&menu));
+    popover.set_has_arrow(false);
+    popover.set_parent(row_container);
+
+    // Action group
+    let action_group = gio::SimpleActionGroup::new();
+
+    // Toggle select/deselect (regular streams only)
+    if !is_external {
+        let toggle_action = gio::SimpleAction::new("toggle", None);
+        let state_toggle = state.clone();
+        let listbox_toggle = listbox.clone();
+        let update_toggle = update_callback.clone();
+        toggle_action.connect_activate(move |_, _| {
+            {
+                let mut state_ref = state_toggle.borrow_mut();
+                if let Some(actual_idx) = find_stream_index_by_display_position(&state_ref, display_idx) {
+                    if let Some(stream) = state_ref.streams.get_mut(actual_idx) {
+                        stream.selected = !stream.selected;
+                        if !stream.selected {
+                            stream.user_default = false;
+                            stream.user_forced = false;
+                        }
+                    }
+                }
+            }
+            let state_ref = state_toggle.borrow();
+            let streams = state_ref.streams.clone();
+            let state_for_populate = state_toggle.clone();
+            drop(state_ref);
+            populate_streams_list(&listbox_toggle, streams, state_for_populate, update_toggle.clone());
+            update_toggle();
+        });
+        action_group.add_action(&toggle_action);
+    }
+
+    // Remove (external streams only)
+    if is_external {
+        let remove_action = gio::SimpleAction::new("remove", None);
+        let state_remove = state.clone();
+        let listbox_remove = listbox.clone();
+        let update_remove = update_callback.clone();
+        let stream_type_remove = stream_type.clone();
+        remove_action.connect_activate(move |_, _| {
+            {
+                let mut state_ref = state_remove.borrow_mut();
+                state_ref.remove_external_stream(&stream_type_remove);
+            }
+            let state_ref = state_remove.borrow();
+            let streams = state_ref.streams.clone();
+            let state_for_populate = state_remove.clone();
+            drop(state_ref);
+            populate_streams_list(&listbox_remove, streams, state_for_populate, update_remove.clone());
+            update_remove();
+        });
+        action_group.add_action(&remove_action);
+    }
+
+    // Move Up
+    if display_idx > 0 {
+        let up_action = gio::SimpleAction::new("move-up", None);
+        let state_up = state.clone();
+        let listbox_up = listbox.clone();
+        let update_up = update_callback.clone();
+        up_action.connect_activate(move |_, _| {
+            {
+                let mut state_ref = state_up.borrow_mut();
+                state_ref.move_stream_in_display_order(display_idx, display_idx - 1);
+            }
+            let state_ref = state_up.borrow();
+            let streams = state_ref.streams.clone();
+            let state_for_populate = state_up.clone();
+            drop(state_ref);
+            populate_streams_list(&listbox_up, streams, state_for_populate, update_up.clone());
+            update_up();
+        });
+        action_group.add_action(&up_action);
+    }
+
+    // Move Down
+    if display_idx + 1 < total_streams {
+        let down_action = gio::SimpleAction::new("move-down", None);
+        let state_down = state.clone();
+        let listbox_down = listbox.clone();
+        let update_down = update_callback.clone();
+        down_action.connect_activate(move |_, _| {
+            {
+                let mut state_ref = state_down.borrow_mut();
+                state_ref.move_stream_in_display_order(display_idx, display_idx + 1);
+            }
+            let state_ref = state_down.borrow();
+            let streams = state_ref.streams.clone();
+            let state_for_populate = state_down.clone();
+            drop(state_ref);
+            populate_streams_list(&listbox_down, streams, state_for_populate, update_down.clone());
+            update_down();
+        });
+        action_group.add_action(&down_action);
+    }
+
+    row_container.insert_action_group("stream", Some(&action_group));
+
+    // Right-click gesture
+    let gesture = gtk4::GestureClick::new();
+    gesture.set_button(3);
+    let popover_clone = popover.clone();
+    gesture.connect_pressed(move |_, _, x, y| {
+        popover_clone.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover_clone.popup();
+    });
+    row_container.add_controller(gesture);
 }
 
 /// Create the main grid containing stream data and controls - ENHANCED verzija
