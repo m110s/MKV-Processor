@@ -268,7 +268,13 @@ use libadwaita as adw;
         list_item.set_child(Some(&hbox));
     });
 
-    factory.connect_bind(|_, list_item| {
+    // Create selection model before connect_bind so it can be used for drag source
+    let selection_model = gtk4::SingleSelection::new(Some(list_store.clone()));
+    selection_model.set_autoselect(false);
+    selection_model.set_can_unselect(true);
+
+    let selection_model_for_bind = selection_model.clone();
+    factory.connect_bind(move |_, list_item| {
         let list_item = list_item.downcast_ref::<gtk4::ListItem>().unwrap();
         let entry = list_item.item()
             .and_downcast::<FileEntry>()
@@ -304,12 +310,54 @@ use libadwaita as adw;
         } else if !size_info.is_empty() && size_info != "Parent" {
             hbox.set_tooltip_text(Some(&format!("{}\n\nSize: {}", filename, size_info)));
         }
+
+        // Per-cell DragSource (Nautilus "anticipate selection" pattern)
+        if !entry.is_directory() && !entry.full_path().is_empty() {
+            let drag_source = DragSource::new();
+            drag_source.set_actions(gdk::DragAction::COPY);
+            drag_source.set_propagation_phase(gtk4::PropagationPhase::Capture);
+
+            let full_path = entry.full_path();
+            let list_item_for_drag = list_item.clone();
+            let sel_model = selection_model_for_bind.clone();
+
+            drag_source.connect_prepare(move |_source, _x, _y| {
+                let position = list_item_for_drag.position();
+                // Anticipate selection — select item on press, before GTK's release handler
+                if !sel_model.is_selected(position) {
+                    sel_model.set_selected(position);
+                }
+                println!("Dragging file: {}", full_path);
+                let file = gio::File::for_path(&full_path);
+                Some(gdk::ContentProvider::for_value(&file.to_value()))
+            });
+
+            drag_source.connect_drag_begin(|_, _| {
+                println!("Drag started from file browser");
+            });
+
+            hbox.add_controller(drag_source);
+        }
     });
 
-    // Create selection model and ListView
-    let selection_model = gtk4::SingleSelection::new(Some(list_store.clone()));
-    selection_model.set_autoselect(false);
-    selection_model.set_can_unselect(true);
+    // Clean up DragSource controllers when items are unbound (recycled)
+    factory.connect_unbind(|_, list_item| {
+        let list_item = list_item.downcast_ref::<gtk4::ListItem>().unwrap();
+        if let Some(hbox) = list_item.child().and_downcast::<gtk4::Box>() {
+            let controllers = hbox.observe_controllers();
+            let mut to_remove = Vec::new();
+            for i in 0..controllers.n_items() {
+                if let Some(obj) = controllers.item(i) {
+                    if obj.downcast_ref::<DragSource>().is_some() {
+                        to_remove.push(obj.downcast::<gtk4::EventController>().unwrap());
+                    }
+                }
+            }
+            for c in to_remove {
+                hbox.remove_controller(&c);
+            }
+        }
+    });
 
     let list_view = gtk4::ListView::new(Some(selection_model.clone()), Some(factory));
     list_view.set_show_separators(false);
@@ -744,31 +792,6 @@ use libadwaita as adw;
 
     list_view.add_controller(key_controller);
 
-    // Setup drag source
-    let drag_source = DragSource::new();
-    drag_source.set_actions(gdk::DragAction::COPY);
-
-    let list_store_for_drag = list_store.clone();
-    let selection_model_for_drag = selection_model.clone();
-    drag_source.connect_prepare(move |_source, _x, _y| {
-        let pos = selection_model_for_drag.selected();
-        if let Some(item) = list_store_for_drag.item(pos) {
-            if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                if !entry.is_directory() && !entry.full_path().is_empty() {
-                    println!("Dragging file: {}", entry.full_path());
-                    let file = gio::File::for_path(&entry.full_path());
-                    return Some(gdk::ContentProvider::for_value(&file.to_value()));
-                }
-            }
-        }
-        None
-    });
-
-    drag_source.connect_drag_begin(|_, _| {
-        println!("Drag started from file browser");
-    });
-
-    list_view.add_controller(drag_source);
 
     let update_fn = {
         let update_breadcrumb_clone = update_breadcrumb.clone();

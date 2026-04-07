@@ -1,335 +1,194 @@
 {
-  "app-id": "com.example.MkvProcessor",
-  "runtime": "org.gnome.Platform",
-  "runtime-version": "49",
-  "sdk": "org.gnome.Sdk",
-  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
-  "command": "mkv-processor",
-
-  "finish-args": [
-    "--share=ipc",
-    "--share=network",
-    "--socket=fallback-x11",
-    "--socket=wayland",
-    "--socket=session-bus",
-    "--device=dri",
-    "--filesystem=home",
-    "--filesystem=host",
-    "--filesystem=/run/media",
-    "--env=RUST_BACKTRACE=1",
-    "--talk-name=org.freedesktop.Flatpak",
-    "--own-name=com.example.MkvProcessor"
-  ],
-
-  "build-options": {
-    "append-path": "/usr/lib/sdk/rust-stable/bin",
-    "env": {
-      "CARGO_HOME": "/run/build/mkv-processor/cargo"
-    }
-  },
-
-  "cleanup": [
-    "/include",
-    "/lib/pkgconfig",
-    "/lib/*.a",
-    "/lib/*.la",
-    "/share/doc",
-    "/share/man"
-  ],
-
-  "modules": [
-    {
-      "name": "nasm",
-      "buildsystem": "autotools",
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz",
-          "sha256": "1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148"
+    "app-id": "com.example.MkvProcessor",
+    "runtime": "org.gnome.Platform",
+    "runtime-version": "49",
+    "sdk": "org.gnome.Sdk",
+    "sdk-extensions": [
+        "org.freedesktop.Sdk.Extension.rust-stable"
+    ],
+    "command": "mkv-processor",
+    "finish-args": [
+        "--share=ipc",
+        "--socket=fallback-x11",
+        "--socket=wayland",
+        "--device=dri",
+        "--filesystem=host",
+        "--filesystem=xdg-config/mkv-processor:create",
+        "--env=LC_NUMERIC=C",
+        "--talk-name=org.freedesktop.portal.Desktop",
+        "--talk-name=org.freedesktop.portal.FileChooser"
+    ],
+    "build-options": {
+        "append-path": "/usr/lib/sdk/rust-stable/bin",
+        "env": {
+            "CARGO_HOME": "/run/build/mkv-processor/cargo",
+            "RUST_BACKTRACE": "1"
         }
-      ],
-      "cleanup": ["*"]
     },
-
-    {
-      "name": "x264",
-      "config-opts": [
-        "--disable-cli",
-        "--enable-shared",
-        "--enable-pic",
-        "--bit-depth=10"
-      ],
-      "sources": [
+    "modules": [
         {
-          "type": "git",
-          "url": "https://code.videolan.org/videolan/x264.git",
-          "commit": "31e19f92f00c7003fa115047ce50978bc98c3a0d"
-        }
-      ],
-      "cleanup": ["/bin"]
-    },
-
-    {
-      "name": "x265",
-      "buildsystem": "simple",
-      "build-commands": [
-        "sed -i '1i cmake_minimum_required(VERSION 3.5)' source/CMakeLists.txt",
-        "sed -i '/cmake_policy(SET CMP0025 OLD)/d' source/CMakeLists.txt",
-        "sed -i '/cmake_policy(SET CMP0054 OLD)/d' source/CMakeLists.txt",
-        "sed -i '/cmake_policy(SET CMP0092 OLD)/d' source/CMakeLists.txt",
-        "sed -i '/if(POLICY CMP0092)/,/endif()/d' source/CMakeLists.txt",
-        "sed -i '/cmake_minimum_required (VERSION 2.8.8)/d' source/CMakeLists.txt",
-        "cd source && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_SHARED=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DHIGH_BIT_DEPTH=ON -DCMAKE_INSTALL_PREFIX=/app",
-        "cd source && ninja -C build",
-        "cd source && ninja -C build install"
-      ],
-      "sources": [
-        {
-          "type": "git",
-          "url": "https://bitbucket.org/multicoreware/x265_git.git",
-          "tag": "4.0",
-          "commit": "6318f223684118a2c71f67f3f4633a9e35046b00"
-        }
-      ],
-      "cleanup": ["/bin"]
-    },
-
-    {
-      "name": "libvpx",
-      "config-opts": [
-        "--disable-examples",
-        "--disable-unit-tests",
-        "--enable-vp9-highbitdepth",
-        "--enable-pic",
-        "--enable-shared",
-        "--disable-static",
-        "--as=nasm"
-      ],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://github.com/webmproject/libvpx/archive/v1.14.1.tar.gz",
-          "sha256": "901747254d80a7937c933d03bd7c5d41e8e6c883e0665fadcb172542167c7977"
-        }
-      ]
-    },
-
-    {
-      "name": "lame",
-      "config-opts": [
-        "--enable-shared",
-        "--disable-static",
-        "--enable-nasm",
-        "--disable-frontend"
-      ],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://sourceforge.net/projects/lame/files/lame/3.100/lame-3.100.tar.gz",
-          "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
-        }
-      ],
-      "cleanup": ["/bin"]
-    },
-
-    {
-      "name": "opus",
-      "config-opts": ["--enable-shared", "--disable-static"],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz",
-          "sha256": "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
-        }
-      ]
-    },
-
-    {
-      "name": "dav1d",
-      "buildsystem": "meson",
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://code.videolan.org/videolan/dav1d/-/archive/1.5.0/dav1d-1.5.0.tar.gz",
-          "sha256": "78b15d9954b513ea92d27f39362535ded2243e1b0924fde39f37a31ebed5f76b"
-        }
-      ]
-    },
-
-    {
-      "name": "aom",
-      "buildsystem": "cmake-ninja",
-      "builddir": true,
-      "config-opts": [
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DBUILD_SHARED_LIBS=ON",
-        "-DENABLE_DOCS=OFF",
-        "-DENABLE_TESTS=OFF",
-        "-DENABLE_EXAMPLES=OFF"
-      ],
-      "sources": [
-        {
-          "type": "git",
-          "url": "https://aomedia.googlesource.com/aom",
-          "tag": "v3.10.0",
-          "commit": "c2fe6bf370f7c14fbaf12884b76244a3cfd7c5fc"
-        }
-      ]
-    },
-
-    {
-      "name": "ffmpeg",
-      "config-opts": [
-        "--enable-gpl",
-        "--enable-shared",
-        "--disable-static",
-        "--enable-libx264",
-        "--enable-libx265",
-        "--enable-libvpx",
-        "--enable-libmp3lame",
-        "--enable-libopus",
-        "--enable-libdav1d",
-        "--enable-libaom",
-        "--disable-doc",
-        "--disable-programs"
-      ],
-      "build-commands": [
-        "./configure --prefix=/app --enable-gpl --enable-shared --disable-static --enable-libx264 --enable-libx265 --enable-libvpx --enable-libmp3lame --enable-libopus --enable-libdav1d --enable-libaom --disable-doc",
-        "make -j$(nproc)",
-        "make install",
-        "make tools/qt-faststart",
-        "install -Dm755 tools/qt-faststart /app/bin/qt-faststart",
-        "make ffmpeg ffprobe",
-        "install -Dm755 ffmpeg /app/bin/ffmpeg",
-        "install -Dm755 ffprobe /app/bin/ffprobe"
-      ],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz",
-          "sha256": "40973d44970dbc83ef302b0609f2e74982be2d85916dd2ee7472d30678a7abe6"
-        }
-      ]
-    },
-
-    {
-      "name": "pugixml",
-      "buildsystem": "cmake-ninja",
-      "config-opts": ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON"],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://github.com/zeux/pugixml/releases/download/v1.14/pugixml-1.14.tar.gz",
-          "sha256": "2f10e276870c64b1db6809050a75e11a897a8d7456c4be5c6b2e35a11168a015"
-        }
-      ]
-    },
-
-    {
-      "name": "fmt",
-      "buildsystem": "cmake-ninja",
-      "config-opts": [
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DBUILD_SHARED_LIBS=ON",
-        "-DFMT_TEST=OFF"
-      ],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://github.com/fmtlib/fmt/archive/11.0.2.tar.gz",
-          "sha256": "6cb1e6d37bdcb756dbbe59be438790db409cdb4868c66e888d5df9f13f7c027f"
-        }
-      ]
-    },
-
-    {
-      "name": "nlohmann-json",
-      "buildsystem": "cmake-ninja",
-      "config-opts": ["-DCMAKE_BUILD_TYPE=Release", "-DJSON_BuildTests=OFF"],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://github.com/nlohmann/json/archive/v3.11.3.tar.gz",
-          "sha256": "0d8ef5af7f9794e3263480193c491549b2ba6cc74bb018906202ada498a79406"
-        }
-      ]
-    },
-
-    {
-      "name": "libebml",
-      "buildsystem": "cmake-ninja",
-      "config-opts": [
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DBUILD_SHARED_LIBS=ON",
-        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-      ],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://github.com/Matroska-Org/libebml/archive/release-1.4.5.tar.gz",
-          "sha256": "86c99573cd0957884f26547d1a8fa0c979e4d6d57484dfd387345846e6720f49"
-        }
-      ]
-    },
-
-    {
-      "name": "libmatroska",
-      "buildsystem": "cmake-ninja",
-      "config-opts": [
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DBUILD_SHARED_LIBS=ON",
-        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-      ],
-      "sources": [
-        {
-          "type": "archive",
-          "url": "https://github.com/Matroska-Org/libmatroska/archive/release-1.7.1.tar.gz",
-          "sha256": "64763443947833e6c17f1f555f4bb0df6c9f91881810d9d5e0f0bad3622d308b"
-        }
-      ]
-    },
-
-    {
-      "name": "mkvtoolnix",
-      "buildsystem": "simple",
-      "build-commands": [
-        "chmod +x MKVToolNix_GUI-*.AppImage",
-        "./MKVToolNix_GUI-*.AppImage --appimage-extract",
-        "install -Dm755 squashfs-root/usr/bin/mkvmerge /app/bin/mkvmerge",
-        "install -Dm755 squashfs-root/usr/bin/mkvextract /app/bin/mkvextract",
-        "install -Dm755 squashfs-root/usr/bin/mkvinfo /app/bin/mkvinfo",
-        "install -Dm755 squashfs-root/usr/bin/mkvpropedit /app/bin/mkvpropedit",
-        "mkdir -p /app/lib/mkvtoolnix",
-        "cp -r squashfs-root/usr/lib/* /app/lib/mkvtoolnix/ || true",
-        "for bin in mkvmerge mkvextract mkvinfo mkvpropedit; do mv /app/bin/$bin /app/bin/${bin}.real; echo '#!/bin/sh' > /app/bin/$bin; echo 'export LD_LIBRARY_PATH=/app/lib/mkvtoolnix:$LD_LIBRARY_PATH' >> /app/bin/$bin; echo 'exec /app/bin/'${bin}'.real \"$@\"' >> /app/bin/$bin; chmod +x /app/bin/$bin; done"
-      ],
-      "sources": [
-        {
-          "type": "file",
-          "url": "https://mkvtoolnix.download/appimage/MKVToolNix_GUI-89.0-x86_64.AppImage",
-          "sha256": "938a681c9338a87e63d0f5e09d2aa25215d342f85618ab072d390c2708de5f33"
-        }
-      ]
-    },
-
-    {
-      "name": "mkv-processor",
-      "buildsystem": "simple",
-      "build-commands": [
-        "cargo --offline fetch --manifest-path Cargo.toml --verbose",
-        "cargo --offline build --release --verbose",
-        "install -Dm755 ./target/release/mkv-processor /app/bin/mkv-processor",
-        "install -Dm644 com.example.MkvProcessor.desktop /app/share/applications/com.example.MkvProcessor.desktop",
-        "install -Dm644 com.example.MkvProcessor.metainfo.xml /app/share/metainfo/com.example.MkvProcessor.metainfo.xml",
-        "install -Dm644 com.example.MkvProcessor.svg /app/share/icons/hicolor/scalable/apps/com.example.MkvProcessor.svg"
-      ],
-      "sources": [
-        {
-          "type": "dir",
-          "path": "."
+            "name": "nasm",
+            "buildsystem": "autotools",
+            "cleanup": ["*"],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz",
+                    "sha256": "1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148"
+                }
+            ]
         },
-        "cargo-sources.json"
-      ]
-    }
-  ]
+
+        {
+            "name": "x264",
+            "config-opts": [
+                "--disable-cli",
+                "--enable-shared",
+                "--enable-pic"
+            ],
+            "cleanup": ["/include", "/lib/pkgconfig"],
+            "sources": [
+                {
+                    "type": "git",
+                    "url": "https://code.videolan.org/videolan/x264.git",
+                    "commit": "31e19f92f00c7003fa115047ce50978bc98c3a0d"
+                }
+            ]
+        },
+
+        {
+            "name": "x265",
+            "buildsystem": "simple",
+            "build-commands": [
+                "sed -i '1i cmake_minimum_required(VERSION 3.5)' source/CMakeLists.txt",
+                "sed -i '/cmake_policy(SET CMP0025 OLD)/d' source/CMakeLists.txt",
+                "sed -i '/cmake_policy(SET CMP0054 OLD)/d' source/CMakeLists.txt",
+                "sed -i '/cmake_policy(SET CMP0092 OLD)/d' source/CMakeLists.txt",
+                "sed -i '/if(POLICY CMP0092)/,/endif()/d' source/CMakeLists.txt",
+                "sed -i '/cmake_minimum_required (VERSION 2.8.8)/d' source/CMakeLists.txt",
+                "cd source && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_SHARED=ON -DENABLE_CLI=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX=/app",
+                "cd source && ninja -C build",
+                "cd source && ninja -C build install"
+            ],
+            "cleanup": ["/include", "/lib/pkgconfig"],
+            "sources": [
+                {
+                    "type": "git",
+                    "url": "https://bitbucket.org/multicoreware/x265_git.git",
+                    "tag": "4.0",
+                    "commit": "6318f223684118a2c71f67f3f4633a9e35046b00"
+                }
+            ]
+        },
+
+        {
+            "name": "dav1d",
+            "buildsystem": "meson",
+            "cleanup": ["/include", "/lib/pkgconfig"],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://code.videolan.org/videolan/dav1d/-/archive/1.5.0/dav1d-1.5.0.tar.gz",
+                    "sha256": "78b15d9954b513ea92d27f39362535ded2243e1b0924fde39f37a31ebed5f76b"
+                }
+            ]
+        },
+
+        {
+            "name": "opus",
+            "config-opts": ["--enable-shared", "--disable-static"],
+            "cleanup": ["/include", "/lib/pkgconfig"],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz",
+                    "sha256": "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
+                }
+            ]
+        },
+
+        {
+            "name": "lame",
+            "config-opts": [
+                "--enable-shared",
+                "--disable-static",
+                "--enable-nasm",
+                "--disable-frontend"
+            ],
+            "cleanup": ["/include", "/lib/pkgconfig"],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://sourceforge.net/projects/lame/files/lame/3.100/lame-3.100.tar.gz",
+                    "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
+                }
+            ]
+        },
+
+        {
+            "name": "ffmpeg",
+            "buildsystem": "simple",
+            "build-commands": [
+                "./configure --prefix=/app --enable-gpl --enable-shared --disable-static --enable-libx264 --enable-libx265 --enable-libdav1d --enable-libopus --enable-libmp3lame --disable-doc --disable-ffplay",
+                "make -j${FLATPAK_BUILDER_N_JOBS}",
+                "make install"
+            ],
+            "cleanup": ["/include", "/lib/pkgconfig", "/share/ffmpeg/examples"],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz",
+                    "sha256": "b072aed6871998cce9b36e7774033105ca29e33632be5b6347f3206898e0756a"
+                }
+            ]
+        },
+
+        {
+            "name": "mkvtoolnix",
+            "buildsystem": "simple",
+            "build-commands": [
+                "chmod +x MKVToolNix_GUI-89.0-x86_64.AppImage",
+                "./MKVToolNix_GUI-89.0-x86_64.AppImage --appimage-extract",
+                "mkdir -p /app/lib/mkvtoolnix",
+                "cp -r squashfs-root/usr/lib/* /app/lib/mkvtoolnix/ || true",
+                "install -Dm755 squashfs-root/usr/bin/mkvmerge /app/bin/mkvmerge.real",
+                "install -Dm755 squashfs-root/usr/bin/mkvinfo /app/bin/mkvinfo.real",
+                "install -Dm755 squashfs-root/usr/bin/mkvextract /app/bin/mkvextract.real",
+                "install -Dm755 squashfs-root/usr/bin/mkvpropedit /app/bin/mkvpropedit.real",
+                "for bin in mkvmerge mkvinfo mkvextract mkvpropedit; do echo '#!/bin/sh' > /app/bin/$bin; echo 'export LD_LIBRARY_PATH=/app/lib/mkvtoolnix:$LD_LIBRARY_PATH' >> /app/bin/$bin; echo 'exec /app/bin/'${bin}'.real \"$@\"' >> /app/bin/$bin; chmod +x /app/bin/$bin; done"
+            ],
+            "sources": [
+                {
+                    "type": "file",
+                    "url": "https://mkvtoolnix.download/appimage/MKVToolNix_GUI-89.0-x86_64.AppImage",
+                    "sha256": "938a681c9338a87e63d0f5e09d2aa25215d342f85618ab072d390c2708de5f33"
+                }
+            ]
+        },
+
+        {
+            "name": "mkv-processor",
+            "buildsystem": "simple",
+            "build-options": {
+                "env": {
+                    "CARGO_HOME": "/run/build/mkv-processor/cargo"
+                }
+            },
+            "build-commands": [
+                "mkdir -p ${CARGO_HOME} && printf '[source.crates-io]\\nreplace-with = \"vendored-sources\"\\n\\n[source.vendored-sources]\\ndirectory = \"cargo/vendor\"\\n' > ${CARGO_HOME}/config.toml",
+                "cargo --offline build --release",
+                "install -Dm755 target/release/mkv-processor /app/bin/mkv-processor",
+                "install -Dm644 com.example.MkvProcessor.desktop /app/share/applications/com.example.MkvProcessor.desktop",
+                "install -Dm644 com.example.MkvProcessor.metainfo.xml /app/share/metainfo/com.example.MkvProcessor.metainfo.xml",
+                "install -Dm644 com.example.MkvProcessor.svg /app/share/icons/hicolor/scalable/apps/com.example.MkvProcessor.svg"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": "."
+                },
+                "cargo-sources.json"
+            ]
+        }
+    ]
 }
