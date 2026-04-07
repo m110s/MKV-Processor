@@ -74,7 +74,13 @@ fn build_mkvmerge_args(state: &AppState, input_file: &str, output_file: &str) ->
     }
     
     if state.operation == "embed_srt" {
-        let srt_file = state.srt_file.clone().ok_or("No SRT file")?;
+        // Collect SRT streams
+        let srt_streams: Vec<_> = state.streams.iter()
+            .filter(|s| s.stream_type == "srt_external" && s.selected)
+            .collect();
+        if srt_streams.is_empty() {
+            return Err("No SRT file".to_string());
+        }
         let streams_in_order = state.get_streams_in_display_order();
         
         println!("🔍 Selected streams in DISPLAY ORDER (MKVMERGE SRT mode):");
@@ -196,33 +202,31 @@ fn build_mkvmerge_args(state: &AppState, input_file: &str, output_file: &str) ->
         // 🚀 ADD MAIN VIDEO FILE (input 0) - POSLE svih argumenata za njega
         args.push(input_file.to_string());
         
-        // ========== INPUT 1: SRT FILE ========== 
-        
-        // 🚀 SRT args - MORA PRE SRT fajla!
-        args.extend(vec![
-            "--sub-charset".to_string(), format!("0:{}", state.srt_encoding),
-            "--language".to_string(), format!("0:{}", state.srt_language),
-            "--track-name".to_string(), format!("0:{}", state.srt_language_title),
-        ]);
-        
-        // SRT disposition (track 0 u SRT fajlu) - ALTERNATIVNA SINTAKSA
-        if state.srt_default {
+        // ========== SRT FILES (inputs 1, 2, ...) ==========
+        for srt_stream in &srt_streams {
+            let srt_file = srt_stream.external_file.as_ref().ok_or("SRT stream has no file path")?;
+            let encoding = srt_stream.external_encoding.as_deref().unwrap_or("utf-8");
+            let lang = srt_stream.external_language.as_deref().unwrap_or("und");
+            let lang_title = srt_stream.external_language_title.as_deref().unwrap_or("");
+
             args.extend(vec![
-                "--default-track".to_string(), 
-                "0:1".to_string() // track 0 iz SRT fajla = default
+                "--sub-charset".to_string(), format!("0:{}", encoding),
+                "--language".to_string(), format!("0:{}", lang),
+                "--track-name".to_string(), format!("0:{}", lang_title),
             ]);
+
+            if srt_stream.user_default {
+                args.extend(vec!["--default-track".to_string(), "0:1".to_string()]);
+            }
+            if srt_stream.user_forced {
+                args.extend(vec!["--forced-track".to_string(), "0:1".to_string()]);
+            }
+
+            args.push(srt_file.clone());
+            println!("📄 Added SRT input: {} ({}/{})", srt_file, lang, lang_title);
         }
-        if state.srt_forced {
-            args.extend(vec![
-                "--forced-track".to_string(), 
-                "0:1".to_string() // track 0 iz SRT fajla = forced
-            ]);
-        }
-        
-        // 🚀 ADD SRT FILE (input 1) - POSLE svih argumenata za njega
-        args.push(srt_file);
-        
-        println!("🎯 Correct MKVMerge syntax: args before each input file");
+
+        println!("🎯 MKVMerge: {} SRT files added", srt_streams.len());
         
     } else {
         // REMUX mode - single input file
@@ -341,54 +345,53 @@ fn build_mkvmerge_args(state: &AppState, input_file: &str, output_file: &str) ->
     Ok(args)
 }
 
-/// 🎯 NOVA FUNKCIJA: Calculate track order for mkvmerge based on display order
+/// Calculate track order for mkvmerge based on display order
+/// Input 0: main video file, Input 1+: SRT files (in display order)
 fn calculate_mkvmerge_track_order(state: &AppState) -> String {
     let streams_in_order = state.get_streams_in_display_order();
     let mut track_order_pairs = Vec::new();
-    
-    // For embed_srt mode, we have 2 input files:
-    // - Input 0: Main video file  
-    // - Input 1: SRT file
-    
+
     if state.operation == "embed_srt" {
         println!("🔄 Calculating track order for EMBED_SRT mode");
-        
-        // Map each selected stream to its file_id:track_id format
+
+        // Build SRT stream index → mkvmerge file_id map
+        // SRT files are inputs 1, 2, 3... in display order
+        let mut srt_file_id: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let mut next_file_id = 1usize; // 0 is main video file
+        for stream in &streams_in_order {
+            if stream.selected && stream.stream_type == "srt_external" {
+                srt_file_id.insert(stream.index, next_file_id);
+                next_file_id += 1;
+            }
+        }
+
         for stream in &streams_in_order {
             if stream.selected {
                 match stream.stream_type.as_str() {
                     "srt_external" => {
-                        // SRT file is input 1, track 0
-                        track_order_pairs.push("1:0".to_string());
-                        println!("🔄   SRT: 1:0 (input 1, track 0)");
+                        if let Some(&fid) = srt_file_id.get(&stream.index) {
+                            track_order_pairs.push(format!("{}:0", fid));
+                            println!("🔄   SRT: {}:0 (stream {})", fid, stream.index);
+                        }
                     }
-                    "attachment" | "cover_art" => {
-                        // Skip chapters/cover art for track order
-                        continue;
-                    }
+                    "attachment" | "cover_art" => { continue; }
                     _ => {
-                        // All other streams come from main video file (input 0)
                         track_order_pairs.push(format!("0:{}", stream.index));
-                        println!("🔄   {}: 0:{} (input 0, track {})", 
-                                 stream.stream_type, stream.index, stream.index);
+                        println!("🔄   {}: 0:{}", stream.stream_type, stream.index);
                     }
                 }
             }
         }
     } else {
-        // For remux mode, we have 1 input file:
-        // - Input 0: Main video file
         println!("🔄 Calculating track order for REMUX mode");
-        
         for stream in &streams_in_order {
-            if stream.selected && stream.is_mappable() && stream.stream_type != "srt_external" {
+            if stream.selected && stream.is_mappable() && !stream.is_external() {
                 track_order_pairs.push(format!("0:{}", stream.index));
-                println!("🔄   {}: 0:{} (input 0, track {})", 
-                         stream.stream_type, stream.index, stream.index);
+                println!("🔄   {}: 0:{}", stream.stream_type, stream.index);
             }
         }
     }
-    
+
     let result = track_order_pairs.join(",");
     println!("🔄 Final track order: {}", result);
     result

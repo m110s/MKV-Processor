@@ -155,8 +155,7 @@ pub fn setup_file_section_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp
                     {
                         let app_ref = app_clone_drop.borrow();
                         let mut state_ref = app_ref.state.borrow_mut();
-                        state_ref.srt_file = None;
-                        state_ref.external_audio_file = None;  // NOVO: Reset external audio
+                        state_ref.selected_external_index = None;
                         state_ref.operation = "remux".to_string();
                     }
                     

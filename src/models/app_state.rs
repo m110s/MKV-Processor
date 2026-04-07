@@ -8,13 +8,7 @@ pub struct AppState {
     pub info_tab_needs_refresh: bool,
     pub streams_display_order: Vec<usize>, // User-defined display order for DnD
     pub video_duration: Option<f64>, // Video duration in seconds for progress calculation
-    pub srt_file: Option<String>,
-    pub srt_encoding: String,
     pub operation: String,  // "remux" | "embed_srt" | "advanced"
-    pub srt_language: String,
-    pub srt_language_title: String,
-    pub srt_default: bool,
-    pub srt_forced: bool,
     pub output_location_mode: String,
     pub custom_output_path: Option<String>,
     pub mkv_title: String,
@@ -24,8 +18,18 @@ pub struct AppState {
     pub processing_engine: String, // "ffmpeg" | "mkvmerge" - for output processing
     pub read_engine: String,       // "ffmpeg" | "mkvmerge" - which analyzed the file
 
-    // Advanced opcije
-    pub external_audio_file: Option<String>,
+    // External stream index counter (starts at 200, increments)
+    pub next_external_index: usize,
+
+    // Currently selected external stream index (for UI editing)
+    pub selected_external_index: Option<usize>,
+
+    // Default settings for NEW external streams (UI defaults)
+    pub srt_encoding: String,
+    pub srt_language: String,
+    pub srt_language_title: String,
+    pub srt_default: bool,
+    pub srt_forced: bool,
     pub external_audio_language: String,
     pub external_audio_language_title: String,
     pub external_audio_default: bool,
@@ -34,10 +38,11 @@ pub struct AppState {
     pub external_audio_quality: String,
     pub external_audio_format: String,
     pub external_audio_delay: i32,
+
     #[allow(dead_code)]
-    pub extract_mode: bool, // Da li je extract mode aktivan
+    pub extract_mode: bool,
     pub clipboard_file_path: Option<String>,
-    pub clipboard_operation: ClipboardOperation, // Copy ili Cut
+    pub clipboard_operation: ClipboardOperation,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,24 +61,24 @@ impl Default for AppState {
             info_tab_needs_refresh: false,
             streams_display_order: Vec::new(),
             video_duration: None,
-            srt_file: None,
-            srt_encoding: "cp1250".to_string(),
             operation: "remux".to_string(),
-            srt_language: "srp".to_string(),
-            srt_language_title: "Serbian".to_string(),
-            srt_default: true,
-            srt_forced: true,
             output_location_mode: "same_as_source".to_string(),
             custom_output_path: None,
             mkv_title: String::new(),
             mkv_title_custom: false,
 
-            // 🎯 Default engines
             processing_engine: "ffmpeg".to_string(),
             read_engine: "ffmpeg".to_string(),
 
-            // Default vrednosti za advanced opcije
-            external_audio_file: None,
+            next_external_index: 200,
+            selected_external_index: None,
+
+            // Default settings for new external streams
+            srt_encoding: "cp1250".to_string(),
+            srt_language: "srp".to_string(),
+            srt_language_title: "Serbian".to_string(),
+            srt_default: true,
+            srt_forced: true,
             external_audio_language: "srp".to_string(),
             external_audio_language_title: "Serbian".to_string(),
             external_audio_default: true,
@@ -82,6 +87,7 @@ impl Default for AppState {
             external_audio_quality: "copy".to_string(),
             external_audio_format: "copy".to_string(),
             external_audio_delay: 0,
+
             extract_mode: false,
             clipboard_file_path: None,
             clipboard_operation: ClipboardOperation::None,
@@ -113,134 +119,131 @@ impl AppState {
         }
     }
 
-    /// Add SRT as virtual stream at first subtitle position
-    pub fn add_srt_stream(&mut self, filename: &str) {
-        // Remove existing SRT stream if present
-        if let Some(srt_pos) = self.streams.iter().position(|s| s.stream_type == "srt_external") {
-            self.streams.remove(srt_pos);
-            // Remove from display order
-            self.streams_display_order.retain(|&idx| idx != srt_pos);
-            // Adjust indices in display order
-            for idx in &mut self.streams_display_order {
-                if *idx > srt_pos {
-                    *idx -= 1;
-                }
-            }
-        }
+    /// Allocate next external stream index (200, 201, 202, ...)
+    fn next_external_idx(&mut self) -> usize {
+        let idx = self.next_external_index;
+        self.next_external_index += 1;
+        idx
+    }
 
-        // Create new SRT stream
+    /// Add SRT as virtual stream (additive — supports multiple SRT streams)
+    pub fn add_srt_stream(&mut self, filename: &str, file_path: &str) -> usize {
+        let idx = self.next_external_idx();
+
         let srt_stream = Stream::new_srt_external(
-            999, // Special index for SRT
+            idx,
             filename,
+            file_path,
             &self.srt_language,
             &self.srt_language_title,
+            &self.srt_encoding,
             self.srt_default,
             self.srt_forced,
         );
 
         self.streams.push(srt_stream);
-        let srt_index = self.streams.len() - 1;
+        let vec_index = self.streams.len() - 1;
 
         // Find first subtitle position in display order
         let first_subtitle_pos = self.streams_display_order.iter()
-            .position(|&idx| {
-                if let Some(stream) = self.streams.get(idx) {
-                    stream.stream_type == "subtitle"
-                } else {
-                    false
-                }
+            .position(|&i| {
+                self.streams.get(i)
+                    .map(|s| s.stream_type == "subtitle")
+                    .unwrap_or(false)
             })
             .unwrap_or(self.streams_display_order.len());
 
-        // Insert SRT at first subtitle position
-        self.streams_display_order.insert(first_subtitle_pos, srt_index);
+        self.streams_display_order.insert(first_subtitle_pos, vec_index);
+        self.selected_external_index = Some(idx);
 
-        println!("🆕 Added SRT '{}' as first subtitle at display position {}", filename, first_subtitle_pos);
+        println!("🆕 Added SRT '{}' (index {}) at display position {}", filename, idx, first_subtitle_pos);
+        idx
     }
 
-    /// Update existing SRT stream with new settings
-    pub fn update_srt_stream(&mut self, filename: &str) {
-        if let Some(srt_stream) = self.streams.iter_mut()
-            .find(|s| s.stream_type == "srt_external") {
-
-            srt_stream.language = Some(self.srt_language.clone());
-            srt_stream.title = Some(format!("SRT: {} ({})", filename, self.srt_language_title));
-            srt_stream.user_default = self.srt_default;
-            srt_stream.user_forced = self.srt_forced;
-            srt_stream.is_default = self.srt_default;
-            srt_stream.is_forced = self.srt_forced;
-
-            println!("🔄 Updated SRT stream: {} ({})", filename, self.srt_language_title);
-        }
-    }
-
-    /// Add external audio as a virtual stream to the list
-    pub fn add_external_audio_stream(&mut self, filename: &str, codec: &str) {
-        // Remove existing external audio stream if present
-        if let Some(audio_pos) = self.streams.iter().position(|s| s.stream_type == "audio_external") {
-            self.streams.remove(audio_pos);
-            // Remove from display order
-            self.streams_display_order.retain(|&idx| idx != audio_pos);
-            // Adjust indices in display order
-            for idx in &mut self.streams_display_order {
-                if *idx > audio_pos {
-                    *idx -= 1;
+    /// Update an external stream's settings by its stream index
+    pub fn update_external_stream_settings(&mut self, stream_index: usize,
+        language: Option<&str>, language_title: Option<&str>,
+        encoding: Option<&str>, volume: Option<f32>,
+        quality: Option<&str>, format: Option<&str>, delay: Option<i32>,
+    ) {
+        if let Some(stream) = self.streams.iter_mut().find(|s| s.index == stream_index) {
+            if let Some(lang) = language {
+                stream.external_language = Some(lang.to_string());
+                stream.language = Some(lang.to_string());
+            }
+            if let Some(lt) = language_title {
+                stream.external_language_title = Some(lt.to_string());
+                // Update display title
+                let fname = stream.external_file.as_deref().unwrap_or("").to_string();
+                let fname = crate::utils::get_filename_from_path(&fname);
+                match stream.stream_type.as_str() {
+                    "srt_external" => stream.title = Some(format!("SRT: {} ({})", fname, lt)),
+                    "audio_external" => stream.title = Some(format!("External: {} ({})", fname, lt)),
+                    _ => {}
                 }
             }
+            if let Some(enc) = encoding {
+                stream.external_encoding = Some(enc.to_string());
+            }
+            if let Some(vol) = volume {
+                stream.external_volume = Some(vol);
+            }
+            if let Some(q) = quality {
+                stream.external_quality = Some(q.to_string());
+            }
+            if let Some(f) = format {
+                stream.external_format = Some(f.to_string());
+            }
+            if let Some(d) = delay {
+                stream.external_delay = Some(d);
+            }
+            println!("🔄 Updated external stream {} settings", stream_index);
         }
+    }
 
-        // Create new external audio stream
+    /// Add external audio as virtual stream (additive — supports multiple)
+    pub fn add_external_audio_stream(&mut self, filename: &str, file_path: &str, codec: &str) -> usize {
+        let idx = self.next_external_idx();
+
         let audio_stream = Stream::new_external_audio(
-            998, // Special index for external audio
+            idx,
             filename,
+            file_path,
             codec,
             &self.external_audio_language,
             &self.external_audio_language_title,
+            self.external_audio_volume,
+            &self.external_audio_quality,
+            &self.external_audio_format,
+            self.external_audio_delay,
             self.external_audio_default,
             self.external_audio_forced,
         );
 
         self.streams.push(audio_stream);
-        let audio_index = self.streams.len() - 1;
+        let vec_index = self.streams.len() - 1;
 
         // Find last audio position in display order
         let last_audio_pos = self.streams_display_order.iter()
-            .rposition(|&idx| {
-                if let Some(stream) = self.streams.get(idx) {
-                    stream.stream_type == "audio"
-                } else {
-                    false
-                }
+            .rposition(|&i| {
+                self.streams.get(i)
+                    .map(|s| s.stream_type == "audio" || s.stream_type == "audio_external")
+                    .unwrap_or(false)
             })
-            .map(|pos| pos + 1) // Insert after last audio
+            .map(|pos| pos + 1)
             .unwrap_or(self.streams_display_order.len());
 
-        // Insert external audio after last audio stream
-        self.streams_display_order.insert(last_audio_pos, audio_index);
+        self.streams_display_order.insert(last_audio_pos, vec_index);
+        self.selected_external_index = Some(idx);
 
-        println!("🆕 Added external audio '{}' after last audio at display position {}", filename, last_audio_pos);
+        println!("🆕 Added external audio '{}' (index {}) at display position {}", filename, idx, last_audio_pos);
+        idx
     }
 
-    /// Update existing external audio stream with new settings
-    pub fn update_external_audio_stream(&mut self, filename: &str, codec: &str) {
-        if let Some(audio_stream) = self.streams.iter_mut()
-            .find(|s| s.stream_type == "audio_external") {
-
-            audio_stream.codec = codec.to_string();
-            audio_stream.language = Some(self.external_audio_language.clone());
-            audio_stream.title = Some(format!("External: {} ({})", filename, self.external_audio_language_title));
-            audio_stream.user_default = self.external_audio_default;
-            audio_stream.user_forced = self.external_audio_forced;
-            audio_stream.is_default = self.external_audio_default;
-            audio_stream.is_forced = self.external_audio_forced;
-
-            println!("🔄 Updated external audio stream: {} ({})", filename, self.external_audio_language_title);
-        }
-    }
-
-    /// Remove an external stream (srt_external or audio_external) by stream type
-    pub fn remove_external_stream(&mut self, stream_type: &str) {
-        if let Some(pos) = self.streams.iter().position(|s| s.stream_type == stream_type) {
+    /// Remove a specific external stream by its stream index
+    pub fn remove_external_stream_by_index(&mut self, stream_index: usize) {
+        if let Some(pos) = self.streams.iter().position(|s| s.index == stream_index) {
+            let stream_type = self.streams[pos].stream_type.clone();
             self.streams.remove(pos);
             self.streams_display_order.retain(|&idx| idx != pos);
             for idx in &mut self.streams_display_order {
@@ -248,19 +251,65 @@ impl AppState {
                     *idx -= 1;
                 }
             }
-            println!("🗑️ Removed external stream: {}", stream_type);
-
-            // Reset related state
-            match stream_type {
-                "srt_external" => {
-                    self.srt_file = None;
-                }
-                "audio_external" => {
-                    self.external_audio_file = None;
-                }
-                _ => {}
+            // Clear selection if we removed the selected stream
+            if self.selected_external_index == Some(stream_index) {
+                self.selected_external_index = None;
             }
+            println!("🗑️ Removed external stream {} ({})", stream_index, stream_type);
         }
+    }
+
+    /// Remove an external stream by stream type (backward compat — removes first match)
+    #[allow(dead_code)]
+    pub fn remove_external_stream(&mut self, stream_type: &str) {
+        if let Some(stream_index) = self.streams.iter()
+            .find(|s| s.stream_type == stream_type)
+            .map(|s| s.index)
+        {
+            self.remove_external_stream_by_index(stream_index);
+        }
+    }
+
+    /// Get all external SRT file paths (for processing)
+    #[allow(dead_code)]
+    pub fn get_srt_files(&self) -> Vec<(&Stream, &str)> {
+        self.streams.iter()
+            .filter(|s| s.stream_type == "srt_external" && s.selected)
+            .filter_map(|s| s.external_file.as_deref().map(|f| (s, f)))
+            .collect()
+    }
+
+    /// Get all external audio file paths (for processing)
+    #[allow(dead_code)]
+    pub fn get_external_audio_files(&self) -> Vec<(&Stream, &str)> {
+        self.streams.iter()
+            .filter(|s| s.stream_type == "audio_external" && s.selected)
+            .filter_map(|s| s.external_file.as_deref().map(|f| (s, f)))
+            .collect()
+    }
+
+    /// Check if any SRT external stream exists
+    pub fn has_srt_external(&self) -> bool {
+        self.streams.iter().any(|s| s.stream_type == "srt_external")
+    }
+
+    /// Check if any external audio stream exists
+    pub fn has_external_audio(&self) -> bool {
+        self.streams.iter().any(|s| s.stream_type == "audio_external")
+    }
+
+    /// Get first SRT file path (backward compat for embed_srt mode)
+    pub fn get_first_srt_file(&self) -> Option<&str> {
+        self.streams.iter()
+            .find(|s| s.stream_type == "srt_external" && s.selected)
+            .and_then(|s| s.external_file.as_deref())
+    }
+
+    /// Get first external audio file path (backward compat)
+    pub fn get_first_external_audio_file(&self) -> Option<&str> {
+        self.streams.iter()
+            .find(|s| s.stream_type == "audio_external" && s.selected)
+            .and_then(|s| s.external_file.as_deref())
     }
 
     /// Check if the app state is ready for processing
@@ -271,7 +320,7 @@ impl AppState {
 
         match self.operation.as_str() {
             "embed_srt" => {
-                has_input && has_streams && self.srt_file.is_some()
+                has_input && has_streams && self.has_srt_external()
             }
             "advanced" => {
                 // 🎯 Advanced mode not yet supported for MKVMerge

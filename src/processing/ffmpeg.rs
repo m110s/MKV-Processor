@@ -61,14 +61,28 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
     ];
     
     if state.operation == "embed_srt" {
-        let srt_file = state.srt_file.clone().ok_or("No SRT file")?;
-        
-        args.extend(vec![
-            "-f".to_string(), "srt".to_string(),
-            "-sub_charenc".to_string(), state.srt_encoding.clone(),
-            "-i".to_string(), srt_file,
-            "-i".to_string(), input_file.to_string()
-        ]);
+        // Collect SRT files from external streams (supports multiple)
+        let srt_streams: Vec<_> = state.streams.iter()
+            .filter(|s| s.stream_type == "srt_external" && s.selected)
+            .collect();
+
+        if srt_streams.is_empty() {
+            return Err("No SRT file".to_string());
+        }
+
+        // Add each SRT as input (input indices 0..N-1, video file is input N)
+        for srt_stream in &srt_streams {
+            let srt_file = srt_stream.external_file.as_ref().ok_or("SRT stream has no file path")?;
+            let encoding = srt_stream.external_encoding.as_deref().unwrap_or("utf-8");
+            args.extend(vec![
+                "-f".to_string(), "srt".to_string(),
+                "-sub_charenc".to_string(), encoding.to_string(),
+                "-i".to_string(), srt_file.clone(),
+            ]);
+        }
+        let video_input_idx = srt_streams.len(); // Video file is after all SRT inputs
+        args.push("-i".to_string());
+        args.push(input_file.to_string());
         
         // Use display order instead of natural order
         let streams_in_order = state.get_streams_in_display_order();
@@ -130,27 +144,34 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         println!("📊 Total selected: {} video, {} audio, {} subtitle, {} SRT", 
                  video_count, audio_count, subtitle_count, srt_count);
         
+        // Build SRT stream index → FFmpeg input index map
+        let mut srt_input_map: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        for (input_idx, srt_s) in srt_streams.iter().enumerate() {
+            srt_input_map.insert(srt_s.index, input_idx);
+        }
+
         // Map streams in display order
         let mut subtitle_streams_for_disposition: Vec<(bool, bool)> = Vec::new();
-        
+
         for stream in &streams_in_order {
             if stream.selected {
                 match stream.stream_type.as_str() {
                     "srt_external" => {
-                        // Map external SRT file
-                        args.push("-map".to_string());
-                        args.push("0:0".to_string()); // SRT is first input
-                        subtitle_streams_for_disposition.push((stream.user_default, stream.user_forced));
-                        println!("🎯 Mapped SRT file as subtitle");
+                        // Map external SRT file using its input index
+                        if let Some(&input_idx) = srt_input_map.get(&stream.index) {
+                            args.push("-map".to_string());
+                            args.push(format!("{}:0", input_idx));
+                            subtitle_streams_for_disposition.push((stream.user_default, stream.user_forced));
+                            println!("🎯 Mapped SRT file (index {}) from input {}", stream.index, input_idx);
+                        }
                     }
                     "attachment" | "cover_art" => {
-                        // Skip attachments/chapters/cover art
                         continue;
                     }
                     _ => {
                         // Map regular streams from video file
                         args.push("-map".to_string());
-                        args.push(format!("1:{}", stream.index)); // Video file is second input
+                        args.push(format!("{}:{}", video_input_idx, stream.index));
                         
                         if stream.stream_type == "subtitle" {
                             subtitle_streams_for_disposition.push((stream.user_default, stream.user_forced));
@@ -243,21 +264,23 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
             if stream.selected && stream.is_mappable() {
                 match stream.stream_type.as_str() {
                     "srt_external" => {
-                        // ISPRAVKA: SRT metadata - mapira se PRVI jer je PRVI u redosledu
+                        // Per-stream SRT metadata
+                        let lang = stream.external_language.as_deref().unwrap_or("und");
+                        let lang_title = stream.external_language_title.as_deref().unwrap_or("");
                         args.extend(vec![
-                            format!("-metadata:s:s:{}", output_subtitle_index), 
-                            format!("language={}", state.srt_language),
-                            format!("-metadata:s:s:{}", output_subtitle_index), 
-                            format!("title={}", state.srt_language_title)
+                            format!("-metadata:s:s:{}", output_subtitle_index),
+                            format!("language={}", lang),
+                            format!("-metadata:s:s:{}", output_subtitle_index),
+                            format!("title={}", lang_title)
                         ]);
-                        println!("🇷🇸 Setting SRT metadata: s:{} language={}, title={}", 
-                                output_subtitle_index, state.srt_language, state.srt_language_title);
+                        println!("🇷🇸 Setting SRT metadata: s:{} language={}, title={}",
+                                output_subtitle_index, lang, lang_title);
                         output_subtitle_index += 1;
                     }
                     "video" => {
                         let input_video_index = video_index_map[&stream.index];
                         args.push(format!("-map_metadata:s:v:{}", output_video_index));
-                        args.push(format!("1:s:v:{}", input_video_index));
+                        args.push(format!("{}:s:v:{}", video_input_idx, input_video_index));
                         // Remove title metadata for videos
                         args.push(format!("-metadata:s:v:{}", output_video_index));
                         args.push("title=".to_string());
@@ -269,16 +292,16 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
                     "audio" => {
                         let input_audio_index = audio_index_map[&stream.index];
                         args.push(format!("-map_metadata:s:a:{}", output_audio_index));
-                        args.push(format!("1:s:a:{}", input_audio_index));
-                        
-                        println!("🎵 Audio metadata: output a:{} ← input a:{} (global:{})", 
+                        args.push(format!("{}:s:a:{}", video_input_idx, input_audio_index));
+
+                        println!("🎵 Audio metadata: output a:{} ← input a:{} (global:{})",
                                 output_audio_index, input_audio_index, stream.index);
                         output_audio_index += 1;
                     }
                     "subtitle" => {
                         let input_subtitle_index = subtitle_index_map[&stream.index];
                         args.push(format!("-map_metadata:s:s:{}", output_subtitle_index));
-                        args.push(format!("1:s:s:{}", input_subtitle_index));
+                        args.push(format!("{}:s:s:{}", video_input_idx, input_subtitle_index));
                         
                         println!("📺 Subtitle metadata: output s:{} ← input s:{} (global:{})", 
                                 output_subtitle_index, input_subtitle_index, stream.index);
@@ -318,101 +341,98 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
         println!("🔧 Added max_interleave_delta=0 for SRT embedding");
         
     } else if state.operation == "advanced" {
-        // ADVANCED mode - handles external audio AND SRT
+        // ADVANCED mode - handles multiple external audio AND SRT
+        // Input 0: video file
         args.push("-i".to_string());
         args.push(input_file.to_string());
-        
-        // Add external audio if present
-        let has_external_audio = state.external_audio_file.is_some();
-        if has_external_audio {
-            let audio_file = state.external_audio_file.clone().unwrap();
-            
-            // Apply delay BEFORE input (if set)
-            if state.external_audio_delay != 0 {
-                args.extend(vec![
-                    "-itsoffset".to_string(),
-                    format!("{}ms", state.external_audio_delay)
-                ]);
-                println!("⏱️ Audio delay BEFORE input: {}ms", state.external_audio_delay);
-            }
-            
-            args.push("-i".to_string());
-            args.push(audio_file);
-            println!("🎵 Added external audio input");
-        }
-        
-        // Add SRT if present
-        let has_srt = state.srt_file.is_some();
-        let srt_input_index = if has_external_audio && has_srt {
-            2 // Video=0, Audio=1, SRT=2
-        } else if has_external_audio || has_srt {
-            1 // Video=0, (Audio or SRT)=1
-        } else {
-            0 // No external inputs
-        };
-        
-        if has_srt {
-            let srt_file = state.srt_file.clone().unwrap();
-            args.extend(vec![
-                "-f".to_string(), "srt".to_string(),
-                "-sub_charenc".to_string(), state.srt_encoding.clone(),
-                "-i".to_string(), srt_file,
-            ]);
-            println!("📄 Added SRT input at index {}", srt_input_index);
-        }
-        
+
+        // Build input map: stream_index → ffmpeg_input_index
+        let mut external_input_map: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let mut next_input_idx: usize = 1; // 0 is video
+
+        // Collect external streams in display order for consistent input ordering
         let streams_in_order = state.get_streams_in_display_order();
-        
+        for stream in &streams_in_order {
+            if !stream.selected || !stream.is_external() { continue; }
+            match stream.stream_type.as_str() {
+                "audio_external" => {
+                    let file = stream.external_file.as_ref().ok_or("External audio has no file path")?;
+                    let delay = stream.external_delay.unwrap_or(0);
+                    if delay != 0 {
+                        args.extend(vec![
+                            "-itsoffset".to_string(),
+                            format!("{}ms", delay)
+                        ]);
+                        println!("⏱️ Audio delay BEFORE input: {}ms", delay);
+                    }
+                    args.push("-i".to_string());
+                    args.push(file.clone());
+                    external_input_map.insert(stream.index, next_input_idx);
+                    println!("🎵 Added external audio input {} at ffmpeg index {}", stream.index, next_input_idx);
+                    next_input_idx += 1;
+                }
+                "srt_external" => {
+                    let file = stream.external_file.as_ref().ok_or("SRT stream has no file path")?;
+                    let encoding = stream.external_encoding.as_deref().unwrap_or("utf-8");
+                    args.extend(vec![
+                        "-f".to_string(), "srt".to_string(),
+                        "-sub_charenc".to_string(), encoding.to_string(),
+                        "-i".to_string(), file.clone(),
+                    ]);
+                    external_input_map.insert(stream.index, next_input_idx);
+                    println!("📄 Added SRT input {} at ffmpeg index {}", stream.index, next_input_idx);
+                    next_input_idx += 1;
+                }
+                _ => {}
+            }
+        }
+
         println!("🔍 Selected streams in DISPLAY ORDER (ADVANCED mode):");
         let mut video_count = 0;
-        let mut audio_count = 0; 
+        let mut audio_count = 0;
         let mut subtitle_count = 0;
 
         for stream in &streams_in_order {
             if stream.selected {
                 match stream.stream_type.as_str() {
                     "video" => video_count += 1,
-                    "audio" => audio_count += 1,
-                    "subtitle" => subtitle_count += 1,
-                    "srt_external" => subtitle_count += 1,
+                    "audio" | "audio_external" => audio_count += 1,
+                    "subtitle" | "srt_external" => subtitle_count += 1,
                     _ => {}
                 }
-                println!("  Stream {}: {} ({})", stream.index, stream.stream_type, 
+                println!("  Stream {}: {} ({})", stream.index, stream.stream_type,
                          stream.title.as_deref().unwrap_or("No title"));
             }
         }
 
-        println!("📊 Total selected: {} video, {} audio, {} subtitle", 
+        println!("📊 Total selected: {} video, {} audio, {} subtitle",
                  video_count, audio_count, subtitle_count);
-        
+
         let mut audio_streams_for_disposition: Vec<(bool, bool)> = Vec::new();
         let mut subtitle_streams_for_disposition: Vec<(bool, bool)> = Vec::new();
         let mut has_user_default_audio = false;
 
-        // Map all streams in display order (including external audio and SRT)
-        // External audio input index: 1 if no SRT before it, or depends on input order
-        let external_audio_input_idx = if has_external_audio { 1 } else { 0 };
-
+        // Map all streams in display order
         for stream in &streams_in_order {
             if stream.selected && stream.is_mappable() {
                 match stream.stream_type.as_str() {
                     "srt_external" => {
-                        if has_srt {
+                        if let Some(&input_idx) = external_input_map.get(&stream.index) {
                             args.push("-map".to_string());
-                            args.push(format!("{}:0", srt_input_index));
+                            args.push(format!("{}:0", input_idx));
                             subtitle_streams_for_disposition.push((stream.user_default, stream.user_forced));
-                            println!("📄 Mapped SRT stream from input {}", srt_input_index);
+                            println!("📄 Mapped SRT stream {} from input {}", stream.index, input_idx);
                         }
                     }
                     "audio_external" => {
-                        if has_external_audio {
+                        if let Some(&input_idx) = external_input_map.get(&stream.index) {
                             args.push("-map".to_string());
-                            args.push(format!("{}:0", external_audio_input_idx));
+                            args.push(format!("{}:0", input_idx));
                             audio_streams_for_disposition.push((stream.user_default, stream.user_forced));
                             if stream.user_default {
                                 has_user_default_audio = true;
                             }
-                            println!("🎵 Mapped external audio stream in display order");
+                            println!("🎵 Mapped external audio stream {} from input {}", stream.index, input_idx);
                         }
                     }
                     _ => {
@@ -508,68 +528,80 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
             }
         }
         
-        // Audio codec settings based on external audio configuration
-        if has_external_audio {
-            let audio_format = &state.external_audio_format;
-            let audio_quality = &state.external_audio_quality;
-            
-            if audio_format == "copy" {
-                args.extend(vec!["-c:a".to_string(), "copy".to_string()]);
-            } else {
-                args.extend(vec!["-c:a".to_string(), audio_format.clone()]);
-                
-                if audio_quality != "copy" {
-                    args.extend(vec!["-b:a".to_string(), audio_quality.clone()]);
+        // Audio codec settings — per-stream for external audio
+        let external_audio_streams: Vec<_> = streams_in_order.iter()
+            .filter(|s| s.selected && s.stream_type == "audio_external")
+            .collect();
+
+        if !external_audio_streams.is_empty() {
+            // Default copy for all audio, then per-stream overrides
+            args.extend(vec!["-c:a".to_string(), "copy".to_string()]);
+
+            let mut audio_output_idx = 0;
+            for stream in &streams_in_order {
+                if !stream.selected { continue; }
+                match stream.stream_type.as_str() {
+                    "audio" => { audio_output_idx += 1; }
+                    "audio_external" => {
+                        let fmt = stream.external_format.as_deref().unwrap_or("copy");
+                        let quality = stream.external_quality.as_deref().unwrap_or("copy");
+                        let volume = stream.external_volume.unwrap_or(1.0);
+
+                        if fmt != "copy" {
+                            args.push(format!("-c:a:{}", audio_output_idx));
+                            args.push(fmt.to_string());
+                            if quality != "copy" {
+                                args.push(format!("-b:a:{}", audio_output_idx));
+                                args.push(quality.to_string());
+                            }
+                        }
+                        if volume != 1.0 {
+                            args.push(format!("-filter:a:{}", audio_output_idx));
+                            args.push(format!("volume={}", volume));
+                            println!("🔊 Applied volume {}% to audio stream {}", (volume * 100.0) as i32, audio_output_idx);
+                        }
+
+                        // Per-stream metadata
+                        let lang = stream.external_language.as_deref().unwrap_or("und");
+                        let lang_title = stream.external_language_title.as_deref().unwrap_or("");
+                        args.extend(vec![
+                            format!("-metadata:s:a:{}", audio_output_idx),
+                            format!("language={}", lang),
+                            format!("-metadata:s:a:{}", audio_output_idx),
+                            format!("title={}", lang_title),
+                        ]);
+                        println!("🎵 Set external audio metadata at a:{}: {} ({})", audio_output_idx, lang_title, lang);
+                        audio_output_idx += 1;
+                    }
+                    _ => {}
                 }
             }
-            
-            // Audio volume adjustment
-            if state.external_audio_volume != 1.0 {
-                args.extend(vec![
-                    "-filter:a:0".to_string(), 
-                    format!("volume={}", state.external_audio_volume)
-                ]);
-                println!("🔊 Applied audio volume: {}%", (state.external_audio_volume * 100.0) as i32);
-            }
-            
-            // Set external audio metadata
-            let external_audio_index = audio_streams_for_disposition.len() - 1; // Last audio stream
-            args.extend(vec![
-                format!("-metadata:s:a:{}", external_audio_index),
-                format!("language={}", state.external_audio_language),
-                format!("-metadata:s:a:{}", external_audio_index),
-                format!("title={}", state.external_audio_language_title)
-            ]);
-            println!("🎵 Set external audio metadata: {} ({})", 
-                    state.external_audio_language_title, state.external_audio_language);
         } else {
-            // No external audio - copy all audio
             args.extend(vec!["-c:a".to_string(), "copy".to_string()]);
         }
-        
-        // Set SRT metadata if present
-        if has_srt {
-            // Find SRT position in subtitle streams
-            let srt_position = subtitle_streams_for_disposition.iter()
-                .enumerate()
-                .position(|(idx, _)| {
-                    streams_in_order.iter()
-                        .filter(|s| s.selected && (s.stream_type == "subtitle" || s.stream_type == "srt_external"))
-                        .nth(idx)
-                        .map(|s| s.stream_type == "srt_external")
-                        .unwrap_or(false)
-                })
-                .unwrap_or(0);
-            
-            args.extend(vec![
-                format!("-metadata:s:s:{}", srt_position),
-                format!("language={}", state.srt_language),
-                format!("-metadata:s:s:{}", srt_position),
-                format!("title={}", state.srt_language_title),
-            ]);
-            
-            println!("📄 Set SRT metadata: {} ({}) at position {}", 
-                state.srt_language_title, state.srt_language, srt_position);
+
+        // Set per-stream SRT metadata
+        {
+            let mut sub_out_idx = 0;
+            for stream in &streams_in_order {
+                if !stream.selected { continue; }
+                match stream.stream_type.as_str() {
+                    "srt_external" => {
+                        let lang = stream.external_language.as_deref().unwrap_or("und");
+                        let lang_title = stream.external_language_title.as_deref().unwrap_or("");
+                        args.extend(vec![
+                            format!("-metadata:s:s:{}", sub_out_idx),
+                            format!("language={}", lang),
+                            format!("-metadata:s:s:{}", sub_out_idx),
+                            format!("title={}", lang_title),
+                        ]);
+                        println!("📄 Set SRT metadata at s:{}: {} ({})", sub_out_idx, lang_title, lang);
+                        sub_out_idx += 1;
+                    }
+                    "subtitle" => { sub_out_idx += 1; }
+                    _ => {}
+                }
+            }
         }
         
         // Global MKV title

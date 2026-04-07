@@ -153,8 +153,8 @@ impl MkvProcessorApp {
             }
         }
 
-        // SRT label
-        if let Some(ref srt_file) = state.srt_file {
+        // SRT label — show first SRT file if any
+        if let Some(srt_file) = state.get_first_srt_file() {
             let srt_name = get_filename_from_path(srt_file);
             self.srt_file_label.set_text(&srt_name);
             self.srt_file_label.set_tooltip_text(Some(&srt_name));
@@ -167,8 +167,8 @@ impl MkvProcessorApp {
             self.srt_file_label.add_css_class("dim-label");
         }
 
-        // External audio label
-        if let Some(ref audio_file) = state.external_audio_file {
+        // External audio label — show first audio file if any
+        if let Some(audio_file) = state.get_first_external_audio_file() {
             let audio_name = get_filename_from_path(audio_file);
             self.external_audio_file_label.set_text(&audio_name);
             self.external_audio_file_label.remove_css_class("dim-label");
@@ -199,12 +199,10 @@ impl MkvProcessorApp {
 
     /// Reset SRT state and UI when loading new video
     fn reset_srt_state(&mut self) {
-        // Reset SRT state
+        // Reset selected external stream
         {
             let mut state = self.state.borrow_mut();
-            state.srt_file = None;
-            // Keep SRT operation mode if it was selected
-            // but reset the file itself
+            state.selected_external_index = None;
         }
 
         // Reset SRT UI
@@ -233,9 +231,8 @@ impl MkvProcessorApp {
         self.srt_file_label.remove_css_class("dim-label");
         self.srt_file_label.add_css_class("file-loaded");
         self.srt_file_label.set_tooltip_text(Some(&filename));
-        self.state.borrow_mut().srt_file = Some(file_path.clone());
 
-        // 🎯 EXTERNAL SRT AUTO-CLEAR: Skini default+forced sa SVIH subtitle-ova
+        // EXTERNAL SRT AUTO-CLEAR: Skini default+forced sa SVIH subtitle-ova
         {
             let mut state_ref = self.state.borrow_mut();
             let mut cleared_count = 0;
@@ -243,8 +240,6 @@ impl MkvProcessorApp {
             for stream in &mut state_ref.streams {
                 if stream.stream_type == "subtitle" {
                     let had_flags = stream.user_default || stream.user_forced;
-
-                    // 🚫 CLEAR ALL disposition flags
                     stream.user_default = false;
                     stream.user_forced = false;
                     stream.is_default = false;
@@ -263,8 +258,8 @@ impl MkvProcessorApp {
             }
         }
 
-        // Add SRT to stream list
-        self.add_srt_to_stream_list(&filename);
+        // Add SRT to stream list (additive — multiple SRT supported)
+        self.add_srt_to_stream_list(&filename, &file_path);
 
         self.update_process_button();
 
@@ -272,20 +267,32 @@ impl MkvProcessorApp {
         ConfigManager::add_recent_file(file_path.clone());
         println!("📄 Added SRT file to recent: {}", file_path);
 
-        // Start encoding detection
+        // Start encoding detection and update the new stream
         println!("🔍 Starting encoding detection for SRT file...");
         let detection_result = detect_srt_encoding(&file_path);
 
         // Update UI with detection result
-        self.update_encoding_ui_with_detection(detection_result);
+        self.update_encoding_ui_with_detection(detection_result.clone());
 
-        // 🎯 REFRESH UI to show cleared flags
+        // Update the newly added stream's encoding
+        {
+            let state_ref = self.state.borrow();
+            if let Some(idx) = state_ref.selected_external_index {
+                drop(state_ref);
+                let enc_value = map_encoding_name_to_value(&detection_result.encoding);
+                self.state.borrow_mut().update_external_stream_settings(
+                    idx, None, None, Some(enc_value), None, None, None, None,
+                );
+            }
+        }
+
+        // REFRESH UI to show cleared flags
         self.refresh_streams_list_ui();
 
         // Check for subtitle overlaps
         self.check_srt_overlaps(&file_path);
 
-        println!("✅ SRT file set with EXTERNAL auto-clear of all subtitle dispositions");
+        println!("✅ SRT file added (additive) with auto-clear of subtitle dispositions");
     }
 
     /// Check SRT file for overlapping subtitles and update the overlap row
@@ -336,11 +343,11 @@ impl MkvProcessorApp {
         }
     }
 
-    /// Add SRT as virtual stream to the list
-    fn add_srt_to_stream_list(&mut self, filename: &str) {
+    /// Add SRT as virtual stream to the list (additive)
+    fn add_srt_to_stream_list(&mut self, filename: &str, file_path: &str) {
         {
             let mut state = self.state.borrow_mut();
-            state.add_srt_stream(filename);
+            state.add_srt_stream(filename, file_path);
         }
 
         // Refresh stream list UI
@@ -359,13 +366,13 @@ impl MkvProcessorApp {
             let state_ref = state.borrow();
             process_button.set_sensitive(state_ref.is_ready_for_processing());
 
-            // Reset external file labels if streams were removed
-            if state_ref.srt_file.is_none() {
+            // Reset external file labels if no external streams exist
+            if !state_ref.has_srt_external() {
                 srt_label.set_text("No SRT file selected");
                 srt_label.remove_css_class("file-loaded");
                 srt_label.add_css_class("dim-label");
             }
-            if state_ref.external_audio_file.is_none() {
+            if !state_ref.has_external_audio() {
                 audio_label.set_text("No audio file selected");
                 audio_label.remove_css_class("file-loaded");
                 audio_label.add_css_class("dim-label");
@@ -384,72 +391,18 @@ impl MkvProcessorApp {
         println!("🔄 Stream list UI refreshed");
     }
 
-    /// Update SRT stream in list with new settings - FIXED VERSION
-    pub fn update_srt_stream_in_list(&mut self) {
-        // Step 1: Extract filename safely
-        let srt_filename = {
+    /// Update currently selected external stream in the list UI
+    pub fn update_selected_external_stream_in_list(&mut self) {
+        let selected_idx = {
             let state_ref = self.state.borrow();
-            if let Some(srt_file) = &state_ref.srt_file {
-                Some(get_filename_from_path(srt_file))
-            } else {
-                None
-            }
+            state_ref.selected_external_index
         };
 
-        // Step 2: Update stream if we have SRT file
-        if let Some(filename) = srt_filename {
-            {
-                let mut state_ref = self.state.borrow_mut();
-                state_ref.update_srt_stream(&filename);
-            }
-
-            // Step 3: Schedule UI refresh for next frame to avoid concurrent borrow
-            let listbox_clone = self.streams_listbox.clone();
-            let state_clone = self.state.clone();
-            let update_callback = self.create_streams_update_callback();
-
-            glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
-                let state_ref = state_clone.borrow();
-                let streams = state_ref.streams.clone();
-                let state_for_populate = state_clone.clone();
-                drop(state_ref);
-
-                populate_streams_list(&listbox_clone, streams, state_for_populate, update_callback.clone());
-                println!("🔄 SRT stream updated in list (async)");
-
-                glib::ControlFlow::Break
-            });
-        }
-    }
-
-    /// Update external audio stream in list with new settings
-    pub fn update_external_audio_stream_in_list(&mut self) {
-        // Step 1: Extract filename and codec safely
-        let audio_info = {
-            let state_ref = self.state.borrow();
-            if let Some(audio_file) = &state_ref.external_audio_file {
-                let filename = get_filename_from_path(audio_file);
-                let codec = detect_audio_codec(audio_file);
-                Some((filename, codec))
-            } else {
-                None
-            }
-        };
-
-        // Return early if no audio file
-        if audio_info.is_none() {
+        if selected_idx.is_none() {
             return;
         }
 
-        let (audio_filename, audio_codec) = audio_info.unwrap();
-
-        // Step 2: Update stream if we have external audio file
-        {
-            let mut state_ref = self.state.borrow_mut();
-            state_ref.update_external_audio_stream(&audio_filename, &audio_codec);
-        }
-
-        // Step 3: Schedule UI refresh for next frame to avoid concurrent borrow
+        // Schedule UI refresh for next frame to avoid concurrent borrow
         let listbox_clone = self.streams_listbox.clone();
         let state_clone = self.state.clone();
         let update_callback = self.create_streams_update_callback();
@@ -461,41 +414,30 @@ impl MkvProcessorApp {
             drop(state_ref);
 
             populate_streams_list(&listbox_clone, streams, state_for_populate, update_callback.clone());
-            println!("🔄 External audio stream updated in list (async)");
+            println!("🔄 External stream updated in list (async)");
 
             glib::ControlFlow::Break
         });
     }
 
-    // External audio file
+    // External audio file (additive — multiple audio supported)
     pub fn set_external_audio_file(&mut self, file_path: String) {
         let filename = get_filename_from_path(&file_path);
-
-        // Detect codec from file extension
         let codec = detect_audio_codec(&file_path);
 
         self.external_audio_file_label.set_text(&format!("Audio: {}", filename));
         self.external_audio_file_label.remove_css_class("dim-label");
         self.external_audio_file_label.add_css_class("file-loaded");
-        self.state.borrow_mut().external_audio_file = Some(file_path);
 
-        // Add external audio to stream list
-        self.add_external_audio_to_stream_list(&filename, &codec);
-
-        self.update_process_button();
-        println!("🎵 External audio file set: {}", filename);
-    }
-
-    /// Add external audio as virtual stream to the list
-    fn add_external_audio_to_stream_list(&mut self, filename: &str, codec: &str) {
+        // Add external audio to stream list (additive)
         {
             let mut state = self.state.borrow_mut();
-            state.add_external_audio_stream(filename, codec);
+            state.add_external_audio_stream(&filename, &file_path, &codec);
         }
 
-        // Refresh stream list UI
         self.refresh_streams_list_ui();
-        println!("🆕 External audio '{}' added to stream list", filename);
+        self.update_process_button();
+        println!("🎵 External audio file added: {}", filename);
     }
 
     pub fn update_process_button(&self) {

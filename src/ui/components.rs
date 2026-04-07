@@ -233,9 +233,10 @@ fn setup_stream_context_menu<F>(
 where
     F: Fn() + 'static + Clone,
 {
-    let is_external = stream.stream_type == "srt_external" || stream.stream_type == "audio_external";
+    let is_external = stream.is_external();
     let is_selected = stream.selected;
-    let stream_type = stream.stream_type.clone();
+    let _stream_type = stream.stream_type.clone();
+    let stream_index = stream.index;
 
     // Build menu — Move first, then separator, then Select/Remove
     let menu = gio::Menu::new();
@@ -301,11 +302,10 @@ where
         let state_remove = state.clone();
         let listbox_remove = listbox.clone();
         let update_remove = update_callback.clone();
-        let stream_type_remove = stream_type.clone();
         remove_action.connect_activate(move |_, _| {
             {
                 let mut state_ref = state_remove.borrow_mut();
-                state_ref.remove_external_stream(&stream_type_remove);
+                state_ref.remove_external_stream_by_index(stream_index);
             }
             let state_ref = state_remove.borrow();
             let streams = state_ref.streams.clone();
@@ -388,11 +388,11 @@ where
     row_grid.set_column_homogeneous(false);
     row_grid.set_column_spacing(6);
 
-    let is_external = stream.stream_type == "srt_external" || stream.stream_type == "audio_external";
+    let is_external = stream.is_external();
 
     // For external streams: X button (remove). For regular streams: checkbox (select/deselect)
     let first_column: GtkBox = if is_external {
-        create_remove_button(&stream.stream_type, state.clone(), update_callback.clone(), listbox)
+        create_remove_button(stream.index, state.clone(), update_callback.clone(), listbox)
     } else {
         let (_checkbox, checkbox_container) = create_selection_checkbox_with_auto_clear(
             stream, display_idx, state.clone(), update_callback.clone(), listbox
@@ -423,7 +423,7 @@ where
 
 /// Remove button for external streams — styled to match checkbox indicator, with X and red hover
 fn create_remove_button<F>(
-    stream_type: &str,
+    stream_index: usize,
     state: Rc<RefCell<AppState>>,
     update_callback: F,
     listbox: &ListBox,
@@ -442,15 +442,14 @@ where
     container.append(&button);
     button.set_margin_start(16);
 
-    let stream_type_owned = stream_type.to_string();
     let listbox_clone = listbox.clone();
     let update_callback_clone = update_callback.clone();
 
     button.connect_clicked(move |_| {
-        // Remove external stream from state
+        // Remove external stream from state by index
         {
             let mut state_ref = state.borrow_mut();
-            state_ref.remove_external_stream(&stream_type_owned);
+            state_ref.remove_external_stream_by_index(stream_index);
         }
 
         // Reset UI labels for the removed stream

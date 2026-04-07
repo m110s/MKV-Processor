@@ -233,13 +233,19 @@ pub fn setup_external_audio_combo_handlers(app_instance: Rc<RefCell<MkvProcessor
             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                 state_ref.external_audio_language = language_code.to_string();
                 state_ref.external_audio_language_title = language_title.to_string();
+                // Update selected external stream's language
+                if let Some(idx) = state_ref.selected_external_index {
+                    state_ref.update_external_stream_settings(
+                        idx, Some(language_code), Some(language_title), None, None, None, None, None,
+                    );
+                }
                 println!("🌍 Selected external audio language: {} ({})", language_title, language_code);
             }
         }
 
-        // Update stream in list if external audio is loaded
+        // Update stream in list
         if let Ok(mut app_ref) = app_clone_lang.try_borrow_mut() {
-            app_ref.update_external_audio_stream_in_list();
+            app_ref.update_selected_external_stream_in_list();
         }
     });
 
@@ -259,6 +265,11 @@ pub fn setup_external_audio_combo_handlers(app_instance: Rc<RefCell<MkvProcessor
         if let Ok(app_ref) = app_clone_vol.try_borrow() {
             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                 state_ref.external_audio_volume = volume;
+                if let Some(idx) = state_ref.selected_external_index {
+                    state_ref.update_external_stream_settings(
+                        idx, None, None, None, Some(volume), None, None, None,
+                    );
+                }
                 println!("🔊 Selected audio volume: {}%", (volume * 100.0) as i32);
             }
         }
@@ -279,6 +290,11 @@ pub fn setup_external_audio_combo_handlers(app_instance: Rc<RefCell<MkvProcessor
         if let Ok(app_ref) = app_clone_quality.try_borrow() {
             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                 state_ref.external_audio_quality = quality.to_string();
+                if let Some(idx) = state_ref.selected_external_index {
+                    state_ref.update_external_stream_settings(
+                        idx, None, None, None, None, Some(quality), None, None,
+                    );
+                }
                 println!("🎵 Selected audio quality: {}", quality);
             }
         }
@@ -299,6 +315,11 @@ pub fn setup_external_audio_combo_handlers(app_instance: Rc<RefCell<MkvProcessor
         if let Ok(app_ref) = app_clone_format.try_borrow() {
             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                 state_ref.external_audio_format = format.to_string();
+                if let Some(idx) = state_ref.selected_external_index {
+                    state_ref.update_external_stream_settings(
+                        idx, None, None, None, None, None, Some(format), None,
+                    );
+                }
                 println!("📀 Selected audio format: {}", format);
             }
         }
@@ -314,6 +335,11 @@ pub fn setup_external_audio_delay_handler(app_instance: Rc<RefCell<MkvProcessorA
             if let Ok(app_ref) = app_clone.try_borrow() {
                 if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                     state_ref.external_audio_delay = delay;
+                    if let Some(idx) = state_ref.selected_external_index {
+                        state_ref.update_external_stream_settings(
+                            idx, None, None, None, None, None, None, Some(delay),
+                        );
+                    }
                     println!("⏱️ Audio delay set to: {}ms", delay);
                 }
             }
@@ -343,53 +369,61 @@ pub fn setup_extract_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
     });
 }
 
-// FIX: Async encoding combo handler to avoid double borrow
+// Encoding combo handler — updates selected external SRT stream
 pub fn setup_encoding_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, encoding_combo: adw::ComboRow) {
     let app_clone = app_instance.clone();
     encoding_combo.connect_selected_notify(move |combo| {
         let selected = combo.selected();
         let encoding = get_encoding_by_index(selected);
 
-        // First update state without borrowing app
         if let Ok(app_ref) = app_clone.try_borrow() {
             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                 state_ref.srt_encoding = encoding.to_string();
+                // Update selected external stream's encoding
+                if let Some(idx) = state_ref.selected_external_index {
+                    state_ref.update_external_stream_settings(
+                        idx, None, None, Some(encoding), None, None, None, None,
+                    );
+                }
                 println!("🔤 Selected encoding: {}", encoding);
             }
         }
 
-        // Schedule async SRT stream update to avoid double borrow
         let app_clone_for_update = app_clone.clone();
         gtk4::glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
             if let Ok(mut app_ref) = app_clone_for_update.try_borrow_mut() {
-                app_ref.update_srt_stream_in_list();
+                app_ref.update_selected_external_stream_in_list();
             }
             gtk4::glib::ControlFlow::Break
         });
     });
 }
 
-// FIX: Async language combo handler to avoid double borrow
+// Language combo handler — updates selected external SRT stream
 pub fn setup_language_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, language_combo: adw::ComboRow) {
     let app_clone = app_instance.clone();
     language_combo.connect_selected_notify(move |combo| {
         let selected = combo.selected();
         let (language_code, language_title) = get_language_by_index(selected);
 
-        // First update state without borrowing app
         if let Ok(app_ref) = app_clone.try_borrow() {
             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
                 state_ref.srt_language = language_code.to_string();
                 state_ref.srt_language_title = language_title.to_string();
+                // Update selected external stream's language
+                if let Some(idx) = state_ref.selected_external_index {
+                    state_ref.update_external_stream_settings(
+                        idx, Some(language_code), Some(language_title), None, None, None, None, None,
+                    );
+                }
                 println!("🌍 Selected subtitle language: {} ({})", language_title, language_code);
             }
         }
 
-        // Schedule async SRT stream update to avoid double borrow
         let app_clone_for_update = app_clone.clone();
         gtk4::glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
             if let Ok(mut app_ref) = app_clone_for_update.try_borrow_mut() {
-                app_ref.update_srt_stream_in_list();
+                app_ref.update_selected_external_stream_in_list();
             }
             gtk4::glib::ControlFlow::Break
         });
