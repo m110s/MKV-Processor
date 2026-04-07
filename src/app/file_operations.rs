@@ -93,14 +93,7 @@ impl MkvProcessorApp {
             state.initialize_display_order();
         }
 
-        let process_button_clone = self.process_button.clone();
-        let state_for_update = self.state.clone();
-        let update_callback = move || {
-            let state = state_for_update.borrow();
-            let should_enable = state.is_ready_for_processing();
-            process_button_clone.set_sensitive(should_enable);
-        };
-
+        let update_callback = self.create_streams_update_callback();
         populate_streams_list(&self.streams_listbox, streams, self.state.clone(), update_callback);
         self.update_process_button();
         self.status_label.set_text("Ready for processing");
@@ -193,14 +186,7 @@ impl MkvProcessorApp {
         let streams = state.streams.clone();
         drop(state);
 
-        let process_button_clone = self.process_button.clone();
-        let state_for_update = self.state.clone();
-        let update_callback = move || {
-            let state = state_for_update.borrow();
-            let should_enable = state.is_ready_for_processing();
-            process_button_clone.set_sensitive(should_enable);
-        };
-
+        let update_callback = self.create_streams_update_callback();
         populate_streams_list(&self.streams_listbox, streams, self.state.clone(), update_callback);
         self.update_process_button();
 
@@ -362,19 +348,38 @@ impl MkvProcessorApp {
         println!("🆕 SRT '{}' added to stream list", filename);
     }
 
+    /// Create update callback that checks process button + resets external file labels if removed
+    pub fn create_streams_update_callback(&self) -> impl Fn() + Clone {
+        let process_button = self.process_button.clone();
+        let state = self.state.clone();
+        let srt_label = self.srt_file_label.clone();
+        let audio_label = self.external_audio_file_label.clone();
+
+        move || {
+            let state_ref = state.borrow();
+            process_button.set_sensitive(state_ref.is_ready_for_processing());
+
+            // Reset external file labels if streams were removed
+            if state_ref.srt_file.is_none() {
+                srt_label.set_text("No SRT file selected");
+                srt_label.remove_css_class("file-loaded");
+                srt_label.add_css_class("dim-label");
+            }
+            if state_ref.external_audio_file.is_none() {
+                audio_label.set_text("No audio file selected");
+                audio_label.remove_css_class("file-loaded");
+                audio_label.add_css_class("dim-label");
+            }
+        }
+    }
+
     /// Refresh stream list UI
     fn refresh_streams_list_ui(&self) {
         let state = self.state.borrow();
         let streams = state.streams.clone();
-        let state_clone = self.state.clone();
+        drop(state);
 
-        let process_button_clone = self.process_button.clone();
-        let update_callback = move || {
-            let state = state_clone.borrow();
-            let should_enable = state.is_ready_for_processing();
-            process_button_clone.set_sensitive(should_enable);
-        };
-
+        let update_callback = self.create_streams_update_callback();
         populate_streams_list(&self.streams_listbox, streams, self.state.clone(), update_callback);
         println!("🔄 Stream list UI refreshed");
     }
@@ -401,24 +406,15 @@ impl MkvProcessorApp {
             // Step 3: Schedule UI refresh for next frame to avoid concurrent borrow
             let listbox_clone = self.streams_listbox.clone();
             let state_clone = self.state.clone();
-            let process_button_clone = self.process_button.clone();
+            let update_callback = self.create_streams_update_callback();
 
             glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
                 let state_ref = state_clone.borrow();
                 let streams = state_ref.streams.clone();
-                let state_for_callback = state_clone.clone();
                 let state_for_populate = state_clone.clone();
-                drop(state_ref); // Important: drop before calling callback
+                drop(state_ref);
 
-                // Clone for nested closure
-                let process_button_for_callback = process_button_clone.clone();
-                let update_callback = move || {
-                    let state = state_for_callback.borrow();
-                    let should_enable = state.is_ready_for_processing();
-                    process_button_for_callback.set_sensitive(should_enable);
-                };
-
-                populate_streams_list(&listbox_clone, streams, state_for_populate, update_callback);
+                populate_streams_list(&listbox_clone, streams, state_for_populate, update_callback.clone());
                 println!("🔄 SRT stream updated in list (async)");
 
                 glib::ControlFlow::Break
@@ -456,23 +452,15 @@ impl MkvProcessorApp {
         // Step 3: Schedule UI refresh for next frame to avoid concurrent borrow
         let listbox_clone = self.streams_listbox.clone();
         let state_clone = self.state.clone();
-        let process_button_clone = self.process_button.clone();
+        let update_callback = self.create_streams_update_callback();
 
         glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
             let state_ref = state_clone.borrow();
             let streams = state_ref.streams.clone();
-            let state_for_callback = state_clone.clone();
             let state_for_populate = state_clone.clone();
             drop(state_ref);
 
-            let process_button_for_callback = process_button_clone.clone();
-            let update_callback = move || {
-                let state = state_for_callback.borrow();
-                let should_enable = state.is_ready_for_processing();
-                process_button_for_callback.set_sensitive(should_enable);
-            };
-
-            populate_streams_list(&listbox_clone, streams, state_for_populate, update_callback);
+            populate_streams_list(&listbox_clone, streams, state_for_populate, update_callback.clone());
             println!("🔄 External audio stream updated in list (async)");
 
             glib::ControlFlow::Break

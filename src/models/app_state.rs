@@ -238,6 +238,31 @@ impl AppState {
         }
     }
 
+    /// Remove an external stream (srt_external or audio_external) by stream type
+    pub fn remove_external_stream(&mut self, stream_type: &str) {
+        if let Some(pos) = self.streams.iter().position(|s| s.stream_type == stream_type) {
+            self.streams.remove(pos);
+            self.streams_display_order.retain(|&idx| idx != pos);
+            for idx in &mut self.streams_display_order {
+                if *idx > pos {
+                    *idx -= 1;
+                }
+            }
+            println!("🗑️ Removed external stream: {}", stream_type);
+
+            // Reset related state
+            match stream_type {
+                "srt_external" => {
+                    self.srt_file = None;
+                }
+                "audio_external" => {
+                    self.external_audio_file = None;
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Check if the app state is ready for processing
     pub fn is_ready_for_processing(&self) -> bool {
         let has_input = self.input_file.is_some();

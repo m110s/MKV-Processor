@@ -227,10 +227,18 @@ where
     row_grid.set_column_homogeneous(false);
     row_grid.set_column_spacing(6);
 
-    // Create all the UI elements - ENHANCED checkbox sa auto-clear
-    let (_checkbox, checkbox_container) = create_selection_checkbox_with_auto_clear(
-        stream, display_idx, state.clone(), update_callback.clone(), listbox
-    );
+    let is_external = stream.stream_type == "srt_external" || stream.stream_type == "audio_external";
+
+    // For external streams: X button (remove). For regular streams: checkbox (select/deselect)
+    let first_column: GtkBox = if is_external {
+        create_remove_button(&stream.stream_type, state.clone(), update_callback.clone(), listbox)
+    } else {
+        let (_checkbox, checkbox_container) = create_selection_checkbox_with_auto_clear(
+            stream, display_idx, state.clone(), update_callback.clone(), listbox
+        );
+        checkbox_container
+    };
+
     let index_label = create_index_label(stream);
     let type_label = create_type_label(stream);
     let codec_label = create_codec_label(stream);
@@ -240,7 +248,7 @@ where
     let (_forced_checkbox, forced_container) = create_forced_checkbox(stream, display_idx, state.clone(), update_callback.clone());
 
     // Attach to grid
-    row_grid.attach(&checkbox_container, 0, 0, 1, 1);
+    row_grid.attach(&first_column, 0, 0, 1, 1);
     row_grid.attach(&index_label, 1, 0, 1, 1);
     row_grid.attach(&type_label, 2, 0, 1, 1);
     row_grid.attach(&codec_label, 3, 0, 1, 1);
@@ -250,6 +258,52 @@ where
     row_grid.attach(&forced_container, 7, 0, 1, 1);
 
     row_grid
+}
+
+/// Remove button for external streams — styled to match checkbox indicator, with X and red hover
+fn create_remove_button<F>(
+    stream_type: &str,
+    state: Rc<RefCell<AppState>>,
+    update_callback: F,
+    listbox: &ListBox,
+) -> GtkBox
+where
+    F: Fn() + 'static + Clone,
+{
+    let button = Button::with_label("✕");
+    button.add_css_class("flat");
+    button.add_css_class("stream-remove-btn");
+    button.set_halign(Align::Center);
+
+    let container = GtkBox::new(Orientation::Horizontal, 0);
+    container.set_size_request(50, -1);
+    container.set_halign(Align::Center);
+    container.append(&button);
+    button.set_margin_start(16);
+
+    let stream_type_owned = stream_type.to_string();
+    let listbox_clone = listbox.clone();
+    let update_callback_clone = update_callback.clone();
+
+    button.connect_clicked(move |_| {
+        // Remove external stream from state
+        {
+            let mut state_ref = state.borrow_mut();
+            state_ref.remove_external_stream(&stream_type_owned);
+        }
+
+        // Reset UI labels for the removed stream
+        let state_ref = state.borrow();
+        let streams = state_ref.streams.clone();
+        let state_for_populate = state.clone();
+        drop(state_ref);
+
+        // Refresh stream list
+        populate_streams_list(&listbox_clone, streams, state_for_populate, update_callback_clone.clone());
+        update_callback_clone();
+    });
+
+    container
 }
 
 /// ENHANCED selection checkbox sa SELECTIVE auto-clear logikom

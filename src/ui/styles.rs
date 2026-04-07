@@ -86,6 +86,21 @@ pub fn setup_css() {
              /* UKLONJENO: sve animacije */
          }
 
+         /* External stream remove button — mimics checkbox indicator */
+         .stream-remove-btn {
+             min-width: 20px;
+             min-height: 20px;
+             padding: 0 0 0 1px;
+             border-radius: 6px;
+             background: @accent_bg_color;
+             color: white;
+             font-size: 18px;
+             font-weight: bold;
+         }
+         .stream-remove-btn:hover {
+             background: @destructive_color;
+         }
+
          /* Drag & Drop oblasti - adaptivno */
          .drop-area {
              border: 3px dashed alpha(currentColor, 0.3);
