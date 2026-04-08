@@ -633,6 +633,137 @@ impl MkvProcessorApp {
 
         println!("✅ UI updated successfully");
     }
+
+    /// Select an external stream for editing — populate SRT/Audio section with its settings
+    pub fn select_external_stream(&self, stream_index: usize) {
+        let mut state = self.state.borrow_mut();
+
+        // Find the stream
+        let stream = match state.streams.iter().find(|s| s.index == stream_index) {
+            Some(s) => s.clone(),
+            None => return,
+        };
+
+        if !stream.is_external() {
+            return;
+        }
+
+        state.selected_external_index = Some(stream_index);
+
+        match stream.stream_type.as_str() {
+            "srt_external" => {
+                // Update SRT defaults from stream settings
+                if let Some(lang) = &stream.external_language {
+                    state.srt_language = lang.clone();
+                }
+                if let Some(lt) = &stream.external_language_title {
+                    state.srt_language_title = lt.clone();
+                }
+                if let Some(enc) = &stream.external_encoding {
+                    state.srt_encoding = enc.clone();
+                }
+
+                // Update SRT UI labels
+                if let Some(file) = &stream.external_file {
+                    let filename = crate::utils::get_filename_from_path(file);
+                    drop(state);
+                    self.srt_file_label.set_text(&format!("SRT: {}", filename));
+                    self.srt_file_label.remove_css_class("dim-label");
+                    self.srt_file_label.add_css_class("file-loaded");
+                    self.srt_file_label.set_tooltip_text(Some(&filename));
+
+                    // Set encoding combo
+                    let enc = self.state.borrow().srt_encoding.clone();
+                    let enc_idx = get_encoding_index_by_name(&enc);
+                    self.encoding_combo.set_selected(enc_idx);
+
+                    // Set language combo
+                    let lang = self.state.borrow().srt_language.clone();
+                    let lang_idx = get_language_index_by_code(&lang);
+                    self.language_combo.set_selected(lang_idx);
+
+                    println!("🎯 Selected SRT stream {} for editing", stream_index);
+                }
+            }
+            "audio_external" => {
+                // Update audio defaults from stream settings
+                if let Some(lang) = &stream.external_language {
+                    state.external_audio_language = lang.clone();
+                }
+                if let Some(lt) = &stream.external_language_title {
+                    state.external_audio_language_title = lt.clone();
+                }
+                if let Some(vol) = stream.external_volume {
+                    state.external_audio_volume = vol;
+                }
+                if let Some(q) = &stream.external_quality {
+                    state.external_audio_quality = q.clone();
+                }
+                if let Some(f) = &stream.external_format {
+                    state.external_audio_format = f.clone();
+                }
+                if let Some(d) = stream.external_delay {
+                    state.external_audio_delay = d;
+                }
+
+                // Update audio UI
+                if let Some(file) = &stream.external_file {
+                    let filename = crate::utils::get_filename_from_path(file);
+                    let vol = state.external_audio_volume;
+                    let quality = state.external_audio_quality.clone();
+                    let format = state.external_audio_format.clone();
+                    let delay = state.external_audio_delay;
+                    let lang = state.external_audio_language.clone();
+                    drop(state);
+
+                    self.external_audio_file_label.set_text(&format!("Audio: {}", filename));
+                    self.external_audio_file_label.remove_css_class("dim-label");
+                    self.external_audio_file_label.add_css_class("file-loaded");
+
+                    // Set language combo
+                    let lang_idx = get_language_index_by_code(&lang);
+                    self.external_audio_language_combo.set_selected(lang_idx);
+
+                    // Set volume combo
+                    let vol_idx = match vol {
+                        v if (v - 1.0).abs() < 0.01 => 0,
+                        v if (v - 0.5).abs() < 0.01 => 1,
+                        v if (v - 0.75).abs() < 0.01 => 2,
+                        v if (v - 1.25).abs() < 0.01 => 3,
+                        v if (v - 1.5).abs() < 0.01 => 4,
+                        _ => 0,
+                    };
+                    self.external_audio_volume_combo.set_selected(vol_idx);
+
+                    // Set quality combo
+                    let quality_idx = match quality.as_str() {
+                        "copy" => 0,
+                        "320k" => 1,
+                        "256k" => 2,
+                        "192k" => 3,
+                        _ => 0,
+                    };
+                    self.external_audio_quality_combo.set_selected(quality_idx);
+
+                    // Set format combo
+                    let format_idx = match format.as_str() {
+                        "copy" => 0,
+                        "aac" => 1,
+                        "ac3" => 2,
+                        "mp3" => 3,
+                        _ => 0,
+                    };
+                    self.external_audio_format_combo.set_selected(format_idx);
+
+                    // Set delay
+                    self.external_audio_delay_input.set_text(&delay.to_string());
+
+                    println!("🎯 Selected external audio stream {} for editing", stream_index);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 // 🎯 NOVA FUNKCIJA: Smart file detection - ISPRAVLJENA LOGIKA
@@ -975,6 +1106,19 @@ fn get_encoding_index_by_name(encoding_name: &str) -> u32 {
         .position(|item| item == display_name)
         .map(|pos| pos as u32)
         .unwrap_or(0) // fallback to first item
+}
+
+/// Find language combo index by language code (reverse of get_language_by_index)
+fn get_language_index_by_code(code: &str) -> u32 {
+    let saved_order = ConfigManager::load_language_order();
+
+    // Map code to display name format "Language (code)"
+    let display_suffix = format!("({})", code);
+
+    saved_order.iter()
+        .position(|item| item.ends_with(&display_suffix))
+        .map(|pos| pos as u32)
+        .unwrap_or(0)
 }
 
 /// Maps encoding name to internal value used by FFmpeg

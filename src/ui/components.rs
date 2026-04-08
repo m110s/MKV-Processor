@@ -9,6 +9,26 @@ use std::rc::Rc;
 use crate::models::{AppState, Stream, format_stream_type, format_language};
 use crate::ui::stream_drag_drop::*;
 
+// Global callback for external stream selection (set by MkvProcessorApp, called by click handler)
+thread_local! {
+    static EXTERNAL_STREAM_SELECT_CALLBACK: RefCell<Option<Rc<dyn Fn(usize)>>> = RefCell::new(None);
+}
+
+/// Register callback that gets called when user clicks an external stream
+pub fn set_external_stream_select_callback<F: Fn(usize) + 'static>(callback: F) {
+    EXTERNAL_STREAM_SELECT_CALLBACK.with(|cb| {
+        *cb.borrow_mut() = Some(Rc::new(callback));
+    });
+}
+
+fn fire_external_stream_select(stream_index: usize) {
+    EXTERNAL_STREAM_SELECT_CALLBACK.with(|cb| {
+        if let Some(callback) = cb.borrow().as_ref() {
+            callback(stream_index);
+        }
+    });
+}
+
 pub fn create_drag_drop_page() -> GtkBox {
     let drag_drop_page = GtkBox::new(Orientation::Vertical, 20);
     drag_drop_page.set_valign(Align::Center);
@@ -217,6 +237,19 @@ where
     );
 
     row_container.append(&row_grid);
+
+    // Left-click on external stream row → select for editing and populate UI
+    // Added to row_grid (not row_container) with Bubble phase so remove button gets click first
+    if stream.is_external() {
+        let click_stream_index = stream.index;
+        let left_click = gtk4::GestureClick::new();
+        left_click.set_button(1);
+        left_click.set_propagation_phase(gtk4::PropagationPhase::Bubble);
+        left_click.connect_pressed(move |_, _, _, _| {
+            fire_external_stream_select(click_stream_index);
+        });
+        row_grid.add_controller(left_click);
+    }
     row_container
 }
 

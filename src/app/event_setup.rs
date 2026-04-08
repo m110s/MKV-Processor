@@ -13,6 +13,14 @@ use crate::utils::open_file_dialog;
 pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     setup_clear_button_handler(app_instance.clone(), app_instance.borrow().clear_button_bottom.clone());
     setup_radio_button_handlers(app_instance.clone());
+
+    // Register external stream click callback
+    let app_for_select = app_instance.clone();
+    crate::ui::components::set_external_stream_select_callback(move |stream_index| {
+        if let Ok(app_ref) = app_for_select.try_borrow() {
+            app_ref.select_external_stream(stream_index);
+        }
+    });
     
     // Setup SRT file button handler
     setup_srt_file_button_handler(app_instance.clone(), app_instance.borrow().srt_file_button.clone());
