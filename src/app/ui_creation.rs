@@ -132,7 +132,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     streams_scroll.set_size_request(-1, 300);
 
     let streams_listbox = ListBox::new();
-    streams_listbox.set_selection_mode(SelectionMode::None);
+    streams_listbox.set_selection_mode(SelectionMode::Single);
     streams_scroll.set_child(Some(&streams_listbox));
     streams_frame.set_child(Some(&streams_scroll));
 

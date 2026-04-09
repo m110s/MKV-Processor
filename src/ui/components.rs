@@ -189,11 +189,21 @@ fn create_streams_header(listbox: &ListBox) {
     }
 
     listbox.append(&header_grid);
+    if let Some(row) = listbox.last_child().and_then(|w| w.downcast::<gtk4::ListBoxRow>().ok()) {
+        row.set_selectable(false);
+        row.set_activatable(false);
+        row.set_focusable(false);
+    }
 
     let separator = Separator::new(Orientation::Horizontal);
     separator.set_margin_top(2);
     separator.set_margin_bottom(2);
     listbox.append(&separator);
+    if let Some(row) = listbox.last_child().and_then(|w| w.downcast::<gtk4::ListBoxRow>().ok()) {
+        row.set_selectable(false);
+        row.set_activatable(false);
+        row.set_focusable(false);
+    }
 }
 
 /// Create draggable stream row with cleaner DnD setup

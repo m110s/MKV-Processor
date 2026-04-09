@@ -161,7 +161,6 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
 
             for (i, entry) in entries.iter().enumerate() {
                 let row = ListBoxRow::new();
-                row.set_focusable(false);
                 let row_box = GtkBox::new(Orientation::Horizontal, 8);
                 row_box.set_margin_start(8);
                 row_box.set_margin_end(8);
@@ -251,14 +250,17 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         refresh_fn
     };
 
-    // === Click on queue row → restore snapshot to main UI (preview) ===
+    // === Click/select on queue row → restore snapshot to main UI (preview) ===
     {
         let app_instance = app_instance.clone();
         let queue_entries = queue_entries.clone();
         let queue_processing = queue_processing.clone();
 
-        queue_listbox.connect_row_activated(move |_, row| {
-            // Don't allow preview during processing
+        queue_listbox.connect_row_selected(move |_, row| {
+            let row = match row {
+                Some(r) => r,
+                None => return,
+            };
             if queue_processing.get() {
                 return;
             }
@@ -269,7 +271,6 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 return;
             }
 
-            // Restore snapshot to app state
             let snapshot = entries[idx].state_snapshot.clone();
             drop(entries);
 
@@ -277,6 +278,47 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
             *app_ref.state.borrow_mut() = snapshot;
             app_ref.restore_ui_from_state();
         });
+    }
+
+    // === Keyboard navigation (Up/Down) for queue list ===
+    {
+        let key_ctrl = gtk4::EventControllerKey::new();
+        let listbox_nav = queue_listbox.clone();
+        let queue_entries_nav = queue_entries.clone();
+        let queue_processing_nav = queue_processing.clone();
+
+        key_ctrl.connect_key_pressed(move |_, keyval, _, _| {
+            if queue_processing_nav.get() {
+                return gtk4::glib::Propagation::Proceed;
+            }
+            let total = queue_entries_nav.borrow().len() as i32;
+            if total == 0 {
+                return gtk4::glib::Propagation::Proceed;
+            }
+
+            let current = listbox_nav.selected_row()
+                .map(|r| r.index())
+                .unwrap_or(-1);
+
+            let new_idx = match keyval {
+                gtk4::gdk::Key::Down | gtk4::gdk::Key::KP_Down => {
+                    if current < 0 { 0 } else { (current + 1).min(total - 1) }
+                }
+                gtk4::gdk::Key::Up | gtk4::gdk::Key::KP_Up => {
+                    if current < 0 { total - 1 } else { (current - 1).max(0) }
+                }
+                _ => return gtk4::glib::Propagation::Proceed,
+            };
+
+            if let Some(row) = listbox_nav.row_at_index(new_idx) {
+                listbox_nav.select_row(Some(&row));
+                row.grab_focus();
+            }
+
+            gtk4::glib::Propagation::Stop
+        });
+
+        queue_listbox.add_controller(key_ctrl);
     }
 
     // === Add to Queue handler ===

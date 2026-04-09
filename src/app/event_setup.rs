@@ -45,6 +45,76 @@ pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     
     // NOVO: Setup SRT recent files popover
     setup_srt_recent_files_popover(app_instance.clone());
+
+    // Keyboard navigation for streams and queue
+    setup_streams_key_navigation(app_instance.clone());
+}
+
+fn setup_streams_key_navigation(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    let listbox = app_instance.borrow().streams_listbox.clone();
+    let key_ctrl = gtk4::EventControllerKey::new();
+    let listbox_nav = listbox.clone();
+
+    key_ctrl.connect_key_pressed(move |_, keyval, _, _| {
+        match keyval {
+            gtk4::gdk::Key::Down | gtk4::gdk::Key::KP_Down => {
+                let current = listbox_nav.selected_row()
+                    .map(|r| r.index())
+                    .unwrap_or(-1);
+                let mut idx = if current < 0 { 0 } else { current + 1 };
+                loop {
+                    match listbox_nav.row_at_index(idx) {
+                        None => break,
+                        Some(row) if row.is_selectable() => {
+                            listbox_nav.select_row(Some(&row));
+                            row.grab_focus();
+                            break;
+                        }
+                        _ => idx += 1,
+                    }
+                }
+                glib::Propagation::Stop
+            }
+            gtk4::gdk::Key::Up | gtk4::gdk::Key::KP_Up => {
+                let current = listbox_nav.selected_row()
+                    .map(|r| r.index())
+                    .unwrap_or(-1);
+                if current < 0 {
+                    // Idi na poslednji selektabilni red
+                    let mut last: i32 = -1;
+                    let mut idx: i32 = 0;
+                    while let Some(row) = listbox_nav.row_at_index(idx) {
+                        if row.is_selectable() {
+                            last = idx;
+                        }
+                        idx += 1;
+                    }
+                    if last >= 0 {
+                        if let Some(row) = listbox_nav.row_at_index(last) {
+                            listbox_nav.select_row(Some(&row));
+                            row.grab_focus();
+                        }
+                    }
+                } else {
+                    let mut idx = current - 1;
+                    while idx >= 0 {
+                        if let Some(row) = listbox_nav.row_at_index(idx) {
+                            if row.is_selectable() {
+                                listbox_nav.select_row(Some(&row));
+                                row.grab_focus();
+                                break;
+                            }
+                        }
+                        idx -= 1;
+                    }
+                }
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        }
+    });
+
+    listbox.add_controller(key_ctrl);
 }
 
 // Title handlers sa TextView
