@@ -72,6 +72,10 @@ pub struct MkvProcessorApp {
     // File browser state for refresh after processing
     pub file_browser_list_store: Option<gio::ListStore>,
     pub file_browser_current_path: Option<Rc<RefCell<std::path::PathBuf>>>,
+
+    // Rename panel
+    pub rename_overlay: adw::OverlaySplitView,
+    pub rename_panel: crate::sidebar::rename_panel::RenamePanel,
 }
 
 impl MkvProcessorApp {
@@ -225,6 +229,10 @@ impl MkvProcessorApp {
 
             file_browser_list_store: None,
             file_browser_current_path: None,
+
+            // Placeholders — replaced in sidebar setup block below
+            rename_overlay: adw::OverlaySplitView::new(),
+            rename_panel: crate::sidebar::rename_panel::RenamePanel::build(),
         }));
 
         setup_all_handlers(app_instance.clone());
@@ -235,7 +243,7 @@ impl MkvProcessorApp {
         // 🎯 NOVO: Initial engine indicator update
         update_engine_indicator(app_instance.clone());
 
-        // 🆕 SETUP SIDEBAR - Add NavigationSplitView
+        // 🆕 SETUP SIDEBAR - Add NavigationSplitView wrapped in OverlaySplitView
         {
             let app_clone = app_instance.clone();
             let window_clone = app_clone.borrow().window.clone();
@@ -250,8 +258,8 @@ impl MkvProcessorApp {
             navigation_split_view.set_min_sidebar_width(365.0);
             navigation_split_view.set_max_sidebar_width(600.0);
 
-            // Create sidebar
-            let sidebar = create_sidebar(app_clone.clone());
+            // Create sidebar (returns nav_page + rename toggle button)
+            let (sidebar, rename_toggle_btn) = create_sidebar(app_clone.clone());
             navigation_split_view.set_sidebar(Some(&sidebar));
 
             // 🎯 FIX: Get toast_overlay and remove from its current parent
@@ -296,8 +304,88 @@ impl MkvProcessorApp {
             let main_nav_page = adw::NavigationPage::new(&main_toolbar_view, "Processing");
             navigation_split_view.set_content(Some(&main_nav_page));
 
+            // 🆕 Build rename panel
+            let rename_panel = crate::sidebar::rename_panel::RenamePanel::build();
+
+            // 🆕 Wrap NavigationSplitView in OverlaySplitView — isti pattern kao gsubtitler log panel
+            let rename_overlay = adw::OverlaySplitView::builder()
+                .sidebar_position(gtk4::PackType::End)
+                .show_sidebar(false)
+                .collapsed(true)
+                .min_sidebar_width(550.0)
+                .max_sidebar_width(550.0)
+                .sidebar(&rename_panel.widget)
+                .content(&navigation_split_view)
+                .build();
+
+            // 🆕 Rename toggle button handler
+            {
+                let overlay_c = rename_overlay.clone();
+                let panel_c = rename_panel.current_folder.clone();
+                let panel_folder_label_c = rename_panel.folder_label.clone();
+                let panel_pairs_listbox_c = rename_panel.pairs_listbox.clone();
+                let panel_rename_button_c = rename_panel.rename_button.clone();
+                let panel_summary_label_c = rename_panel.summary_label.clone();
+                let panel_pairs_c = rename_panel.pairs.clone();
+                let app_clone2 = app_clone.clone();
+
+                rename_toggle_btn.connect_clicked(move |_| {
+                    let currently_shown = overlay_c.shows_sidebar();
+                    if currently_shown {
+                        overlay_c.set_show_sidebar(false);
+                    } else {
+                        // Determine default folder
+                        let folder = {
+                            let app_ref = app_clone2.borrow();
+                            // Priority 1: Files tab current folder
+                            if let Some(path_rc) = &app_ref.file_browser_current_path {
+                                Some(path_rc.borrow().clone())
+                            // Priority 2: Folder of loaded input file
+                            } else if let Some(input_file) = &app_ref.state.borrow().input_file {
+                                std::path::Path::new(input_file).parent().map(|p| p.to_path_buf())
+                            } else {
+                                None
+                            }
+                        };
+
+                        // Set folder if we found one and panel doesn't already have one
+                        if let Some(path) = folder {
+                            let current = panel_c.borrow().clone();
+                            if current.is_none() {
+                                // Set folder label + scan
+                                *panel_c.borrow_mut() = Some(path.clone());
+                                let display = path.to_string_lossy().to_string();
+                                panel_folder_label_c.set_text(&display);
+                                panel_folder_label_c.set_tooltip_text(Some(&display));
+                                crate::sidebar::rename_panel::scan_folder_and_refresh(
+                                    &path,
+                                    &panel_pairs_listbox_c,
+                                    &panel_rename_button_c,
+                                    &panel_summary_label_c,
+                                    &panel_pairs_c,
+                                );
+                            }
+                        }
+
+                        overlay_c.set_show_sidebar(true);
+                    }
+                });
+            }
+
+            // Store rename_overlay and rename_panel in app_instance
+            {
+                let mut app_ref = app_clone.borrow_mut();
+                app_ref.rename_overlay = rename_overlay.clone();
+                // We can't move rename_panel into app_ref here since it's already borrowed
+                // We'll use a temporary approach below
+                drop(app_ref);
+            }
+
             // Set new content to window
-            window_clone.set_content(Some(&navigation_split_view));
+            window_clone.set_content(Some(&rename_overlay));
+
+            // Store rename_panel in app_instance after window setup
+            app_clone.borrow_mut().rename_panel = rename_panel;
         }
 
         app_instance.borrow().window.present();

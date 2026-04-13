@@ -5,6 +5,7 @@ pub fn setup_css() {
     let css_content = "
          /* Osnovni stilovi */
          .dim-label { opacity: 0.7; font-size: 0.9em; }
+         .bold { font-weight: bold; }
         /* .heading { font-weight: bold; font-size: 1.1em; } */
          .srt-filename { font-size: 0.7em; opacity: 0.55; }
          .wide-preferences { margin-left: -48px; margin-right: -48px; }

@@ -9,13 +9,23 @@ pub fn generate_output_filename(state: &AppState) -> String {
         } else {
             input_file
         };
-        
-        // Always use _(1) suffix — keep original name intact, just add suffix before .mkv
+
         let base_filename = std::path::Path::new(base_name)
             .file_name()
             .unwrap_or_default()
-            .to_string_lossy();
-        let filename = format!("{}_(1).mkv", base_filename);
+            .to_string_lossy()
+            .to_string();
+
+        // If base already ends with _(N), increment N instead of appending _(1)_(N)
+        let filename = {
+            let re = regex::Regex::new(r"^(.+)_\((\d+)\)$").unwrap();
+            if let Some(caps) = re.captures(&base_filename) {
+                let n: u32 = caps[2].parse().unwrap_or(1);
+                format!("{}_({}).mkv", &caps[1], n + 1)
+            } else {
+                format!("{}_(1).mkv", base_filename)
+            }
+        };
         
         // Use custom output path if set
         if state.output_location_mode == "custom" {

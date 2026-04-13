@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use crate::app::MkvProcessorApp;
 
-pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::NavigationPage {
+/// Returns (NavigationPage, rename_toggle_button)
+pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> (adw::NavigationPage, gtk4::Button) {
     println!("🔧 Creating sidebar with tabs...");
 
     // Create the main content container
@@ -77,6 +78,13 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Naviga
     let header_bar = adw::HeaderBar::new();
     header_bar.set_title_widget(Some(&adw::WindowTitle::new("MKV Processor", "")));
 
+    // Rename toggle button (left side)
+    let rename_button = gtk4::Button::new();
+    rename_button.set_icon_name("document-edit-symbolic");
+    rename_button.set_tooltip_text(Some("Rename processed files"));
+    rename_button.add_css_class("flat");
+    header_bar.pack_start(&rename_button);
+
     // ⭐ NOVA IMPLEMENTACIJA: MenuButton umesto običnog Button
     let menu_button = gtk4::MenuButton::new();
     menu_button.set_icon_name("view-more-symbolic");
@@ -112,7 +120,7 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Naviga
 
     println!("🔧 Sidebar with tabs creation complete!");
 
-    nav_page
+    (nav_page, rename_button)
 }
 
 // Files tab
