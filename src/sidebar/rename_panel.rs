@@ -2,7 +2,7 @@
 use gtk4::prelude::*;
 use gtk4::{
     Box as GtkBox, Button, Entry, Label, ListBox, Orientation,
-    ScrolledWindow, SelectionMode, PolicyType, Align,
+    ScrolledWindow, SelectionMode, PolicyType, Align, glib,
 };
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -14,10 +14,12 @@ use std::rc::Rc;
 pub struct RenamePair {
     /// Full path of the processed file, e.g. /foo/Movie_(1).mkv
     pub processed_path: PathBuf,
-    /// Full path of the original file, e.g. /foo/Movie.mkv (may not exist → unmatched)
+    /// Full path of the original file to delete (Some = matched, None = unmatched)
     pub original_path: Option<PathBuf>,
-    /// What the user wants to rename to (editable). None = unmatched, no proposal yet.
+    /// New name for matched pair (e.g. Movie.mkv). None = unmatched.
     pub target_name: Option<String>,
+    /// Whether original was found on disk
+    pub is_matched: bool,
 }
 
 #[allow(dead_code)]
@@ -228,7 +230,7 @@ impl RenamePanel {
                 let pairs_ref = pairs_c.borrow();
                 let actionable: Vec<&RenamePair> = pairs_ref
                     .iter()
-                    .filter(|p| p.original_path.is_some() || p.target_name.is_some())
+                    .filter(|p| p.is_matched)
                     .collect();
 
                 let count = actionable.len();
@@ -307,22 +309,28 @@ impl RenamePanel {
                     }
                     drop(pairs_ref);
 
-                    // Re-scan folder to refresh list
-                    let folder_opt = current_folder_cc.borrow().clone();
-                    if let Some(folder) = folder_opt {
-                        scan_folder_and_refresh(
-                            &folder,
-                            &pairs_listbox_cc,
-                            &rename_button_cc,
-                            &summary_label_cc,
-                            &pairs_cc,
-                        );
-                    }
-
                     if !errors.is_empty() {
                         eprintln!("Rename errors: {:?}", errors);
                     }
                     println!("✅ Renamed {} file(s)", success);
+
+                    // Defer rescan until after dialog is fully dismissed
+                    let folder_opt = current_folder_cc.borrow().clone();
+                    if let Some(folder) = folder_opt {
+                        let pairs_listbox_ccc = pairs_listbox_cc.clone();
+                        let rename_button_ccc = rename_button_cc.clone();
+                        let summary_label_ccc = summary_label_cc.clone();
+                        let pairs_ccc = pairs_cc.clone();
+                        gtk4::glib::idle_add_local_once(move || {
+                            scan_folder_and_refresh(
+                                &folder,
+                                &pairs_listbox_ccc,
+                                &rename_button_ccc,
+                                &summary_label_ccc,
+                                &pairs_ccc,
+                            );
+                        });
+                    }
                 });
 
                 // Present dialog — find parent window
@@ -345,8 +353,7 @@ impl RenamePanel {
         }
     }
 
-    /// Call this to set the initial folder (from Files tab or loaded file).
-    #[allow(dead_code)]
+    /// Set folder and scan. Called from toggle handler.
     pub fn set_folder(&self, path: &Path) {
         *self.current_folder.borrow_mut() = Some(path.to_path_buf());
         let display = path.to_string_lossy().to_string();
@@ -359,6 +366,20 @@ impl RenamePanel {
             &self.summary_label,
             &self.pairs,
         );
+    }
+
+    /// Rescan current folder (if set).
+    pub fn rescan(&self) {
+        let folder_opt = self.current_folder.borrow().clone();
+        if let Some(path) = folder_opt {
+            scan_folder_and_refresh(
+                &path,
+                &self.pairs_listbox,
+                &self.rename_button,
+                &self.summary_label,
+                &self.pairs,
+            );
+        }
     }
 }
 
@@ -379,11 +400,11 @@ pub fn scan_folder_and_refresh(
         listbox.remove(&child);
     }
 
-    let matched = found.iter().filter(|p| p.original_path.is_some()).count();
+    let matched = found.iter().filter(|p| p.is_matched).count();
     let total = found.len();
 
-    for pair in &found {
-        let row = build_pair_row(pair, listbox, rename_button, summary_label, pairs);
+    for (i, pair) in found.iter().enumerate() {
+        let row = build_pair_row(pair, i, listbox, rename_button, summary_label, pairs);
         listbox.append(&row);
     }
 
@@ -403,37 +424,54 @@ pub fn scan_folder_and_refresh(
 }
 
 /// Find all `_(N).mkv` files in folder and match with originals.
+/// Per unique base name, only the highest-N file gets matched to the original.
+/// Lower-N files (older versions) are unmatched.
 fn find_processed_pairs(folder: &Path) -> Vec<RenamePair> {
     let re = regex::Regex::new(r"^(.+)_\((\d+)\)\.mkv$").unwrap();
-    let mut pairs = Vec::new();
 
     let entries = match std::fs::read_dir(folder) {
         Ok(e) => e,
-        Err(_) => return pairs,
+        Err(_) => return Vec::new(),
     };
+
+    // Group by base name: base -> Vec<(N, path)>
+    let mut groups: std::collections::HashMap<String, Vec<(u32, std::path::PathBuf)>> =
+        std::collections::HashMap::new();
 
     for entry in entries.flatten() {
         let file_name = entry.file_name().to_string_lossy().to_string();
         if let Some(caps) = re.captures(&file_name) {
             let base = caps[1].to_string();
-            let processed_path = entry.path();
+            let n: u32 = caps[2].parse().unwrap_or(1);
+            groups.entry(base).or_default().push((n, entry.path()));
+        }
+    }
 
-            // Look for original: base.mkv in same folder
-            let original_candidate = folder.join(format!("{}.mkv", base));
-            let original_path = if original_candidate.exists() {
-                Some(original_candidate)
-            } else {
-                None
-            };
+    let mut pairs = Vec::new();
 
-            let target_name = original_path
-                .as_ref()
-                .map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string());
+    for (base, mut versions) in groups {
+        // Highest N first — most recent processed file
+        versions.sort_by(|a, b| b.0.cmp(&a.0));
+
+        // Clean base: strip trailing separators (-, _, .) so target name is clean
+        let clean_base = base.trim_end_matches(|c| c == '-' || c == '_' || c == '.').to_string();
+
+        let original_candidate = folder.join(format!("{}.mkv", base));
+        let original_exists = original_candidate.exists();
+
+        // Clean target: use trimmed name if original has trailing separators
+        let clean_target = format!("{}.mkv", clean_base);
+
+        for (i, (_n, path)) in versions.into_iter().enumerate() {
+            let is_matched = i == 0 && original_exists;
+            let original_path = if is_matched { Some(original_candidate.clone()) } else { None };
+            let target_name = if is_matched { Some(clean_target.clone()) } else { None };
 
             pairs.push(RenamePair {
-                processed_path,
+                processed_path: path,
                 original_path,
                 target_name,
+                is_matched,
             });
         }
     }
@@ -453,6 +491,7 @@ fn find_processed_pairs(folder: &Path) -> Vec<RenamePair> {
 /// Build a single pair row widget.
 fn build_pair_row(
     pair: &RenamePair,
+    row_index: usize,
     _listbox: &ListBox,
     rename_button: &Button,
     summary_label: &Label,
@@ -462,13 +501,33 @@ fn build_pair_row(
     row.set_activatable(false);
     row.set_selectable(false);
 
-    let vbox = GtkBox::new(Orientation::Vertical, 2);
+    let vbox = GtkBox::new(Orientation::Vertical, 4);
     vbox.set_margin_start(12);
     vbox.set_margin_end(8);
-    vbox.set_margin_top(8);
-    vbox.set_margin_bottom(8);
+    vbox.set_margin_top(if row_index == 0 { 6 } else { 14 });
+    vbox.set_margin_bottom(6);
 
-    // ── Top line: processed filename (dim) ───────────────────────────────────
+    // ── Row 0 (matched only): original filename with strikethrough ──────────────
+    if pair.is_matched {
+        if let Some(orig_path) = &pair.original_path {
+            let orig_name = orig_path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            let delete_label = Label::new(None);
+            delete_label.set_halign(Align::Start);
+            delete_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+            delete_label.set_xalign(0.0);
+            delete_label.add_css_class("dim-label");
+            // Pango strikethrough markup
+            delete_label.set_markup(&format!("<s>{}</s>", glib::markup_escape_text(&orig_name)));
+            delete_label.set_margin_bottom(10);
+            vbox.append(&delete_label);
+        }
+    }
+
+    // ── Row 1: processed filename (dim) ──────────────────────────────────────
     let processed_name = pair
         .processed_path
         .file_name()
@@ -482,13 +541,24 @@ fn build_pair_row(
     top_label.set_xalign(0.0);
     top_label.add_css_class("dim-label");
 
-    // ── Bottom line: target name (accent) + edit button ──────────────────────
+    // ── Row 2: target name (accent) + edit button ────────────────────────────
     let bottom_row = GtkBox::new(Orientation::Horizontal, 4);
 
-    let (bottom_text, is_matched) = match &pair.target_name {
-        Some(name) => (name.clone(), pair.original_path.is_some()),
-        None => ("Not matched".to_string(), false),
+    let is_matched = pair.is_matched;
+
+    // Matched → target name (accent+bold), unmatched → own _(N) filename (warning/brown)
+    let bottom_text = if is_matched {
+        pair.target_name.clone().unwrap_or_default()
+    } else {
+        pair.processed_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string()
     };
+
+    // Edit prefill: always start from what's shown in the label
+    let edit_prefill = bottom_text.clone();
 
     let bottom_label = Label::new(Some(&bottom_text));
     bottom_label.set_halign(Align::Start);
@@ -496,6 +566,7 @@ fn build_pair_row(
     bottom_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
     bottom_label.set_xalign(0.0);
     if is_matched {
+        bottom_label.add_css_class("bold");
         bottom_label.add_css_class("accent");
     } else {
         bottom_label.add_css_class("warning");
@@ -504,8 +575,9 @@ fn build_pair_row(
     // Entry (hidden by default, shown on edit)
     let edit_entry = Entry::new();
     edit_entry.set_hexpand(true);
-    edit_entry.set_text(&bottom_text);
+    edit_entry.set_text(&edit_prefill);
     edit_entry.set_visible(false);
+    edit_entry.add_css_class("rename-entry");
 
     let edit_button = Button::builder()
         .icon_name("edit-symbolic")
@@ -513,6 +585,8 @@ fn build_pair_row(
         .build();
     edit_button.add_css_class("flat");
     edit_button.add_css_class("circular");
+    edit_button.set_margin_top(0);
+    edit_button.set_margin_bottom(0);
 
     bottom_row.append(&bottom_label);
     bottom_row.append(&edit_entry);
@@ -560,12 +634,12 @@ fn build_pair_row(
                     p.target_name = Some(new_name);
                 }
 
-                let matched = pairs_ref.iter().filter(|p| p.original_path.is_some() || p.target_name.is_some()).count();
+                let matched = pairs_ref.iter().filter(|p| p.is_matched).count();
                 rename_button_cc.set_sensitive(matched > 0);
                 summary_label_cc.set_text(&format!(
                     "{} matched, {} unmatched",
-                    pairs_ref.iter().filter(|p| p.original_path.is_some()).count(),
-                    pairs_ref.iter().filter(|p| p.original_path.is_none()).count(),
+                    matched,
+                    pairs_ref.len() - matched,
                 ));
             } else {
                 // Edit mode
@@ -580,13 +654,37 @@ fn build_pair_row(
         });
     }
 
+    // Live validation: disable confirm if typed name already exists on disk
+    {
+        let edit_button_c = edit_button.clone();
+        let processed_path_c = processed_path.clone();
+        edit_entry.connect_changed(move |entry| {
+            let name = entry.text();
+            if name.is_empty() {
+                edit_button_c.set_sensitive(false);
+                return;
+            }
+            let folder = processed_path_c.parent().unwrap_or(Path::new("/"));
+            let candidate = folder.join(name.as_str());
+            let exists = candidate.exists();
+            edit_button_c.set_sensitive(!exists);
+            if exists {
+                entry.add_css_class("error");
+            } else {
+                entry.remove_css_class("error");
+            }
+        });
+    }
+
     // Enter key in entry confirms edit
     {
         let edit_button_c = edit_button.clone();
         let key_ctrl = gtk4::EventControllerKey::new();
         key_ctrl.connect_key_pressed(move |_, key, _, _| {
             if key == gtk4::gdk::Key::Return || key == gtk4::gdk::Key::KP_Enter {
-                edit_button_c.emit_clicked();
+                if edit_button_c.is_sensitive() {
+                    edit_button_c.emit_clicked();
+                }
                 return gtk4::glib::Propagation::Stop;
             }
             gtk4::glib::Propagation::Proceed

@@ -321,71 +321,46 @@ impl MkvProcessorApp {
             // 🆕 Rename toggle button handler
             {
                 let overlay_c = rename_overlay.clone();
-                let panel_c = rename_panel.current_folder.clone();
-                let panel_folder_label_c = rename_panel.folder_label.clone();
-                let panel_pairs_listbox_c = rename_panel.pairs_listbox.clone();
-                let panel_rename_button_c = rename_panel.rename_button.clone();
-                let panel_summary_label_c = rename_panel.summary_label.clone();
-                let panel_pairs_c = rename_panel.pairs.clone();
                 let app_clone2 = app_clone.clone();
 
                 rename_toggle_btn.connect_clicked(move |_| {
-                    let currently_shown = overlay_c.shows_sidebar();
-                    if currently_shown {
+                    if overlay_c.shows_sidebar() {
                         overlay_c.set_show_sidebar(false);
-                    } else {
-                        // Determine default folder
-                        let folder = {
-                            let app_ref = app_clone2.borrow();
-                            // Priority 1: Files tab current folder
-                            if let Some(path_rc) = &app_ref.file_browser_current_path {
-                                Some(path_rc.borrow().clone())
-                            // Priority 2: Folder of loaded input file
-                            } else if let Some(input_file) = &app_ref.state.borrow().input_file {
-                                std::path::Path::new(input_file).parent().map(|p| p.to_path_buf())
-                            } else {
-                                None
-                            }
+                        return;
+                    }
+
+                    let app_ref = app_clone2.borrow();
+
+                    // Determine folder: priority 1 = Files tab, 2 = loaded file
+                    let folder: Option<std::path::PathBuf> =
+                        if let Some(path_rc) = &app_ref.file_browser_current_path {
+                            Some(path_rc.borrow().clone())
+                        } else if let Some(input_file) = &app_ref.state.borrow().input_file {
+                            std::path::Path::new(input_file).parent().map(|p| p.to_path_buf())
+                        } else {
+                            None
                         };
 
-                        // Set folder if we found one and panel doesn't already have one
-                        if let Some(path) = folder {
-                            let current = panel_c.borrow().clone();
-                            if current.is_none() {
-                                // Set folder label + scan
-                                *panel_c.borrow_mut() = Some(path.clone());
-                                let display = path.to_string_lossy().to_string();
-                                panel_folder_label_c.set_text(&display);
-                                panel_folder_label_c.set_tooltip_text(Some(&display));
-                                crate::sidebar::rename_panel::scan_folder_and_refresh(
-                                    &path,
-                                    &panel_pairs_listbox_c,
-                                    &panel_rename_button_c,
-                                    &panel_summary_label_c,
-                                    &panel_pairs_c,
-                                );
-                            }
-                        }
-
-                        overlay_c.set_show_sidebar(true);
+                    if let Some(path) = folder {
+                        // Always set folder and rescan on open
+                        app_ref.rename_panel.set_folder(&path);
+                    } else {
+                        // No folder known yet — just rescan if already set, else show empty
+                        app_ref.rename_panel.rescan();
                     }
+
+                    drop(app_ref);
+                    overlay_c.set_show_sidebar(true);
                 });
             }
 
-            // Store rename_overlay and rename_panel in app_instance
-            {
-                let mut app_ref = app_clone.borrow_mut();
-                app_ref.rename_overlay = rename_overlay.clone();
-                // We can't move rename_panel into app_ref here since it's already borrowed
-                // We'll use a temporary approach below
-                drop(app_ref);
-            }
-
-            // Set new content to window
+            // Set window content
             window_clone.set_content(Some(&rename_overlay));
 
-            // Store rename_panel in app_instance after window setup
-            app_clone.borrow_mut().rename_panel = rename_panel;
+            // Store both in app_instance
+            let mut app_ref = app_clone.borrow_mut();
+            app_ref.rename_overlay = rename_overlay;
+            app_ref.rename_panel = rename_panel;
         }
 
         app_instance.borrow().window.present();

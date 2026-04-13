@@ -16,14 +16,33 @@ pub fn generate_output_filename(state: &AppState) -> String {
             .to_string_lossy()
             .to_string();
 
-        // If base already ends with _(N), increment N instead of appending _(1)_(N)
+        let parent_dir = std::path::Path::new(input_file)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        // Strip any existing _(N) suffix to get the clean base name
+        let re = regex::Regex::new(r"^(.+)_\(\d+\)$").unwrap();
+        let clean_base = if let Some(caps) = re.captures(&base_filename) {
+            caps[1].to_string()
+        } else {
+            base_filename.clone()
+        };
+
+        // Find first N >= 1 where clean_base_(N).mkv does not exist on disk
         let filename = {
-            let re = regex::Regex::new(r"^(.+)_\((\d+)\)$").unwrap();
-            if let Some(caps) = re.captures(&base_filename) {
-                let n: u32 = caps[2].parse().unwrap_or(1);
-                format!("{}_({}).mkv", &caps[1], n + 1)
-            } else {
-                format!("{}_(1).mkv", base_filename)
+            let mut n: u32 = 1;
+            loop {
+                let candidate = format!("{}_({}).mkv", clean_base, n);
+                let full_path = if parent_dir.is_empty() {
+                    candidate.clone()
+                } else {
+                    format!("{}/{}", parent_dir, candidate)
+                };
+                if !std::path::Path::new(&full_path).exists() {
+                    break candidate;
+                }
+                n += 1;
             }
         };
         
@@ -33,12 +52,12 @@ pub fn generate_output_filename(state: &AppState) -> String {
                 return format!("{}/{}", custom_path.trim_end_matches('/'), filename);
             }
         }
-        
-        // Default: same as source - use folder from input file
-        if let Some(parent_dir) = std::path::Path::new(input_file).parent() {
-            format!("{}/{}", parent_dir.to_string_lossy(), filename)
-        } else {
+
+        // Default: same folder as source
+        if parent_dir.is_empty() {
             filename
+        } else {
+            format!("{}/{}", parent_dir, filename)
         }
     } else {
         "output.mkv".to_string()
