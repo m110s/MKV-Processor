@@ -70,6 +70,7 @@ impl RenamePanel {
             .tooltip_text("Choose folder")
             .build();
         browse_button.add_css_class("flat");
+        browse_button.add_css_class("accent");
 
         folder_row.append(&folder_icon);
         folder_row.append(&folder_label);
@@ -515,15 +516,22 @@ fn build_pair_row(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
+            let delete_row = GtkBox::new(Orientation::Horizontal, 6);
+            let delete_icon = gtk4::Image::from_icon_name("window-close-symbolic");
+            delete_icon.add_css_class("destructive-color-icon");
+            delete_icon.set_valign(Align::Center);
             let delete_label = Label::new(None);
             delete_label.set_halign(Align::Start);
+            delete_label.set_hexpand(true);
             delete_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
             delete_label.set_xalign(0.0);
             delete_label.add_css_class("dim-label");
-            // Pango strikethrough markup
             delete_label.set_markup(&format!("<s>{}</s>", glib::markup_escape_text(&orig_name)));
-            delete_label.set_margin_bottom(10);
-            vbox.append(&delete_label);
+            delete_label.set_tooltip_text(Some(&orig_name));
+            delete_row.set_margin_bottom(10);
+            delete_row.append(&delete_icon);
+            delete_row.append(&delete_label);
+            vbox.append(&delete_row);
         }
     }
 
@@ -535,11 +543,23 @@ fn build_pair_row(
         .to_string_lossy()
         .to_string();
 
+    let top_row = GtkBox::new(Orientation::Horizontal, 6);
+    let top_icon = gtk4::Image::from_icon_name("go-next-symbolic");
+    if pair.is_matched {
+        top_icon.add_css_class("accent");
+    } else {
+        top_icon.add_css_class("dim-label");
+    }
+    top_icon.set_valign(Align::Center);
     let top_label = Label::new(Some(&processed_name));
     top_label.set_halign(Align::Start);
+    top_label.set_hexpand(true);
     top_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
     top_label.set_xalign(0.0);
     top_label.add_css_class("dim-label");
+    top_label.set_tooltip_text(Some(&processed_name));
+    top_row.append(&top_icon);
+    top_row.append(&top_label);
 
     // ── Row 2: target name (accent) + edit button ────────────────────────────
     let bottom_row = GtkBox::new(Orientation::Horizontal, 4);
@@ -560,11 +580,23 @@ fn build_pair_row(
     // Edit prefill: always start from what's shown in the label
     let edit_prefill = bottom_text.clone();
 
+    // Bottom icon: ✓ green for matched, nothing for unmatched
+    let bottom_icon = gtk4::Image::from_icon_name(
+        if is_matched { "emblem-ok-symbolic" } else { "go-next-symbolic" }
+    );
+    if is_matched {
+        bottom_icon.add_css_class("success-color-icon");
+    } else {
+        bottom_icon.add_css_class("dim-label");
+    }
+    bottom_icon.set_valign(Align::Center);
+
     let bottom_label = Label::new(Some(&bottom_text));
     bottom_label.set_halign(Align::Start);
     bottom_label.set_hexpand(true);
     bottom_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
     bottom_label.set_xalign(0.0);
+    bottom_label.set_tooltip_text(Some(&bottom_text));
     if is_matched {
         bottom_label.add_css_class("bold");
         bottom_label.add_css_class("accent");
@@ -588,11 +620,12 @@ fn build_pair_row(
     edit_button.set_margin_top(0);
     edit_button.set_margin_bottom(0);
 
+    bottom_row.append(&bottom_icon);
     bottom_row.append(&bottom_label);
     bottom_row.append(&edit_entry);
     bottom_row.append(&edit_button);
 
-    vbox.append(&top_label);
+    vbox.append(&top_row);
     vbox.append(&bottom_row);
     row.set_child(Some(&vbox));
 

@@ -257,6 +257,7 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
                 ("MP4 files", &["*.mp4"]),
                 ("All files", &["*"]),
             ],
+            None,
             move |path| {
                 if let Some(p) = path {
                     println!("📁 Selected file: {}", p);
@@ -273,6 +274,8 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
     add_audio_action.connect_activate(move |_, _| {
         let window = app_clone_audio.borrow().window.clone();
         let app_for_callback = app_clone_audio.clone();
+        let initial_folder = app_clone_audio.borrow().state.borrow().input_file.as_ref()
+            .and_then(|f| std::path::Path::new(f).parent().map(|p| p.to_string_lossy().to_string()));
         open_file_dialog(
             &window,
             "Choose Audio file",
@@ -280,6 +283,7 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
                 ("Audio files", &["*.mp3", "*.aac", "*.ac3", "*.flac", "*.wav", "*.ogg", "*.m4a"]),
                 ("All files", &["*"]),
             ],
+            initial_folder.as_deref(),
             move |path| {
                 if let Some(p) = path {
                     app_for_callback.borrow_mut().set_external_audio_file(p);
@@ -295,10 +299,13 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
     add_subtitle_action.connect_activate(move |_, _| {
         let window = app_clone_sub.borrow().window.clone();
         let app_for_callback = app_clone_sub.clone();
+        let initial_folder = app_clone_sub.borrow().state.borrow().input_file.as_ref()
+            .and_then(|f| std::path::Path::new(f).parent().map(|p| p.to_string_lossy().to_string()));
         open_file_dialog(
             &window,
             "Choose SRT file",
             &[("SRT files", &["*.srt"]), ("All files", &["*"])],
+            initial_folder.as_deref(),
             move |path| {
                 if let Some(p) = path {
                     app_for_callback.borrow_mut().set_srt_file(p);

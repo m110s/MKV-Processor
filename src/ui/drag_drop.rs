@@ -57,6 +57,7 @@ pub fn setup_main_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, drag
                 ("MP4 files", &["*.mp4"]),
                 ("All files", &["*"]),
             ],
+            None,
             move |path| {
                 if let Some(p) = path {
                     println!("📁 Selected file: {}", p);

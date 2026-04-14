@@ -8,6 +8,7 @@ pub fn open_file_dialog<F: Fn(Option<String>) + 'static>(
     window: &impl IsA<gtk4::Window>,
     title: &str,
     filters: &[(&str, &[&str])],
+    initial_folder: Option<&str>,
     callback: F,
 ) {
     let dialog = gtk4::FileDialog::new();
@@ -24,6 +25,11 @@ pub fn open_file_dialog<F: Fn(Option<String>) + 'static>(
     }
     if filter_store.n_items() > 0 {
         dialog.set_filters(Some(&filter_store));
+    }
+
+    if let Some(folder) = initial_folder {
+        let gfile = gio::File::for_path(folder);
+        dialog.set_initial_folder(Some(&gfile));
     }
 
     dialog.open(Some(window), None::<&gio::Cancellable>, move |result| {

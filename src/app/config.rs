@@ -56,6 +56,37 @@ impl ConfigManager {
         path
     }
     
+    fn get_rename_folder_config_path() -> PathBuf {
+        let mut path = Self::get_config_dir();
+        path.push("rename_folder.txt");
+        path
+    }
+
+    pub fn save_rename_folder_settings(mode: &str, custom_path: Option<&String>) {
+        let path = Self::get_rename_folder_config_path();
+        let content = if let Some(p) = custom_path {
+            format!("{}|{}", mode, p)
+        } else {
+            mode.to_string()
+        };
+        let _ = fs::write(path, content);
+    }
+
+    pub fn load_rename_folder_settings() -> (String, Option<String>) {
+        let path = Self::get_rename_folder_config_path();
+        if let Ok(content) = fs::read_to_string(path) {
+            if let Some((mode, p)) = content.trim().split_once('|') {
+                return (mode.to_string(), Some(p.to_string()));
+            } else {
+                let mode = content.trim().to_string();
+                if !mode.is_empty() {
+                    return (mode, None);
+                }
+            }
+        }
+        ("sidebar".to_string(), None)
+    }
+
     // ⭐ NOVO: File browser initial path config
     fn get_file_browser_initial_path_config() -> PathBuf {
         let mut path = Self::get_config_dir();

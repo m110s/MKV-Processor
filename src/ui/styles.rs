@@ -513,6 +513,14 @@ pub fn setup_css() {
             color: white;
         }
 
+         /* Rename panel icon colors */
+         .destructive-color-icon {
+             color: @destructive_color;
+         }
+         .success-color-icon {
+             color: @success_color;
+         }
+
          ";
 
     css_provider.load_from_data(css_content);

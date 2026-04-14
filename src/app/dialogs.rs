@@ -469,10 +469,159 @@ fn create_general_page(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Prefe
         engine_group.add(&warning_row);
     }
 
+    // ── Rename panel folder group ────────────────────────────────────────────
+    let rename_folder_group = adw::PreferencesGroup::new();
+    rename_folder_group.set_title("Rename Panel — Default Folder");
+    rename_folder_group.set_description(Some("Which folder to scan when opening the Rename Files panel"));
+
+    let sidebar_row = adw::ActionRow::new();
+    sidebar_row.set_title("Same as sidebar");
+    sidebar_row.set_subtitle("Use the folder currently open in the Files tab");
+    let sidebar_radio = CheckButton::new();
+    sidebar_row.add_suffix(&sidebar_radio);
+    sidebar_row.set_activatable_widget(Some(&sidebar_radio));
+
+    let video_row = adw::ActionRow::new();
+    video_row.set_title("Same as video");
+    video_row.set_subtitle("Use the folder of the loaded video (or first in queue)");
+    let video_radio = CheckButton::new();
+    video_radio.set_group(Some(&sidebar_radio));
+    video_row.add_suffix(&video_radio);
+    video_row.set_activatable_widget(Some(&video_radio));
+
+    let custom_rename_row = adw::ActionRow::new();
+    custom_rename_row.set_title("Custom folder");
+    custom_rename_row.set_subtitle("Always open the same specific folder");
+    let custom_rename_radio = CheckButton::new();
+    custom_rename_radio.set_group(Some(&sidebar_radio));
+    custom_rename_row.add_suffix(&custom_rename_radio);
+    custom_rename_row.set_activatable_widget(Some(&custom_rename_radio));
+
+    // Folder picker row for custom
+    let rename_folder_picker_row = adw::ActionRow::new();
+    rename_folder_picker_row.set_activatable(false);
+
+    let rename_folder_button = Button::with_label("Choose folder");
+    rename_folder_button.add_css_class("suggested-action");
+    rename_folder_button.set_size_request(140, 40);
+    rename_folder_button.set_margin_top(8);
+    rename_folder_button.set_margin_bottom(8);
+
+    let rename_folder_label = Label::new(Some("No folder selected"));
+    rename_folder_label.add_css_class("dim-label");
+    rename_folder_label.set_halign(Align::Start);
+    rename_folder_label.set_hexpand(true);
+    rename_folder_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+    rename_folder_label.set_margin_start(16);
+
+    let rename_folder_content = GtkBox::new(Orientation::Horizontal, 12);
+    rename_folder_content.set_margin_start(8);
+    rename_folder_content.set_margin_end(8);
+    rename_folder_content.append(&rename_folder_button);
+    rename_folder_content.append(&rename_folder_label);
+
+    rename_folder_picker_row.set_child(Some(&rename_folder_content));
+    rename_folder_picker_row.set_visible(false);
+
+    rename_folder_group.add(&sidebar_row);
+    rename_folder_group.add(&video_row);
+    rename_folder_group.add(&custom_rename_row);
+    rename_folder_group.add(&rename_folder_picker_row);
+
+    // Set current values
+    {
+        let (mode, custom_path) = {
+            let app_ref = app_instance.borrow();
+            let state = app_ref.state.borrow();
+            (state.rename_folder_mode.clone(), state.rename_custom_folder.clone())
+        };
+        match mode.as_str() {
+            "video" => video_radio.set_active(true),
+            "custom" => {
+                custom_rename_radio.set_active(true);
+                rename_folder_picker_row.set_visible(true);
+                if let Some(p) = custom_path {
+                    rename_folder_label.set_text(&p);
+                    rename_folder_label.remove_css_class("dim-label");
+                }
+            }
+            _ => sidebar_radio.set_active(true),
+        }
+    }
+
+    // Handlers
+    {
+        let app_c = app_instance.clone();
+        let picker_c = rename_folder_picker_row.clone();
+        sidebar_radio.connect_toggled(move |r| {
+            if r.is_active() {
+                picker_c.set_visible(false);
+                if let Ok(app_ref) = app_c.try_borrow() {
+                    if let Ok(mut s) = app_ref.state.try_borrow_mut() {
+                        s.rename_folder_mode = "sidebar".to_string();
+                        ConfigManager::save_rename_folder_settings("sidebar", None);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let app_c = app_instance.clone();
+        let picker_c = rename_folder_picker_row.clone();
+        video_radio.connect_toggled(move |r| {
+            if r.is_active() {
+                picker_c.set_visible(false);
+                if let Ok(app_ref) = app_c.try_borrow() {
+                    if let Ok(mut s) = app_ref.state.try_borrow_mut() {
+                        s.rename_folder_mode = "video".to_string();
+                        ConfigManager::save_rename_folder_settings("video", None);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let app_c = app_instance.clone();
+        let picker_c = rename_folder_picker_row.clone();
+        custom_rename_radio.connect_toggled(move |r| {
+            if r.is_active() {
+                picker_c.set_visible(true);
+                if let Ok(app_ref) = app_c.try_borrow() {
+                    if let Ok(mut s) = app_ref.state.try_borrow_mut() {
+                        s.rename_folder_mode = "custom".to_string();
+                        ConfigManager::save_rename_folder_settings("custom", s.rename_custom_folder.as_ref());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let app_c = app_instance.clone();
+        let label_c = rename_folder_label.clone();
+        rename_folder_button.connect_clicked(move |_| {
+            let window = app_c.borrow().window.clone();
+            let app_cc = app_c.clone();
+            let label_cc = label_c.clone();
+            open_folder_dialog(&window, "Choose default rename folder", move |path| {
+                if let Some(p) = path {
+                    label_cc.set_text(&p);
+                    label_cc.remove_css_class("dim-label");
+                    if let Ok(app_ref) = app_cc.try_borrow() {
+                        if let Ok(mut s) = app_ref.state.try_borrow_mut() {
+                            s.rename_custom_folder = Some(p.clone());
+                            ConfigManager::save_rename_folder_settings("custom", Some(&p));
+                        }
+                    }
+                }
+            });
+        });
+    }
+
     general_page.add(&engine_group);
     general_page.add(&theme_group);
     general_page.add(&file_browser_group);  // ⭐ NOVA GRUPA
     general_page.add(&output_group);
+    general_page.add(&rename_folder_group);
     
     general_page
 }

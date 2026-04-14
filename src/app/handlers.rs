@@ -184,11 +184,14 @@ pub fn setup_srt_file_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>,
     srt_file_button.connect_clicked(move |_| {
         let window = app_clone.borrow().window.clone();
         let app_for_callback = app_clone.clone();
+        let initial_folder = app_clone.borrow().state.borrow().input_file.as_ref()
+            .and_then(|f| std::path::Path::new(f).parent().map(|p| p.to_string_lossy().to_string()));
 
         open_file_dialog(
             &window,
             "Choose SRT file",
             &[("SRT files", &["*.srt"]), ("All files", &["*"])],
+            initial_folder.as_deref(),
             move |path| {
                 if let Some(p) = path {
                     app_for_callback.borrow_mut().set_srt_file(p);
@@ -204,6 +207,8 @@ pub fn setup_external_audio_file_button_handler(app_instance: Rc<RefCell<MkvProc
     audio_file_button.connect_clicked(move |_| {
         let window = app_clone.borrow().window.clone();
         let app_for_callback = app_clone.clone();
+        let initial_folder = app_clone.borrow().state.borrow().input_file.as_ref()
+            .and_then(|f| std::path::Path::new(f).parent().map(|p| p.to_string_lossy().to_string()));
 
         open_file_dialog(
             &window,
@@ -212,6 +217,7 @@ pub fn setup_external_audio_file_button_handler(app_instance: Rc<RefCell<MkvProc
                 ("Audio files", &["*.mp3", "*.aac", "*.ac3", "*.flac", "*.wav", "*.ogg", "*.m4a"]),
                 ("All files", &["*"]),
             ],
+            initial_folder.as_deref(),
             move |path| {
                 if let Some(p) = path {
                     app_for_callback.borrow_mut().set_external_audio_file(p);

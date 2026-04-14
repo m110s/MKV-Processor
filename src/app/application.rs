@@ -90,6 +90,14 @@ impl MkvProcessorApp {
             state_ref.custom_output_path = custom_path;
         }
 
+        // Load rename folder settings
+        let (rename_mode, rename_custom) = ConfigManager::load_rename_folder_settings();
+        {
+            let mut state_ref = state.borrow_mut();
+            state_ref.rename_folder_mode = rename_mode;
+            state_ref.rename_custom_folder = rename_custom;
+        }
+
         // Load and apply saved theme
         let saved_theme = ConfigManager::load_theme();
         let style_manager = adw::StyleManager::default();
@@ -331,21 +339,37 @@ impl MkvProcessorApp {
 
                     let app_ref = app_clone2.borrow();
 
-                    // Determine folder: priority 1 = Files tab, 2 = loaded file
-                    let folder: Option<std::path::PathBuf> =
-                        if let Some(path_rc) = &app_ref.file_browser_current_path {
-                            Some(path_rc.borrow().clone())
-                        } else if let Some(input_file) = &app_ref.state.borrow().input_file {
-                            std::path::Path::new(input_file).parent().map(|p| p.to_path_buf())
-                        } else {
-                            None
-                        };
+                    let (mode, custom_folder) = {
+                        let state = app_ref.state.borrow();
+                        (state.rename_folder_mode.clone(), state.rename_custom_folder.clone())
+                    };
+
+                    let folder: Option<std::path::PathBuf> = match mode.as_str() {
+                        "video" => {
+                            // Use folder of loaded video, or first entry in queue
+                            let state = app_ref.state.borrow();
+                            if let Some(input_file) = &state.input_file {
+                                std::path::Path::new(input_file).parent().map(|p| p.to_path_buf())
+                            } else {
+                                None
+                            }
+                        }
+                        "custom" => custom_folder.map(std::path::PathBuf::from),
+                        _ => {
+                            // "sidebar" — use Files tab current path
+                            if let Some(path_rc) = &app_ref.file_browser_current_path {
+                                Some(path_rc.borrow().clone())
+                            } else if let Some(input_file) = &app_ref.state.borrow().input_file {
+                                std::path::Path::new(input_file).parent().map(|p| p.to_path_buf())
+                            } else {
+                                None
+                            }
+                        }
+                    };
 
                     if let Some(path) = folder {
-                        // Always set folder and rescan on open
                         app_ref.rename_panel.set_folder(&path);
                     } else {
-                        // No folder known yet — just rescan if already set, else show empty
                         app_ref.rename_panel.rescan();
                     }
 

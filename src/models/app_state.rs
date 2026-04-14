@@ -11,6 +11,10 @@ pub struct AppState {
     pub operation: String,  // "remux" | "embed_srt" | "advanced"
     pub output_location_mode: String,
     pub custom_output_path: Option<String>,
+
+    // Rename panel folder mode: "sidebar" | "video" | "custom"
+    pub rename_folder_mode: String,
+    pub rename_custom_folder: Option<String>,
     pub mkv_title: String,
     pub mkv_title_custom: bool,
 
@@ -64,6 +68,9 @@ impl Default for AppState {
             operation: "remux".to_string(),
             output_location_mode: "same_as_source".to_string(),
             custom_output_path: None,
+
+            rename_folder_mode: "sidebar".to_string(),
+            rename_custom_folder: None,
             mkv_title: String::new(),
             mkv_title_custom: false,
 
