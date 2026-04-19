@@ -457,15 +457,18 @@ fn find_processed_pairs(folder: &Path) -> Vec<RenamePair> {
         // Clean base: strip trailing separators (-, _, .) so target name is clean
         let clean_base = base.trim_end_matches(|c| c == '-' || c == '_' || c == '.').to_string();
 
-        let original_candidate = folder.join(format!("{}.mkv", base));
-        let original_exists = original_candidate.exists();
+        let source_extensions = ["mkv", "mp4", "avi", "m4v", "mov", "ts", "wmv"];
+        let original_candidate = source_extensions.iter()
+            .map(|ext| folder.join(format!("{}.{}", base, ext)))
+            .find(|p| p.exists());
+        let original_exists = original_candidate.is_some();
 
-        // Clean target: use trimmed name if original has trailing separators
+        // Clean target: always .mkv (processed output is always mkv)
         let clean_target = format!("{}.mkv", clean_base);
 
         for (i, (_n, path)) in versions.into_iter().enumerate() {
             let is_matched = i == 0 && original_exists;
-            let original_path = if is_matched { Some(original_candidate.clone()) } else { None };
+            let original_path = if is_matched { original_candidate.clone() } else { None };
             let target_name = if is_matched { Some(clean_target.clone()) } else { None };
 
             pairs.push(RenamePair {
