@@ -274,30 +274,30 @@ impl RenamePanel {
                     let mut errors: Vec<String> = Vec::new();
 
                     for pair in pairs_ref.iter() {
-                        // Determine target path
-                        let target_path = match (&pair.original_path, &pair.target_name) {
-                            (Some(orig), _) => orig.clone(),
-                            (None, Some(name)) => {
-                                pair.processed_path.parent()
-                                    .unwrap_or(Path::new("/"))
-                                    .join(name)
-                            }
-                            (None, None) => continue,
+                        let target_name = match &pair.target_name {
+                            Some(n) => n,
+                            None => continue,
                         };
 
-                        // Delete original (if it exists)
-                        if target_path.exists() {
-                            if let Err(e) = std::fs::remove_file(&target_path) {
-                                errors.push(format!(
-                                    "Delete {}: {}",
-                                    target_path.file_name().unwrap_or_default().to_string_lossy(),
-                                    e
-                                ));
-                                continue;
+                        let target_path = pair.processed_path.parent()
+                            .unwrap_or(Path::new("/"))
+                            .join(target_name);
+
+                        // Delete original source file (any extension)
+                        if let Some(orig) = &pair.original_path {
+                            if orig.exists() {
+                                if let Err(e) = std::fs::remove_file(orig) {
+                                    errors.push(format!(
+                                        "Delete {}: {}",
+                                        orig.file_name().unwrap_or_default().to_string_lossy(),
+                                        e
+                                    ));
+                                    continue;
+                                }
                             }
                         }
 
-                        // Rename processed → target
+                        // Rename processed → clean .mkv name
                         if let Err(e) = std::fs::rename(&pair.processed_path, &target_path) {
                             errors.push(format!(
                                 "Rename {}: {}",
