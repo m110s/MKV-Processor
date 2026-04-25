@@ -257,6 +257,7 @@ impl RenamePanel {
                 );
                 dialog.set_default_response(Some("cancel"));
                 dialog.set_close_response("cancel");
+                dialog.set_prefer_wide_layout(true);
 
                 let pairs_cc = pairs_c.clone();
                 let pairs_listbox_cc = pairs_listbox_c.clone();
