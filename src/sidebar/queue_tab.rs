@@ -1,6 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Label, ListBox, ListBoxRow, Orientation, ScrolledWindow, PolicyType, Separator, Image};
 use libadwaita as adw;
+use libadwaita::prelude::AdwDialogExt;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -409,6 +410,63 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         let summary_time_label = summary_time_label.clone();
         let job_start_time = job_start_time.clone();
 
+        // ── Start-processing closure (used from both fast-path and post-dialog) ──
+        let start_processing: Rc<dyn Fn(&Button)> = {
+            let app_instance = app_instance.clone();
+            let queue_entries = queue_entries.clone();
+            let queue_processing = queue_processing.clone();
+            let current_queue_index = current_queue_index.clone();
+            let refresh_queue_list = refresh_queue_list.clone();
+            let add_button = add_button.clone();
+            let process_queue_button_clone = process_queue_button_clone.clone();
+            let clear_button = clear_button.clone();
+            let summary_box = summary_box.clone();
+            let summary_jobs_label = summary_jobs_label.clone();
+            let summary_time_label = summary_time_label.clone();
+            let job_start_time = job_start_time.clone();
+
+            Rc::new(move |btn: &Button| {
+                queue_processing.set(true);
+                current_queue_index.set(0);
+                summary_box.set_visible(false);
+                btn.set_label("Cancel Queue");
+                btn.remove_css_class("suggested-action");
+                btn.add_css_class("destructive-action");
+                add_button.set_sensitive(false);
+                clear_button.set_sensitive(false);
+
+                {
+                    let app_ref = app_instance.borrow();
+                    app_ref.clear_button_bottom.set_sensitive(false);
+                }
+
+                {
+                    let mut entries = queue_entries.borrow_mut();
+                    for entry in entries.iter_mut() {
+                        if entry.status != QueueStatus::Completed {
+                            entry.status = QueueStatus::Pending;
+                            entry.error_message = None;
+                        }
+                    }
+                }
+
+                process_next_in_queue(
+                    app_instance.clone(),
+                    queue_entries.clone(),
+                    queue_processing.clone(),
+                    current_queue_index.clone(),
+                    refresh_queue_list.clone(),
+                    add_button.clone(),
+                    process_queue_button_clone.clone(),
+                    clear_button.clone(),
+                    job_start_time.clone(),
+                    summary_box.clone(),
+                    summary_jobs_label.clone(),
+                    summary_time_label.clone(),
+                );
+            })
+        };
+
         process_queue_button.connect_clicked(move |btn| {
             if queue_processing.get() {
                 // Cancel queue
@@ -440,47 +498,92 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 return;
             }
 
-            // Start queue processing
-            queue_processing.set(true);
-            current_queue_index.set(0);
-            summary_box.set_visible(false);
-            btn.set_label("Cancel Queue");
-            btn.remove_css_class("suggested-action");
-            btn.add_css_class("destructive-action");
-            add_button.set_sensitive(false);
-            clear_button.set_sensitive(false);
+            // ── Pre-process Quality Check ────────────────────────────────
+            let qc = crate::queue_qc::load_settings();
+            if qc.any_enabled() {
+                let entries_snapshot: Vec<_> = queue_entries.borrow().clone();
+                let report = crate::queue_qc::run_checks(&entries_snapshot, &qc);
+                let body = crate::queue_qc::format_summary(&report, &qc);
 
-            // Disable remove file button in main UI during queue processing
-            {
-                let app_ref = app_instance.borrow();
-                app_ref.clear_button_bottom.set_sensitive(false);
-            }
+                // Build a custom adw::Dialog instead of AdwAlertDialog —
+                // AlertDialog has an internal clamp that ignores content_width,
+                // forcing narrow text wrap regardless of margins. adw::Dialog
+                // gives us a plain container that respects set_content_width.
+                let dialog = adw::Dialog::new();
+                dialog.set_title("Queue Quality Check");
+                dialog.set_can_close(true);
+                // Note: don't call set_content_width — when set, adw::Dialog
+                // treats it as a hard fixed width and ignores natural content size.
+                // Width is driven entirely by body_label's max_width_chars below.
 
-            // Reset all non-completed to pending (including previously failed/cancelled)
-            {
-                let mut entries = queue_entries.borrow_mut();
-                for entry in entries.iter_mut() {
-                    if entry.status != QueueStatus::Completed {
-                        entry.status = QueueStatus::Pending;
-                        entry.error_message = None;
-                    }
+                let content = GtkBox::new(Orientation::Vertical, 12);
+                content.set_margin_start(24);
+                content.set_margin_end(24);
+                content.set_margin_top(24);
+                content.set_margin_bottom(12);
+
+                let heading = Label::new(Some("Queue Quality Check"));
+                heading.add_css_class("title-2");
+                heading.set_halign(gtk4::Align::Center);
+                content.append(&heading);
+
+                let body_label = Label::new(None);
+                body_label.set_markup(&body);
+                body_label.set_use_markup(true);
+                body_label.set_wrap(true);
+                body_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+                // width_chars = minimum natural width the label requests
+                // max_width_chars = wrap threshold; dialog grows up to this for longer text
+                body_label.set_width_chars(50);
+                body_label.set_max_width_chars(80);
+                body_label.set_justify(gtk4::Justification::Center);
+                body_label.set_xalign(0.5);
+                body_label.set_halign(gtk4::Align::Center);
+                body_label.set_hexpand(true);
+                body_label.set_selectable(false);
+                content.append(&body_label);
+
+                let button_box = GtkBox::new(Orientation::Horizontal, 8);
+                button_box.set_margin_top(12);
+                button_box.set_homogeneous(true);
+
+                let cancel_btn = Button::with_label("Cancel");
+                cancel_btn.set_hexpand(true);
+
+                let proceed_btn = Button::with_label("Process Queue");
+                proceed_btn.set_hexpand(true);
+                if report.has_warnings() {
+                    proceed_btn.add_css_class("destructive-action");
+                } else {
+                    proceed_btn.add_css_class("suggested-action");
                 }
+
+                button_box.append(&cancel_btn);
+                button_box.append(&proceed_btn);
+                content.append(&button_box);
+
+                dialog.set_child(Some(&content));
+
+                let dialog_cancel = dialog.clone();
+                cancel_btn.connect_clicked(move |_| {
+                    dialog_cancel.close();
+                });
+
+                let dialog_proceed = dialog.clone();
+                let start_processing_cc = start_processing.clone();
+                let btn_clone = btn.clone();
+                proceed_btn.connect_clicked(move |_| {
+                    dialog_proceed.close();
+                    start_processing_cc(&btn_clone);
+                });
+
+                let parent = btn.root().and_then(|r| r.downcast::<gtk4::Window>().ok());
+                dialog.present(parent.as_ref());
+                return;
             }
 
-            process_next_in_queue(
-                app_instance.clone(),
-                queue_entries.clone(),
-                queue_processing.clone(),
-                current_queue_index.clone(),
-                refresh_queue_list.clone(),
-                add_button.clone(),
-                process_queue_button_clone.clone(),
-                clear_button.clone(),
-                job_start_time.clone(),
-                summary_box.clone(),
-                summary_jobs_label.clone(),
-                summary_time_label.clone(),
-            );
+            // No checks enabled — proceed immediately
+            start_processing(btn);
         });
     }
 

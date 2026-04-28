@@ -4,6 +4,7 @@ use libadwaita::prelude::*;
 mod app;
 mod models;
 mod processing;
+mod queue_qc;
 mod sidebar;
 mod ui;
 mod utils;

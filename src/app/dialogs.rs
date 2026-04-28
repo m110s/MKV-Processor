@@ -617,12 +617,78 @@ fn create_general_page(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Prefe
         });
     }
 
+    // ── Queue Quality Check group ─────────────────────────────────────────
+    let qc_group = adw::PreferencesGroup::new();
+    qc_group.set_title("Queue Quality Check");
+    qc_group.set_description(Some(
+        "Run pre-process checks before queue starts. \
+         If any check is enabled, a summary popup is shown for confirmation."));
+
+    let qc_settings = crate::queue_qc::load_settings();
+
+    let qc_name_row = adw::SwitchRow::new();
+    qc_name_row.set_title("Verify subtitle name matches video");
+    qc_name_row.set_subtitle("Flag entries where attached subtitle stem differs from the video stem.");
+    qc_name_row.set_active(qc_settings.check_name_match);
+
+    let qc_subpresent_row = adw::SwitchRow::new();
+    qc_subpresent_row.set_title("Verify subtitle is attached");
+    qc_subpresent_row.set_subtitle("Flag queue entries that have no external subtitle file attached.");
+    qc_subpresent_row.set_active(qc_settings.check_subtitle_present);
+
+    let qc_series_row = adw::SwitchRow::new();
+    qc_series_row.set_title("Check series episode continuity");
+    qc_series_row.set_subtitle("For series in the queue, report missing episodes, gaps, and the last episode added.");
+    qc_series_row.set_active(qc_settings.check_series_continuity);
+
+    {
+        let series_row_clone = qc_series_row.clone();
+        let subpresent_row_clone = qc_subpresent_row.clone();
+        qc_name_row.connect_active_notify(move |row| {
+            let s = crate::queue_qc::QcSettings {
+                check_name_match: row.is_active(),
+                check_series_continuity: series_row_clone.is_active(),
+                check_subtitle_present: subpresent_row_clone.is_active(),
+            };
+            crate::queue_qc::save_settings(&s);
+        });
+    }
+    {
+        let name_row_clone = qc_name_row.clone();
+        let series_row_clone = qc_series_row.clone();
+        qc_subpresent_row.connect_active_notify(move |row| {
+            let s = crate::queue_qc::QcSettings {
+                check_name_match: name_row_clone.is_active(),
+                check_series_continuity: series_row_clone.is_active(),
+                check_subtitle_present: row.is_active(),
+            };
+            crate::queue_qc::save_settings(&s);
+        });
+    }
+    {
+        let name_row_clone = qc_name_row.clone();
+        let subpresent_row_clone = qc_subpresent_row.clone();
+        qc_series_row.connect_active_notify(move |row| {
+            let s = crate::queue_qc::QcSettings {
+                check_name_match: name_row_clone.is_active(),
+                check_series_continuity: row.is_active(),
+                check_subtitle_present: subpresent_row_clone.is_active(),
+            };
+            crate::queue_qc::save_settings(&s);
+        });
+    }
+
+    qc_group.add(&qc_name_row);
+    qc_group.add(&qc_subpresent_row);
+    qc_group.add(&qc_series_row);
+
     general_page.add(&engine_group);
     general_page.add(&theme_group);
     general_page.add(&file_browser_group);  // ⭐ NOVA GRUPA
     general_page.add(&output_group);
     general_page.add(&rename_folder_group);
-    
+    general_page.add(&qc_group);
+
     general_page
 }
 
