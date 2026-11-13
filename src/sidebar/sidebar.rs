@@ -19,25 +19,19 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> (adw::Navig
     view_stack.set_vexpand(true);
     view_stack.set_hexpand(true);
 
-    // Create ViewSwitcher for tab navigation
-    let view_switcher = adw::ViewSwitcher::new();
+    // Tab navigacija: standardni AdwInlineViewSwitcher (AdwToggleGroup vezan za stack).
+    // Puna širina sidebara (poravnato sa karticama ispod, margine 12), visina 40px
+    // preko CSS-a `.sidebar-switcher` (styles.rs) — isti standard kao flacsmith/gsubtitler.
+    let view_switcher = adw::InlineViewSwitcher::new();
     view_switcher.set_stack(Some(&view_stack));
-    view_switcher.set_policy(adw::ViewSwitcherPolicy::Wide);
-     // DODAJ UNUTRAŠNJI HORIZONTAL PADDING za tabove
-    view_switcher.set_margin_start(4);  // Unutrašnji padding levo
-    view_switcher.set_margin_end(4);    // Unutrašnji padding desno
-
-    // Add some padding/margin for better look
-    let switcher_container = GtkBox::new(Orientation::Horizontal, 0);
-    switcher_container.set_halign(gtk4::Align::Center);
-    switcher_container.add_css_class("card");
-    switcher_container.set_margin_top(16);
-    switcher_container.set_margin_bottom(16);
-    switcher_container.set_margin_start(16);
-    switcher_container.set_margin_end(16);
-    // Dodaj posebnu klasu
-    switcher_container.add_css_class("tabs-background");
-    switcher_container.append(&view_switcher);
+    view_switcher.set_display_mode(adw::InlineViewSwitcherDisplayMode::Both);
+    view_switcher.set_homogeneous(true);
+    view_switcher.set_hexpand(true);
+    view_switcher.set_margin_top(12);
+    view_switcher.set_margin_bottom(12);
+    view_switcher.set_margin_start(12);
+    view_switcher.set_margin_end(12);
+    view_switcher.add_css_class("sidebar-switcher");
 
     println!("🔧 Adding tabs...");
 
@@ -71,7 +65,7 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> (adw::Navig
     println!("🔧 View switcher and stack setup complete");
 
     // Add ViewSwitcher and ViewStack to main content
-    main_content.append(&switcher_container);
+    main_content.append(&view_switcher);
     main_content.append(&view_stack);
 
         // Create HeaderBar for sidebar

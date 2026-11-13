@@ -265,8 +265,14 @@ pub fn setup_css() {
              color: @accent_color;
          }
 
-         /* libadwaita ViewSwitcher styling for tab icons */
-         viewswitcher button image {
+         /* Sidebar tabovi — standardni AdwInlineViewSwitcher (toggle-group).
+            Visina 40px = 2 × 3px padding grupe + 34px toggle (default grupa 34px).
+            Ikonice u accent boji (toggle nije `button` čvor). */
+         .sidebar-switcher toggle-group > toggle {
+             min-height: 34px;
+         }
+
+         .sidebar-switcher toggle-group > toggle image {
              color: @accent_color;
          }
 
@@ -474,13 +480,6 @@ pub fn setup_css() {
              border-radius: 6px;
              background-color: alpha(currentColor, 0.03);
          }
-
-         /* za podešavanje pozadine za tabove u sidebaru */
-         .tabs-background {
-            background: @card_bg_color;  /* bela u light, tamno siva u dark */
-            border-radius: 8px;          /* da se malo uklopi */
-            padding: 6px;
-        }
 
         /* info-header za naslove u header sekciji */
          .info-header {
