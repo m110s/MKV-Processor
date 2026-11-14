@@ -276,6 +276,12 @@ pub fn setup_css() {
              color: @accent_color;
          }
 
+         /* Preferences > Appearance: Light/Auto/Dark AdwToggleGroup,
+            ista mera (40px grupa, 34px toggle). */
+         toggle-group.theme-toggle-group > toggle {
+             min-height: 34px;
+         }
+
          /* Stack switcher styling */
          stackswitcher button image {
              color: @accent_color;

@@ -1,6 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Button, CheckButton, Label, ToggleButton, Orientation, Align, ListBox,
+    Button, CheckButton, Label, Orientation, Align, ListBox,
     ScrolledWindow, PolicyType, DragSource, DropTarget, gdk::{DragAction, ContentProvider},
     glib, Widget
 };
@@ -105,49 +105,24 @@ fn create_general_page(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Prefe
     theme_group.set_title("Appearance");
     theme_group.set_description(Some("Customize the look and feel"));
     
-    // Theme selector row
-    let theme_row = adw::ActionRow::new();
-    theme_row.set_title("Application Theme");
-    theme_row.set_subtitle("Choose light, dark, or follow system");
-    
-    let theme_buttons_box = GtkBox::new(Orientation::Horizontal, 8);
-    theme_buttons_box.set_margin_top(8);
-    theme_buttons_box.set_margin_bottom(8);
-    theme_buttons_box.set_margin_start(8);  
-    theme_buttons_box.set_margin_end(8); 
-    theme_buttons_box.set_halign(Align::Fill);
-    theme_buttons_box.set_homogeneous(true);
-    
-    // Theme toggle buttons
-    let light_button = ToggleButton::with_label("Light");
-    let auto_button = ToggleButton::with_label("Auto");
-    let dark_button = ToggleButton::with_label("Dark");
-    
-    light_button.add_css_class("flat");
-    auto_button.add_css_class("flat");
-    dark_button.add_css_class("flat");
-    
-    light_button.set_hexpand(true);
-    auto_button.set_hexpand(true);
-    dark_button.set_hexpand(true);
-    
-    auto_button.set_group(Some(&light_button));
-    dark_button.set_group(Some(&light_button));
-    
-    // Set current theme
-    let style_manager = adw::StyleManager::default();
-    match style_manager.color_scheme() {
-        adw::ColorScheme::ForceLight => light_button.set_active(true),
-        adw::ColorScheme::ForceDark => dark_button.set_active(true),
-        _ => auto_button.set_active(true),
+    // Theme: AdwToggleGroup (Light / Auto / Dark) — standardna kontrola direktno u
+    // grupi (bez kartice), 40px grupa sa 34px toggle-ovima (.theme-toggle-group u
+    // styles.rs) — isto kao u gsubtitler-u i flacsmith-u.
+    let theme_toggle = adw::ToggleGroup::builder()
+        .homogeneous(true)
+        .hexpand(true)
+        .build();
+    theme_toggle.add_css_class("theme-toggle-group");
+    for (name, label) in [("light", "Light"), ("auto", "Auto"), ("dark", "Dark")] {
+        theme_toggle.add(adw::Toggle::builder().name(name).label(label).build());
     }
-    
-    theme_buttons_box.append(&light_button);
-    theme_buttons_box.append(&auto_button);
-    theme_buttons_box.append(&dark_button);
-    
-    theme_row.set_child(Some(&theme_buttons_box));
-    theme_group.add(&theme_row);
+    let style_manager = adw::StyleManager::default();
+    theme_toggle.set_active_name(Some(match style_manager.color_scheme() {
+        adw::ColorScheme::ForceLight => "light",
+        adw::ColorScheme::ForceDark => "dark",
+        _ => "auto",
+    }));
+    theme_group.add(&theme_toggle);
     
     // ⭐ NOVA SEKCIJA: File Browser Initial Path
     let file_browser_group = adw::PreferencesGroup::new();
@@ -293,33 +268,16 @@ fn create_general_page(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Prefe
         }
     }
     
-    // Theme handlers
-    light_button.connect_toggled(move |button| {
-        if button.is_active() {
-            let style_manager = adw::StyleManager::default();
-            style_manager.set_color_scheme(adw::ColorScheme::ForceLight);
-            ConfigManager::save_theme(adw::ColorScheme::ForceLight);
-            println!("🌞 Theme set to Light");
-        }
-    });
-    
-    let auto_button_clone = auto_button.clone();
-    auto_button_clone.connect_toggled(move |button| {
-        if button.is_active() {
-            let style_manager = adw::StyleManager::default();
-            style_manager.set_color_scheme(adw::ColorScheme::Default);
-            ConfigManager::save_theme(adw::ColorScheme::Default);
-            println!("🔄 Theme set to Auto (Follow System)");
-        }
-    });
-    
-    dark_button.connect_toggled(move |button| {
-        if button.is_active() {
-            let style_manager = adw::StyleManager::default();
-            style_manager.set_color_scheme(adw::ColorScheme::ForceDark);
-            ConfigManager::save_theme(adw::ColorScheme::ForceDark);
-            println!("🌙 Theme set to Dark");
-        }
+    // Theme handler
+    theme_toggle.connect_active_name_notify(|g| {
+        let scheme = match g.active_name().as_deref() {
+            Some("light") => adw::ColorScheme::ForceLight,
+            Some("dark") => adw::ColorScheme::ForceDark,
+            _ => adw::ColorScheme::Default,
+        };
+        adw::StyleManager::default().set_color_scheme(scheme);
+        ConfigManager::save_theme(scheme);
+        println!("🎨 Theme set to {:?}", scheme);
     });
     
     // Output location handlers
