@@ -329,6 +329,13 @@ pub fn setup_css() {
              padding: 2px 8px;
          }
 
+         /* Lista je u scroller-u koji nosi izgled kartice (.card) — lista bez svoje */
+         .sortable-scroller > viewport > list.boxed-list {
+             box-shadow: none;
+             border-radius: 0;
+             background: transparent;
+         }
+
          .sortable-list row.drag-source-row {
              opacity: 0.4;
          }

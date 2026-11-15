@@ -22,10 +22,19 @@ use std::rc::{Rc, Weak};
 use crate::catalog;
 use crate::ui::catalog_combo::CatalogKind;
 
+/// Maksimalna visina liste pre nego što pređe na scroll (~5.5 redova — vidi se
+/// da ima još). Ograničava i rast Preferences dijaloga.
+const MAX_LIST_HEIGHT: i32 = 300;
+/// Zona uz gornju/donju ivicu u kojoj prevlačenje skroluje listu
+const AUTOSCROLL_EDGE: f64 = 48.0;
+
 struct SortableList {
     kind: CatalogKind,
     list: ListBox,
+    scroller: ScrolledWindow,
     ids: RefCell<Vec<String>>,
+    /// Posle dodavanja: skroluj do nove stavke na dnu
+    scroll_to_end: Cell<bool>,
 }
 
 impl SortableList {
@@ -72,6 +81,7 @@ impl SortableList {
     }
 
     fn add_item(self: &Rc<Self>, id: String) {
+        self.scroll_to_end.set(true);
         self.mutate(|ids| {
             if !ids.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
                 ids.push(id);
@@ -88,6 +98,65 @@ impl SortableList {
         for (i, id) in ids.iter().enumerate() {
             self.list.append(&self.make_row(i, id, n));
         }
+
+        if self.scroll_to_end.replace(false) {
+            // Posle layout-a (nova visina još nije izračunata)
+            let scroller = self.scroller.clone();
+            glib::idle_add_local_once(move || {
+                let adj = scroller.vadjustment();
+                adj.set_value(adj.upper() - adj.page_size());
+            });
+        }
+    }
+
+    /// Auto-scroll tokom prevlačenja: dok je kursor uz ivicu, timer pomera listu
+    fn attach_autoscroll(&self) {
+        let direction = Rc::new(Cell::new(0.0f64)); // px po tick-u, 0 = stoji
+        let ticking = Rc::new(Cell::new(false));
+
+        let motion = gtk4::DropControllerMotion::new();
+        {
+            let direction = direction.clone();
+            let ticking = ticking.clone();
+            let scroller = self.scroller.clone();
+            motion.connect_motion(move |_, _, y| {
+                let h = scroller.height() as f64;
+                let speed = if y < AUTOSCROLL_EDGE {
+                    -(AUTOSCROLL_EDGE - y) / 4.0
+                } else if y > h - AUTOSCROLL_EDGE {
+                    (y - (h - AUTOSCROLL_EDGE)) / 4.0
+                } else {
+                    0.0
+                };
+                direction.set(speed);
+                if speed != 0.0 && !ticking.get() {
+                    ticking.set(true);
+                    let direction = direction.clone();
+                    let ticking = ticking.clone();
+                    let scroller = scroller.clone();
+                    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                        let d = direction.get();
+                        if d == 0.0 {
+                            ticking.set(false);
+                            return glib::ControlFlow::Break;
+                        }
+                        let adj = scroller.vadjustment();
+                        adj.set_value((adj.value() + d).clamp(adj.lower(), adj.upper() - adj.page_size()));
+                        glib::ControlFlow::Continue
+                    });
+                }
+            });
+        }
+        {
+            let direction = direction.clone();
+            motion.connect_leave(move |_| direction.set(0.0));
+        }
+        motion.connect_drop_notify(move |m| {
+            if !m.is_pointer() {
+                direction.set(0.0);
+            }
+        });
+        self.scroller.add_controller(motion);
     }
 
     fn make_row(self: &Rc<Self>, index: usize, id: &str, count: usize) -> adw::ActionRow {
@@ -422,13 +491,28 @@ pub fn create_sortable_group(
     list.set_selection_mode(SelectionMode::None);
     list.add_css_class("boxed-list");
     list.add_css_class("sortable-list");
-    group.add(&list);
+
+    // Kartica = scroller (zaobljen, sa senkom); lista unutra skroluje kad
+    // pređe MAX_LIST_HEIGHT. Kratka lista zauzima samo koliko joj treba.
+    let scroller = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .max_content_height(MAX_LIST_HEIGHT)
+        .propagate_natural_height(true)
+        .child(&list)
+        .build();
+    scroller.add_css_class("card");
+    scroller.add_css_class("sortable-scroller");
+    scroller.set_overflow(gtk4::Overflow::Hidden);
+    group.add(&scroller);
 
     let model = Rc::new(SortableList {
         kind,
         list,
+        scroller,
         ids: RefCell::new(kind.configured_ids()),
+        scroll_to_end: Cell::new(false),
     });
+    model.attach_autoscroll();
     model.rebuild();
 
     let (_, _, noun) = model.texts();
