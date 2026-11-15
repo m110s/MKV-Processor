@@ -43,8 +43,10 @@ pub struct Settings {
     pub rename_custom_folder: Option<String>,
 
     // Liste za padajuće menije — redosled = redosled u meniju, prvi = podrazumevani
-    pub subtitle_languages: Vec<String>, // BCP 47 tagovi
-    pub audio_languages: Vec<String>,    // BCP 47 tagovi
+    // Jedna lista jezika za titlove i audio (BCP 47 tagovi).
+    // alias: verzija sa odvojenim listama — preuzima se lista za titlove
+    #[serde(alias = "subtitle_languages")]
+    pub languages: Vec<String>,
     pub subtitle_encodings: Vec<String>, // iconv nazivi
 
     // Queue
@@ -65,8 +67,7 @@ impl Default for Settings {
             file_browser_initial_path: None,
             rename_folder_mode: "sidebar".to_string(),
             rename_custom_folder: None,
-            subtitle_languages: to_vec(catalog::DEFAULT_SUBTITLE_LANGUAGES),
-            audio_languages: to_vec(catalog::DEFAULT_AUDIO_LANGUAGES),
+            languages: to_vec(catalog::DEFAULT_LANGUAGES),
             subtitle_encodings: to_vec(catalog::DEFAULT_SUBTITLE_ENCODINGS),
             queue_qc: Default::default(),
         }
@@ -90,8 +91,7 @@ impl Settings {
             }
             *list = out;
         };
-        fix_langs(&mut self.subtitle_languages, catalog::DEFAULT_SUBTITLE_LANGUAGES);
-        fix_langs(&mut self.audio_languages, catalog::DEFAULT_AUDIO_LANGUAGES);
+        fix_langs(&mut self.languages, catalog::DEFAULT_LANGUAGES);
 
         let mut encs: Vec<String> = Vec::new();
         for e in &self.subtitle_encodings {
@@ -120,13 +120,9 @@ impl Settings {
         self.version = SETTINGS_VERSION;
     }
 
-    /// Prvi u listi = podrazumevani za nove SRT stream-ove
-    pub fn default_subtitle_language(&self) -> String {
-        self.subtitle_languages.first().cloned().unwrap_or_else(|| "und".to_string())
-    }
-
-    pub fn default_audio_language(&self) -> String {
-        self.audio_languages.first().cloned().unwrap_or_else(|| "und".to_string())
+    /// Prvi u listi = podrazumevani za nove SRT i audio stream-ove
+    pub fn default_language(&self) -> String {
+        self.languages.first().cloned().unwrap_or_else(|| "und".to_string())
     }
 
     pub fn default_subtitle_encoding(&self) -> String {
@@ -274,9 +270,7 @@ fn migrate_legacy_files() -> Settings {
     if let Some(c) = read_legacy("language_order.txt") {
         let langs: Vec<String> = c.lines().filter_map(legacy_language_line).collect();
         if !langs.is_empty() {
-            // Stara app je imala jednu listu za titlove i audio — obe kreću od nje
-            s.subtitle_languages = langs.clone();
-            s.audio_languages = langs;
+            s.languages = langs;
         }
     }
     if let Some(c) = read_legacy("encoding_order.txt") {
@@ -320,11 +314,18 @@ mod tests {
     #[test]
     fn sanitize_dedups_and_normalizes() {
         let mut s = Settings::default();
-        s.subtitle_languages = vec!["srp".into(), "sr".into(), "eng".into()];
+        s.languages = vec!["srp".into(), "sr".into(), "eng".into()];
         s.subtitle_encodings = vec!["windows-1250".into(), "cp1250".into()];
         s.sanitize();
-        assert_eq!(s.subtitle_languages, vec!["sr", "en"]);
+        assert_eq!(s.languages, vec!["sr", "en"]);
         assert_eq!(s.subtitle_encodings, vec!["cp1250"]);
+    }
+
+    #[test]
+    fn split_lists_from_previous_version() {
+        let json = r#"{"subtitle_languages":["sr-Latn","en"],"audio_languages":["de"]}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(s.languages, vec!["sr-Latn", "en"]);
     }
 }
 

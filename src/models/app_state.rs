@@ -61,8 +61,8 @@ impl Default for AppState {
         // Podrazumevani jezik/encoding za NOVE eksterne stream-ove = prvi u listi
         // iz Preferences (isti redosled kao u padajućem meniju)
         let cfg = crate::settings::get();
-        let srt_language = cfg.default_subtitle_language();
-        let audio_language = cfg.default_audio_language();
+        let srt_language = cfg.default_language();
+        let audio_language = cfg.default_language();
         Self {
             input_file: None,
             input_format: "mkv".to_string(),

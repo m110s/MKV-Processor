@@ -141,22 +141,14 @@ impl ConfigManager {
     }
 
     // ── Liste za padajuće menije (ID-jevi; redosled = redosled u meniju) ────
-    pub fn load_subtitle_languages() -> Vec<String> {
-        settings::get().subtitle_languages
+    /// Jedna lista jezika za titlove i audio
+    pub fn load_languages() -> Vec<String> {
+        settings::get().languages
     }
 
-    pub fn save_subtitle_languages(tags: &[String]) {
+    pub fn save_languages(tags: &[String]) {
         let tags = tags.to_vec();
-        settings::update(|s| s.subtitle_languages = tags);
-    }
-
-    pub fn load_audio_languages() -> Vec<String> {
-        settings::get().audio_languages
-    }
-
-    pub fn save_audio_languages(tags: &[String]) {
-        let tags = tags.to_vec();
-        settings::update(|s| s.audio_languages = tags);
+        settings::update(|s| s.languages = tags);
     }
 
     pub fn load_subtitle_encodings() -> Vec<String> {

@@ -68,8 +68,8 @@ pub fn show_config_dialog(app_instance: Rc<RefCell<MkvProcessorApp>>) {
 fn refresh_all_dropdowns(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     if let Ok(app_ref) = app_instance.try_borrow() {
         catalog_combo::reload(&app_ref.encoding_combo, CatalogKind::SubtitleEncoding);
-        catalog_combo::reload(&app_ref.language_combo, CatalogKind::SubtitleLanguage);
-        catalog_combo::reload(&app_ref.external_audio_language_combo, CatalogKind::AudioLanguage);
+        catalog_combo::reload(&app_ref.language_combo, CatalogKind::Language);
+        catalog_combo::reload(&app_ref.external_audio_language_combo, CatalogKind::Language);
     }
 }
 
@@ -698,35 +698,23 @@ fn create_language_page(_app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Pre
     language_page.set_title("Language");
     language_page.set_icon_name(Some("preferences-desktop-locale-symbolic"));
 
-    for (kind, title, description) in [
-        (
-            CatalogKind::SubtitleLanguage,
-            "Subtitle Languages",
-            "Languages offered for external subtitles. The first one is the default.",
-        ),
-        (
-            CatalogKind::AudioLanguage,
-            "Audio Languages",
-            "Languages offered for external audio. The first one is the default.",
-        ),
-    ] {
-        let group = adw::PreferencesGroup::new();
-        group.set_title(title);
-        group.set_description(Some(description));
-
-        let twin_panel_row = adw::ActionRow::new();
-        twin_panel_row.set_activatable(false);
-        let twin_panel = create_twin_panel_widget(
-            available_labels(kind),
-            active_labels(kind),
-            "Available Languages",
-            "Active Languages",
-            kind,
-        );
-        twin_panel_row.set_child(Some(&twin_panel));
-        group.add(&twin_panel_row);
-        language_page.add(&group);
-    }
+    let group = adw::PreferencesGroup::new();
+    group.set_title("Languages");
+    group.set_description(Some(
+        "Languages offered for external subtitles and audio. The first one is the default.",
+    ));
+    let twin_panel_row = adw::ActionRow::new();
+    twin_panel_row.set_activatable(false);
+    let twin_panel = create_twin_panel_widget(
+        available_labels(CatalogKind::Language),
+        active_labels(CatalogKind::Language),
+        "Available Languages",
+        "Active Languages",
+        CatalogKind::Language,
+    );
+    twin_panel_row.set_child(Some(&twin_panel));
+    group.add(&twin_panel_row);
+    language_page.add(&group);
 
     language_page
 }

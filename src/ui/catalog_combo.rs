@@ -17,8 +17,8 @@ use crate::catalog;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogKind {
-    SubtitleLanguage,
-    AudioLanguage,
+    /// Jedna lista za titlove i audio
+    Language,
     SubtitleEncoding,
 }
 
@@ -26,16 +26,14 @@ impl CatalogKind {
     /// Aktivna lista iz Preferences
     pub fn configured_ids(self) -> Vec<String> {
         match self {
-            CatalogKind::SubtitleLanguage => ConfigManager::load_subtitle_languages(),
-            CatalogKind::AudioLanguage => ConfigManager::load_audio_languages(),
+            CatalogKind::Language => ConfigManager::load_languages(),
             CatalogKind::SubtitleEncoding => ConfigManager::load_subtitle_encodings(),
         }
     }
 
     pub fn save_ids(self, ids: &[String]) {
         match self {
-            CatalogKind::SubtitleLanguage => ConfigManager::save_subtitle_languages(ids),
-            CatalogKind::AudioLanguage => ConfigManager::save_audio_languages(ids),
+            CatalogKind::Language => ConfigManager::save_languages(ids),
             CatalogKind::SubtitleEncoding => ConfigManager::save_subtitle_encodings(ids),
         }
     }
@@ -43,7 +41,7 @@ impl CatalogKind {
     /// Svi ID-jevi iz kataloga
     pub fn all_ids(self) -> Vec<String> {
         match self {
-            CatalogKind::SubtitleLanguage | CatalogKind::AudioLanguage => {
+            CatalogKind::Language => {
                 catalog::LANGUAGES.iter().map(|l| l.tag.to_string()).collect()
             }
             CatalogKind::SubtitleEncoding => {
@@ -54,7 +52,7 @@ impl CatalogKind {
 
     pub fn label(self, id: &str) -> String {
         match self {
-            CatalogKind::SubtitleLanguage | CatalogKind::AudioLanguage => catalog::language_label(id),
+            CatalogKind::Language => catalog::language_label(id),
             CatalogKind::SubtitleEncoding => catalog::encoding_label(id),
         }
     }

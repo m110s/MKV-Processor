@@ -28,8 +28,7 @@ pub struct Encoding {
 
 // ── Defaults ────────────────────────────────────────────────────────────────
 
-pub const DEFAULT_SUBTITLE_LANGUAGES: &[&str] = &["sr", "en", "fr", "de"];
-pub const DEFAULT_AUDIO_LANGUAGES: &[&str] = &["sr", "en", "fr", "de"];
+pub const DEFAULT_LANGUAGES: &[&str] = &["sr", "en", "fr", "de"];
 pub const DEFAULT_SUBTITLE_ENCODINGS: &[&str] = &["cp1250", "utf-8", "iso-8859-2"];
 
 // ── Languages ───────────────────────────────────────────────────────────────

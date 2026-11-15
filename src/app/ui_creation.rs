@@ -298,7 +298,7 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
     let language_combo = adw::ComboRow::new();
     language_combo.set_title("Audio language");
     language_combo.add_css_class("combo-row-wide");
-    catalog_combo::setup(&language_combo, CatalogKind::AudioLanguage);
+    catalog_combo::setup(&language_combo, CatalogKind::Language);
 
     // Volume selection
     let volume_strings = vec![
@@ -542,7 +542,7 @@ fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow,
     let language_combo = adw::ComboRow::new();
     language_combo.set_title("Subtitle language");
     language_combo.add_css_class("combo-row-wide");
-    catalog_combo::setup(&language_combo, CatalogKind::SubtitleLanguage);
+    catalog_combo::setup(&language_combo, CatalogKind::Language);
 
     // Overlap detection row — title left, result label right (same layout as ComboRow)
     let overlap_row = adw::ActionRow::new();
