@@ -36,7 +36,8 @@ pub enum JobEvent {
 
 #[derive(Debug, Clone)]
 pub enum JobOutcome {
-    Success { output_file: String, warnings: Vec<String> },
+    /// Obrada: jedan fajl; Extract: po jedan fajl za svaku traku
+    Success { output_files: Vec<String>, warnings: Vec<String> },
     Failed { message: String, details: String },
     Cancelled,
 }
@@ -46,6 +47,7 @@ pub enum Tool {
     Ffmpeg,
     Mkvmerge,
     Mkvpropedit,
+    Mkvextract,
 }
 
 impl Tool {
@@ -54,6 +56,7 @@ impl Tool {
             Tool::Ffmpeg => "ffmpeg",
             Tool::Mkvmerge => "mkvmerge",
             Tool::Mkvpropedit => "mkvpropedit",
+            Tool::Mkvextract => "mkvextract",
         }
     }
 
@@ -62,6 +65,7 @@ impl Tool {
             Tool::Ffmpeg => "FFmpeg",
             Tool::Mkvmerge => "MKVMerge",
             Tool::Mkvpropedit => "mkvpropedit",
+            Tool::Mkvextract => "mkvextract",
         }
     }
 }
@@ -166,7 +170,7 @@ pub fn run_tool(
                             let _ = progress_tx.send((if end { Some(1.0) } else { fraction }, speed, end));
                         }
                     }
-                    Tool::Mkvmerge | Tool::Mkvpropedit => {
+                    Tool::Mkvmerge | Tool::Mkvpropedit | Tool::Mkvextract => {
                         let mut c = collected.lock().unwrap();
                         match parse_mkvtoolnix_line(&line) {
                             MkvLine::Progress(p) => {
@@ -248,7 +252,7 @@ pub fn run_tool(
     let ok = match tool {
         Tool::Ffmpeg => code == Some(0),
         // MKVToolNix: 0 = OK, 1 = OK uz upozorenja, 2 = greška
-        Tool::Mkvmerge | Tool::Mkvpropedit => matches!(code, Some(0) | Some(1)),
+        Tool::Mkvmerge | Tool::Mkvpropedit | Tool::Mkvextract => matches!(code, Some(0) | Some(1)),
     };
 
     if ok {

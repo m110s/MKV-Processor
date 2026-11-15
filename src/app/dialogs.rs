@@ -366,12 +366,6 @@ fn create_general_page(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Prefe
                         // Save to config
                         ConfigManager::save_processing_engine(&engine_id_clone);
                         
-                        // Check if current operation is supported
-                        if !state_ref.is_operation_supported() {
-                            println!("⚠️ Current operation '{}' not supported by {}, switching to remux", 
-                                    state_ref.operation, engine_id_clone);
-                            state_ref.operation = "remux".to_string();
-                        }
                     }
                 }
             }

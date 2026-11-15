@@ -175,11 +175,13 @@ impl ConfigManager {
         static FFMPEG: OnceLock<bool> = OnceLock::new();
         static MKVMERGE: OnceLock<bool> = OnceLock::new();
         static MKVPROPEDIT: OnceLock<bool> = OnceLock::new();
+        static MKVEXTRACT: OnceLock<bool> = OnceLock::new();
         let probe = |bin: &str, arg: &str| Command::new(bin).arg(arg).output().is_ok();
         match engine {
             "ffmpeg" => *FFMPEG.get_or_init(|| probe("ffmpeg", "-version")),
             "mkvmerge" => *MKVMERGE.get_or_init(|| probe("mkvmerge", "--version")),
             "mkvpropedit" => *MKVPROPEDIT.get_or_init(|| probe("mkvpropedit", "--version")),
+            "mkvextract" => *MKVEXTRACT.get_or_init(|| probe("mkvextract", "--version")),
             _ => false,
         }
     }

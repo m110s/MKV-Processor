@@ -20,7 +20,6 @@ pub struct AppState {
 
     // 🎯 Engine Management
     pub processing_engine: String, // "ffmpeg" | "mkvmerge" - for output processing
-    pub read_engine: String,       // "ffmpeg" | "mkvmerge" - which analyzed the file
 
     // External stream index counter (starts at 200, increments)
     pub next_external_index: usize,
@@ -80,7 +79,6 @@ impl Default for AppState {
             mkv_title_custom: false,
 
             processing_engine: "ffmpeg".to_string(),
-            read_engine: "ffmpeg".to_string(),
 
             next_external_index: 200,
             selected_external_index: None,
@@ -334,14 +332,6 @@ impl AppState {
             "embed_srt" => {
                 has_input && has_streams && self.has_srt_external()
             }
-            "advanced" => {
-                // 🎯 Advanced mode not yet supported for MKVMerge
-                if self.processing_engine == "mkvmerge" {
-                    false // Disable advanced for MKVMerge for now
-                } else {
-                    has_input && has_streams
-                }
-            }
             _ => {
                 has_input && has_streams
             }
@@ -357,22 +347,10 @@ impl AppState {
         }
     }
 
-    /// 🎯 Check if current engine supports the selected operation
-    pub fn is_operation_supported(&self) -> bool {
-        match (self.processing_engine.as_str(), self.operation.as_str()) {
-            ("ffmpeg", _) => true, // FFmpeg supports all operations
-            ("mkvmerge", "remux") => true,
-            ("mkvmerge", "embed_srt") => true,
-            ("mkvmerge", "advanced") => false, // Not yet implemented
-            _ => false,
-        }
-    }
-
     /// Reset state to default values
     pub fn reset(&mut self) {
         let processing_engine = self.processing_engine.clone(); // Keep processing engine setting
         *self = Self::default();
         self.processing_engine = processing_engine; // Restore processing engine
-        self.read_engine = "ffmpeg".to_string(); // Reset read engine to default
     }
 }

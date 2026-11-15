@@ -36,6 +36,7 @@ pub fn parse_streams_bash_style(output: &str) -> Result<Vec<Stream>, String> {
     let mut current_codec_type = String::new();
     let mut current_title = String::new();
     let mut current_language = String::new();
+    let mut current_filename = String::new();
     let mut current_disposition = String::new();
     let mut stream_index = 0;
     let mut chapter_count = 0;
@@ -62,6 +63,7 @@ pub fn parse_streams_bash_style(output: &str) -> Result<Vec<Stream>, String> {
                 current_codec_type.clear();
                 current_title.clear();
                 current_language.clear();
+                current_filename.clear();
                 current_disposition.clear();
                 // Reset detaljne podatke
                 current_bitrate = None;
@@ -128,6 +130,9 @@ pub fn parse_streams_bash_style(output: &str) -> Result<Vec<Stream>, String> {
             line if line.starts_with("TAG:title=") => {
                 current_title = line.strip_prefix("TAG:title=").unwrap_or("").to_string();
             }
+            line if line.starts_with("TAG:filename=") => {
+                current_filename = line.strip_prefix("TAG:filename=").unwrap_or("").to_string();
+            }
             line if line.starts_with("TAG:language=") => {
                 current_language = line.strip_prefix("TAG:language=").unwrap_or("").to_string();
             }
@@ -146,7 +151,12 @@ pub fn parse_streams_bash_style(output: &str) -> Result<Vec<Stream>, String> {
                              stream_index, current_bitrate, current_width, current_height);
                     if !current_codec_type.is_empty() {
                     if current_title.is_empty() {
-                        current_title = "No title".to_string();
+                        // Attachment (font i sl.) — prikaži ime fajla
+                        current_title = if current_codec_type == "attachment" && !current_filename.is_empty() {
+                            current_filename.clone()
+                        } else {
+                            "No title".to_string()
+                        };
                     }
                     if current_language.is_empty() {
                         current_language = "Unknown".to_string();
@@ -224,7 +234,7 @@ pub fn parse_streams_bash_style(output: &str) -> Result<Vec<Stream>, String> {
     if chapter_count > 0 {
         let mut chapter_stream = Stream::new(
             stream_index,
-            "attachment".to_string(),
+            "chapters".to_string(),
             "chapters".to_string(),
             Some("Unknown".to_string()),
             Some(format!("{} chapters", chapter_count)),
@@ -267,6 +277,8 @@ pub fn should_auto_select_stream(
     // For now, provide fallback logic
     match stream_type {
         "video" => true,
+        // Fontovi i sl. — potrebni ASS titlovima, podrazumevano se zadržavaju
+        "attachment" => true,
         "audio" => {
             if is_default {
                 true

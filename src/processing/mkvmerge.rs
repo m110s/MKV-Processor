@@ -1,354 +1,338 @@
-// processing/mkvmerge.rs - FINALNA VERZIJA sa track order kontrolom
-// Gradnja mkvmerge komande. Pokretanje: processing::job + runner.
+// mkvmerge.rs — gradnja mkvmerge komande. Pokretanje: processing::job + runner.
+//
+// Stream-ovi u state-u dolaze iz ffprobe-a, a mkvmerge ima SVOJE ID-jeve traka
+// (npr. MP4: ffprobe broji data/tmcd i cover art, mkvmerge ne). Zato se pre
+// gradnje pokreće `mkvmerge -J` i trake se mapiraju po redosledu unutar tipa:
+// n-ti ffprobe audio ↔ n-ti mkvmerge audio. Attachment-i isto (ffprobe
+// attachment/cover_art ↔ mkvmerge attachments).
+//
+// Režimi (isti kao FFmpeg):
+//   remux     — samo izabrane trake iz ulaza
+//   embed_srt — + eksterni SRT-ovi
+//   advanced  — + eksterni SRT-ovi i eksterni audio (jezik, naziv, flagovi, delay);
+//               volume/format konverzija nije moguća (mkvmerge ne transkoduje)
 
-use crate::models::AppState;
+use std::process::Command;
 
-/// 🎯 FINALNA MKVMERGE SINTAKSA - sa track order kontrolom
+use crate::models::{AppState, Stream};
+
+/// Šta mkvmerge vidi u ulaznom fajlu
+#[derive(Debug, Default, Clone)]
+pub(crate) struct MkvIdentity {
+    pub video: Vec<u64>,
+    pub audio: Vec<u64>,
+    pub subtitles: Vec<u64>,
+    pub attachments: Vec<u64>,
+}
+
+impl MkvIdentity {
+    pub fn probe(input: &str) -> Result<Self, String> {
+        let out = Command::new("mkvmerge")
+            .args(["-J", input])
+            .output()
+            .map_err(|e| format!("Could not run mkvmerge -J: {}", e))?;
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .map_err(|e| format!("Could not parse mkvmerge -J output: {}", e))?;
+        if json["container"]["recognized"].as_bool() == Some(false) {
+            return Err("MKVMerge does not recognize this file format".to_string());
+        }
+        let mut id = MkvIdentity::default();
+        for t in json["tracks"].as_array().into_iter().flatten() {
+            let Some(tid) = t["id"].as_u64() else { continue };
+            match t["type"].as_str() {
+                Some("video") => id.video.push(tid),
+                Some("audio") => id.audio.push(tid),
+                Some("subtitles") => id.subtitles.push(tid),
+                _ => {}
+            }
+        }
+        for a in json["attachments"].as_array().into_iter().flatten() {
+            if let Some(aid) = a["id"].as_u64() {
+                id.attachments.push(aid);
+            }
+        }
+        Ok(id)
+    }
+}
+
 pub(crate) fn build_mkvmerge_args(state: &AppState, input_file: &str, output_file: &str) -> Result<Vec<String>, String> {
-    let mut args: Vec<String> = vec![
-        "--output".to_string(), output_file.to_string(),
-        "--gui-mode".to_string(),
-    ];
-    
-    // Global title
+    let identity = MkvIdentity::probe(input_file)?;
+    build_with_identity(state, input_file, output_file, &identity)
+}
+
+/// mkvmerge ID trake iz ulaza (po redosledu unutar tipa)
+pub(crate) fn track_id(state: &AppState, stream: &Stream, identity: &MkvIdentity) -> Result<u64, String> {
+    let (ids, kind): (&[u64], &str) = match stream.stream_type.as_str() {
+        "video" => (&identity.video, "video"),
+        "audio" => (&identity.audio, "audio"),
+        "subtitle" => (&identity.subtitles, "subtitle"),
+        other => return Err(format!("Stream {} ({}) is not a track", stream.index, other)),
+    };
+    let ordinal = state
+        .streams
+        .iter()
+        .filter(|s| s.stream_type == stream.stream_type)
+        .position(|s| s.index == stream.index)
+        .ok_or("Stream not found")?;
+    ids.get(ordinal).copied().ok_or_else(|| {
+        format!(
+            "MKVMerge does not see {} track #{} (stream {}). Try the FFmpeg engine for this file.",
+            kind, ordinal + 1, stream.index
+        )
+    })
+}
+
+fn flag(id: impl std::fmt::Display, on: bool) -> String {
+    format!("{}:{}", id, if on { 1 } else { 0 })
+}
+
+pub(crate) fn build_with_identity(
+    state: &AppState,
+    input_file: &str,
+    output_file: &str,
+    identity: &MkvIdentity,
+) -> Result<Vec<String>, String> {
+    let mode = state.operation.as_str();
+    let order = state.get_streams_in_display_order();
+
+    let mut args: Vec<String> = vec!["--output".into(), output_file.into(), "--gui-mode".into()];
     if !state.mkv_title.is_empty() {
-        args.extend(vec![
-            "--title".to_string(), 
-            state.mkv_title.clone()
-        ]);
-        println!("🎬 Setting global MKV title: {}", state.mkv_title);
+        args.extend(["--title".into(), state.mkv_title.clone()]);
     }
-    
-    // 🎯 NOVO: Calculate and add track order parameter
-    let track_order = calculate_mkvmerge_track_order(state);
-    if !track_order.is_empty() {
-        args.extend(vec![
-            "--track-order".to_string(),
-            track_order.clone()
-        ]);
-        println!("🔄 Setting track order: {}", track_order);
+
+    // Koji eksterni stream-ovi ulaze u ovaj režim
+    let external_allowed = |s: &Stream| match s.stream_type.as_str() {
+        "srt_external" => mode == "embed_srt" || mode == "advanced",
+        "audio_external" => mode == "advanced",
+        _ => false,
+    };
+    if mode == "embed_srt" && !order.iter().any(|s| s.selected && s.stream_type == "srt_external") {
+        return Err("No SRT file".to_string());
     }
-    
-    if state.operation == "embed_srt" {
-        // Collect SRT streams
-        let srt_streams: Vec<_> = state.streams.iter()
-            .filter(|s| s.stream_type == "srt_external" && s.selected)
-            .collect();
-        if srt_streams.is_empty() {
-            return Err("No SRT file".to_string());
-        }
-        let streams_in_order = state.get_streams_in_display_order();
-        
-        println!("🔍 Selected streams in DISPLAY ORDER (MKVMERGE SRT mode):");
-        for stream in &streams_in_order {
-            if stream.selected {
-                println!("  Stream {}: {} ({})", stream.index, stream.stream_type, 
-                         stream.title.as_deref().unwrap_or("No title"));
-            }
-        }
-        
-        // Collect selected tracks from main file
-        let mut selected_video_tracks = Vec::new();
-        let mut selected_audio_tracks = Vec::new(); 
-        let mut selected_subtitle_tracks = Vec::new();
-        
-        // Track info for disposition mapping
-        let mut audio_track_info = Vec::new(); // (original_index, user_default, user_forced)
-        let mut subtitle_track_info = Vec::new(); // (original_index, user_default, user_forced)
-        
-        for stream in &streams_in_order {
-            if stream.selected && stream.is_mappable() && stream.stream_type != "srt_external" {
-                match stream.stream_type.as_str() {
-                    "video" => selected_video_tracks.push(stream.index.to_string()),
-                    "audio" => {
-                        selected_audio_tracks.push(stream.index.to_string());
-                        audio_track_info.push((stream.index, stream.user_default, stream.user_forced));
-                    }
-                    "subtitle" => {
-                        selected_subtitle_tracks.push(stream.index.to_string());
-                        subtitle_track_info.push((stream.index, stream.user_default, stream.user_forced));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        
-        // ========== INPUT 0: MAIN VIDEO FILE ========== 
-        
-        // Track selection for main file
-        if !selected_video_tracks.is_empty() {
-            args.extend(vec!["--video-tracks".to_string(), selected_video_tracks.join(",")]);
-        }
-        if !selected_audio_tracks.is_empty() {
-            args.extend(vec!["--audio-tracks".to_string(), selected_audio_tracks.join(",")]);
-        }
-        if !selected_subtitle_tracks.is_empty() {
-            args.extend(vec!["--subtitle-tracks".to_string(), selected_subtitle_tracks.join(",")]);
-        }
-        
-        // 🎯 ISPRAVKA: Pokušaj alternativnu sintaksu za disposition
-        let mut has_user_default_audio = false;
-        
-        // Check if user set any audio as default
-        for (_, is_default, _) in &audio_track_info {
-            if *is_default {
-                has_user_default_audio = true;
-                break;
-            }
-        }
-        
-        // 🚀 ALTERNATIVNA SINTAKSA 1: --default-track umesto --default-track-flag
-        for (i, (original_track_id, user_default, user_forced)) in audio_track_info.iter().enumerate() {
-            let mut final_default = *user_default;
-            
-            // FALLBACK: First audio = default if no user preference
-            if !has_user_default_audio && i == 0 {
-                final_default = true;
-                println!("🎵 FALLBACK: Setting first audio as default");
-            }
-            
-            if final_default {
-                args.extend(vec![
-                    "--default-track".to_string(),
-                    format!("{}:1", original_track_id), // 1 = yes, 0 = no
-                ]);
-            } else {
-                args.extend(vec![
-                    "--default-track".to_string(),
-                    format!("{}:0", original_track_id),
-                ]);
-            }
-            
-            if *user_forced {
-                args.extend(vec![
-                    "--forced-track".to_string(),
-                    format!("{}:1", original_track_id),
-                ]);
-            }
-            
-            println!("🎵 Audio track {} disposition: default={}, forced={}", 
-                     original_track_id, final_default, user_forced);
-        }
-        
-        // Subtitle disposition for main file tracks 
-        for (original_track_id, user_default, user_forced) in &subtitle_track_info {
-            if *user_default {
-                args.extend(vec![
-                    "--default-track".to_string(),
-                    format!("{}:1", original_track_id),
-                ]);
-            } else {
-                args.extend(vec![
-                    "--default-track".to_string(),
-                    format!("{}:0", original_track_id),
-                ]);
-            }
-            
-            if *user_forced {
-                args.extend(vec![
-                    "--forced-track".to_string(),
-                    format!("{}:1", original_track_id),
-                ]);
-            }
-            
-            println!("📺 Subtitle track {} disposition: default={}, forced={}", 
-                     original_track_id, user_default, user_forced);
-        }
-        
-        // 🚀 ADD MAIN VIDEO FILE (input 0) - POSLE svih argumenata za njega
-        args.push(input_file.to_string());
-        
-        // ========== SRT FILES (inputs 1, 2, ...) ==========
-        for srt_stream in &srt_streams {
-            let srt_file = srt_stream.external_file.as_ref().ok_or("SRT stream has no file path")?;
-            let encoding = srt_stream.external_encoding.as_deref().unwrap_or("utf-8");
-            let lang = srt_stream.external_language.as_deref().unwrap_or("und");
-            let lang_title = srt_stream.external_language_title.as_deref().unwrap_or("");
 
-            args.extend(vec![
-                "--sub-charset".to_string(), format!("0:{}", encoding),
-                "--language".to_string(), format!("0:{}", lang),
-                "--track-name".to_string(), format!("0:{}", lang_title),
-            ]);
+    // Default audio: korisnikov izbor; ako ga nema — prva audio traka (kao FFmpeg)
+    let selected_audio: Vec<&&Stream> = order
+        .iter()
+        .filter(|s| s.selected && (s.stream_type == "audio" || (s.stream_type == "audio_external" && external_allowed(s))))
+        .collect();
+    let has_user_default_audio = selected_audio.iter().any(|s| s.user_default);
+    let first_audio_index = selected_audio.first().map(|s| s.index);
+    let audio_default = |s: &Stream| s.user_default || (!has_user_default_audio && Some(s.index) == first_audio_index);
 
-            if srt_stream.user_default {
-                args.extend(vec!["--default-track".to_string(), "0:1".to_string()]);
-            }
-            if srt_stream.user_forced {
-                args.extend(vec!["--forced-track".to_string(), "0:1".to_string()]);
-            }
+    // ── Ulaz 0: izvorni fajl ──────────────────────────────────────────────
+    let mut video_ids = Vec::new();
+    let mut audio_ids = Vec::new();
+    let mut subtitle_ids = Vec::new();
+    let mut flags: Vec<String> = Vec::new();
+    // display order → (file_id, track_id) za --track-order
+    let mut track_order: Vec<(usize, u64)> = Vec::new();
+    let mut external_files: Vec<&Stream> = Vec::new();
 
-            args.push(srt_file.clone());
-            println!("📄 Added SRT input: {} ({}/{})", srt_file, lang, lang_title);
+    for stream in &order {
+        if !stream.selected {
+            continue;
         }
+        match stream.stream_type.as_str() {
+            "video" => {
+                let id = track_id(state, stream, identity)?;
+                video_ids.push(id);
+                // Naziv video trake se briše — isto kao FFmpeg (`title=`)
+                flags.extend(["--track-name".into(), format!("{}:", id)]);
+                track_order.push((0, id));
+            }
+            "audio" => {
+                let id = track_id(state, stream, identity)?;
+                audio_ids.push(id);
+                flags.extend([
+                    "--default-track-flag".into(), flag(id, audio_default(stream)),
+                    "--forced-display-flag".into(), flag(id, stream.user_forced),
+                ]);
+                track_order.push((0, id));
+            }
+            "subtitle" => {
+                let id = track_id(state, stream, identity)?;
+                subtitle_ids.push(id);
+                flags.extend([
+                    "--default-track-flag".into(), flag(id, stream.user_default),
+                    "--forced-display-flag".into(), flag(id, stream.user_forced),
+                ]);
+                track_order.push((0, id));
+            }
+            "srt_external" | "audio_external" if external_allowed(stream) => {
+                external_files.push(stream);
+                track_order.push((external_files.len(), 0));
+            }
+            _ => {}
+        }
+    }
 
-        println!("🎯 MKVMerge: {} SRT files added", srt_streams.len());
-        
+    let list = |ids: &[u64]| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    args.extend(if video_ids.is_empty() { vec!["--no-video".into()] } else { vec!["--video-tracks".into(), list(&video_ids)] });
+    args.extend(if audio_ids.is_empty() { vec!["--no-audio".into()] } else { vec!["--audio-tracks".into(), list(&audio_ids)] });
+    args.extend(if subtitle_ids.is_empty() { vec!["--no-subtitles".into()] } else { vec!["--subtitle-tracks".into(), list(&subtitle_ids)] });
+
+    // Attachment-i (fontovi; cover art iz MP4) — po redosledu
+    let attachment_streams: Vec<&Stream> = state
+        .streams
+        .iter()
+        .filter(|s| matches!(s.stream_type.as_str(), "attachment" | "cover_art"))
+        .collect();
+    let selected_attachments: Vec<u64> = attachment_streams
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.selected)
+        .filter_map(|(i, _)| identity.attachments.get(i).copied())
+        .collect();
+    args.extend(if selected_attachments.is_empty() {
+        vec!["--no-attachments".into()]
     } else {
-        // REMUX mode - single input file
-        let streams_in_order = state.get_streams_in_display_order();
-        
-        println!("🔍 Selected streams in DISPLAY ORDER (MKVMERGE REMUX mode):");
-        for stream in &streams_in_order {
-            if stream.selected {
-                println!("  Stream {}: {} ({})", stream.index, stream.stream_type, 
-                         stream.title.as_deref().unwrap_or("No title"));
-            }
-        }
-        
-        let mut selected_video_tracks = Vec::new();
-        let mut selected_audio_tracks = Vec::new();
-        let mut selected_subtitle_tracks = Vec::new();
-        let mut has_user_default_audio = false;
-        
-        // Track info for disposition
-        let mut audio_track_info = Vec::new();
-        let mut subtitle_track_info = Vec::new();
-        
-        // Collect tracks
-        for stream in &streams_in_order {
-            if stream.selected && stream.is_mappable() && stream.stream_type != "srt_external" {
-                match stream.stream_type.as_str() {
-                    "video" => selected_video_tracks.push(stream.index.to_string()),
-                    "audio" => {
-                        selected_audio_tracks.push(stream.index.to_string());
-                        audio_track_info.push((stream.index, stream.user_default, stream.user_forced));
-                        if stream.user_default { has_user_default_audio = true; }
-                    }
-                    "subtitle" => {
-                        selected_subtitle_tracks.push(stream.index.to_string());
-                        subtitle_track_info.push((stream.index, stream.user_default, stream.user_forced));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        
-        // Track selection
-        if !selected_video_tracks.is_empty() {
-            args.extend(vec!["--video-tracks".to_string(), selected_video_tracks.join(",")]);
-        }
-        if !selected_audio_tracks.is_empty() {
-            args.extend(vec!["--audio-tracks".to_string(), selected_audio_tracks.join(",")]);
-        }
-        if !selected_subtitle_tracks.is_empty() {
-            args.extend(vec!["--subtitle-tracks".to_string(), selected_subtitle_tracks.join(",")]);
-        }
-        
-        // 🚀 ALTERNATIVNA SINTAKSA za REMUX disposition
-        for (i, (original_track_id, user_default, user_forced)) in audio_track_info.iter().enumerate() {
-            let mut final_default = *user_default;
-            
-            if !has_user_default_audio && i == 0 {
-                final_default = true;
-                println!("🎵 FALLBACK: Setting first audio as default");
-            }
-            
-            if final_default {
-                args.extend(vec![
-                    "--default-track".to_string(),
-                    format!("{}:1", original_track_id),
-                ]);
-            } else {
-                args.extend(vec![
-                    "--default-track".to_string(),
-                    format!("{}:0", original_track_id),
-                ]);
-            }
-            
-            if *user_forced {
-                args.extend(vec![
-                    "--forced-track".to_string(),
-                    format!("{}:1", original_track_id),
-                ]);
-            }
-            
-            println!("🎵 REMUX Audio track {} disposition: default={}, forced={}", 
-                     original_track_id, final_default, user_forced);
-        }
-        
-        // Subtitle disposition for REMUX
-        for (original_track_id, user_default, user_forced) in &subtitle_track_info {
-            if *user_default {
-                args.extend(vec![
-                    "--default-track".to_string(),
-                    format!("{}:1", original_track_id),
-                ]);
-            } else {
-                args.extend(vec![
-                    "--default-track".to_string(),
-                    format!("{}:0", original_track_id),
-                ]);
-            }
-            
-            if *user_forced {
-                args.extend(vec![
-                    "--forced-track".to_string(),
-                    format!("{}:1", original_track_id),
-                ]);
-            }
-            
-            println!("📺 REMUX Subtitle track {} disposition: default={}, forced={}", 
-                     original_track_id, user_default, user_forced);
-        }
-        
-        // Add input file
-        args.push(input_file.to_string());
+        vec!["--attachments".into(), list(&selected_attachments)]
+    });
+
+    // Chapters: zadrži samo ako su izabrani
+    if state.streams.iter().any(|s| s.stream_type == "chapters" && !s.selected) {
+        args.push("--no-chapters".into());
     }
-    
-    println!("🚀 MKVMerge args prepared: {:?}", args);
-    
+
+    args.extend(flags);
+    args.push(input_file.into());
+
+    // ── Ulazi 1..N: eksterni fajlovi (svaki ima jednu traku, ID 0) ───────────
+    for stream in &external_files {
+        let file = stream.external_file.as_deref().ok_or("External stream has no file path")?;
+        let lang = stream.external_language.as_deref().unwrap_or("und");
+        let name = stream.external_language_title.as_deref().unwrap_or("");
+        args.extend(["--language".into(), format!("0:{}", lang), "--track-name".into(), format!("0:{}", name)]);
+
+        match stream.stream_type.as_str() {
+            "srt_external" => {
+                let enc = stream.external_encoding.as_deref().unwrap_or("utf-8");
+                args.extend([
+                    "--sub-charset".into(), format!("0:{}", enc),
+                    "--default-track-flag".into(), flag(0, stream.user_default),
+                    "--forced-display-flag".into(), flag(0, stream.user_forced),
+                ]);
+            }
+            _ => {
+                let volume = stream.external_volume.unwrap_or(1.0);
+                let format = stream.external_format.as_deref().unwrap_or("copy");
+                if (volume - 1.0).abs() > 0.001 || format != "copy" {
+                    return Err(
+                        "MKVMerge cannot change volume or convert external audio. \
+                         Set Volume to 'No change' and Format to 'Keep original', \
+                         or switch to the FFmpeg engine in Preferences."
+                            .to_string(),
+                    );
+                }
+                args.extend([
+                    "--default-track-flag".into(), flag(0, audio_default(stream)),
+                    "--forced-display-flag".into(), flag(0, stream.user_forced),
+                ]);
+                let delay = stream.external_delay.unwrap_or(0);
+                if delay != 0 {
+                    // Pozitivno = kasni, negativno = ranije (isto kao FFmpeg -itsoffset)
+                    args.extend(["--sync".into(), format!("0:{}", delay)]);
+                }
+                // Eksterni audio fajl može imati i druge trake (npr. MKA) — samo prvu audio
+                args.extend(["--no-video".into(), "--no-subtitles".into(), "--no-chapters".into(), "--no-attachments".into()]);
+            }
+        }
+        args.push(file.into());
+    }
+
+    let order_arg = track_order.iter().map(|(f, t)| format!("{}:{}", f, t)).collect::<Vec<_>>().join(",");
+    if !order_arg.is_empty() {
+        args.extend(["--track-order".into(), order_arg]);
+    }
+
     Ok(args)
 }
 
-/// Calculate track order for mkvmerge based on display order
-/// Input 0: main video file, Input 1+: SRT files (in display order)
-fn calculate_mkvmerge_track_order(state: &AppState) -> String {
-    let streams_in_order = state.get_streams_in_display_order();
-    let mut track_order_pairs = Vec::new();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    if state.operation == "embed_srt" {
-        println!("🔄 Calculating track order for EMBED_SRT mode");
-
-        // Build SRT stream index → mkvmerge file_id map
-        // SRT files are inputs 1, 2, 3... in display order
-        let mut srt_file_id: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-        let mut next_file_id = 1usize; // 0 is main video file
-        for stream in &streams_in_order {
-            if stream.selected && stream.stream_type == "srt_external" {
-                srt_file_id.insert(stream.index, next_file_id);
-                next_file_id += 1;
-            }
-        }
-
-        for stream in &streams_in_order {
-            if stream.selected {
-                match stream.stream_type.as_str() {
-                    "srt_external" => {
-                        if let Some(&fid) = srt_file_id.get(&stream.index) {
-                            track_order_pairs.push(format!("{}:0", fid));
-                            println!("🔄   SRT: {}:0 (stream {})", fid, stream.index);
-                        }
-                    }
-                    "attachment" | "cover_art" => { continue; }
-                    _ => {
-                        track_order_pairs.push(format!("0:{}", stream.index));
-                        println!("🔄   {}: 0:{}", stream.stream_type, stream.index);
-                    }
-                }
-            }
-        }
-    } else {
-        println!("🔄 Calculating track order for REMUX mode");
-        for stream in &streams_in_order {
-            if stream.selected && stream.is_mappable() && !stream.is_external() {
-                track_order_pairs.push(format!("0:{}", stream.index));
-                println!("🔄   {}: 0:{}", stream.stream_type, stream.index);
-            }
-        }
+    fn stream(index: usize, kind: &str, selected: bool) -> Stream {
+        let mut s = Stream::new(index, kind.into(), "x".into(), None, None, false, false);
+        s.selected = selected;
+        s
     }
 
-    let result = track_order_pairs.join(",");
-    println!("🔄 Final track order: {}", result);
-    result
+    /// MP4: ffprobe 0 video, 1 audio, 2 mov_text, 3-4 data, 5 cover → mkvmerge 0,1,2 + attachment 0
+    #[test]
+    fn mp4_ids_are_mapped_by_type_ordinal() {
+        let mut st = AppState::default();
+        st.streams = vec![
+            stream(0, "video", true),
+            stream(1, "audio", true),
+            stream(2, "subtitle", true),
+            stream(3, "data", false),
+            stream(4, "data", false),
+            stream(5, "cover_art", false),
+        ];
+        st.initialize_display_order();
+        let id = MkvIdentity { video: vec![0], audio: vec![1], subtitles: vec![2], attachments: vec![0] };
+        let a = build_with_identity(&st, "in.mp4", "out.mkv", &id).unwrap().join(" ");
+        assert!(a.contains("--video-tracks 0 --audio-tracks 1 --subtitle-tracks 2"), "{a}");
+        assert!(a.contains("--no-attachments"), "cover nije izabran: {a}");
+        assert!(a.contains("--default-track-flag 1:1"), "prvi audio = default: {a}");
+        assert!(a.contains("--default-track-flag 2:0 --forced-display-flag 2:0"), "{a}");
+        assert!(a.ends_with("--track-order 0:0,0:1,0:2"), "{a}");
+    }
+
+    #[test]
+    fn advanced_external_audio_srt_and_chapters() {
+        let mut st = AppState::default();
+        let mut sub = stream(2, "subtitle", true);
+        sub.user_default = true;
+        st.streams = vec![stream(0, "video", true), stream(1, "audio", true), sub, stream(3, "attachment", true)];
+        let mut ch = stream(4, "chapters", false);
+        ch.codec = "chapters".into();
+        st.streams.push(ch);
+        st.initialize_display_order();
+        st.operation = "advanced".into();
+        st.external_audio_language = "sr-Latn".into();
+        st.external_audio_language_title = "Serbian (Latin)".into();
+        st.external_audio_delay = -250;
+        st.add_external_audio_stream("a.aac", "/x/a.aac", "aac");
+        st.srt_language = "en".into();
+        st.srt_language_title = "English".into();
+        st.srt_default = false;
+        st.srt_forced = false;
+        st.add_srt_stream("b.srt", "/x/b.srt");
+        // korisnik je označio eksterni audio kao default
+        st.streams.iter_mut().find(|s| s.stream_type == "audio_external").unwrap().user_default = true;
+
+        let id = MkvIdentity { video: vec![0], audio: vec![1], subtitles: vec![2], attachments: vec![1] };
+        let a = build_with_identity(&st, "in.mkv", "out.mkv", &id).unwrap().join(" ");
+        assert!(a.contains("--attachments 1"), "{a}");
+        assert!(a.contains("--no-chapters"), "{a}");
+        assert!(a.contains("--default-track-flag 1:0"), "originalni audio više nije default: {a}");
+        assert!(a.contains("--language 0:sr-Latn --track-name 0:Serbian (Latin)"), "{a}");
+        assert!(a.contains("--sync 0:-250"), "{a}");
+        assert!(a.contains("--sub-charset 0:cp1250 --default-track-flag 0:0 --forced-display-flag 0:0 /x/b.srt"), "{a}");
+        // display order: video, audio, ext audio (posle poslednjeg audija), SRT (pre prvog titla), titl
+        assert!(a.ends_with("--track-order 0:0,0:1,1:0,2:0,0:2"), "{a}");
+    }
+
+    #[test]
+    fn mkvmerge_refuses_audio_conversion() {
+        let mut st = AppState::default();
+        st.streams = vec![stream(0, "video", true)];
+        st.initialize_display_order();
+        st.operation = "advanced".into();
+        st.external_audio_volume = 1.5;
+        st.add_external_audio_stream("a.aac", "/x/a.aac", "aac");
+        let id = MkvIdentity { video: vec![0], ..Default::default() };
+        assert!(build_with_identity(&st, "in.mkv", "out.mkv", &id).unwrap_err().contains("FFmpeg engine"));
+    }
+
+    #[test]
+    fn missing_track_gives_clear_error() {
+        let mut st = AppState::default();
+        st.streams = vec![stream(0, "video", true), stream(1, "audio", true)];
+        st.initialize_display_order();
+        let id = MkvIdentity { video: vec![0], ..Default::default() };
+        assert!(build_with_identity(&st, "in", "out", &id).unwrap_err().contains("audio track #1"));
+    }
 }

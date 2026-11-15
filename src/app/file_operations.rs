@@ -5,7 +5,6 @@ use libadwaita::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::process::Command;
-use serde_json;
 
 use crate::app::MkvProcessorApp;
 use crate::processing::parse_streams_with_duration;
@@ -64,20 +63,16 @@ impl MkvProcessorApp {
             println!("🎬 Auto-generated title: {}", state.mkv_title);
         }
 
-        // 🎯 NOVO: Smart engine detection for file analysis
-    let processing_engine = {
-    let state_ref = self.state.borrow();
-    state_ref.processing_engine.clone()
-    };
-
-    let (streams, duration, read_engine_used) = match detect_and_analyze_file(&file_path, &processing_engine) {
-    Ok(result) => result,
-    Err(e) => {
-        println!("❌ File analysis failed: {}", e);
-        self.status_label.set_text("Error analyzing file");
-        return;
-    }
-};
+        // Analiza je uvek preko ffprobe-a (bogatiji podaci, cover art detekcija);
+        // mkvmerge ID-jevi traka se mapiraju tek pri gradnji komande
+        let (streams, duration) = match analyze_with_ffmpeg(&file_path) {
+            Ok(result) => result,
+            Err(e) => {
+                println!("❌ File analysis failed: {}", e);
+                self.status_label.set_text("Error analyzing file");
+                return;
+            }
+        };
 
         {
             let mut state = self.state.borrow_mut();
@@ -89,7 +84,6 @@ impl MkvProcessorApp {
                     stream.duration = duration;
                 }
             }
-            state.read_engine = read_engine_used; // 🎯 Store which engine was used for reading
             // Initialize display order after loading streams
             state.initialize_display_order();
         }
@@ -764,257 +758,6 @@ impl MkvProcessorApp {
     }
 }
 
-// 🎯 NOVA FUNKCIJA: Smart file detection - ISPRAVLJENA LOGIKA
-fn detect_and_analyze_file(file_path: &str, processing_engine: &str) -> Result<(Vec<Stream>, Option<f64>, String), String> {
-    println!("🔍 Analyzing file with engine preference: {}", processing_engine);
-
-    match processing_engine {
-        "mkvmerge" => {
-            // 🎯 NOVA LOGIKA: MKVMerge pokušaj za SVE formate (ne samo MKV)
-            if ConfigManager::is_engine_available("mkvmerge") {
-                println!("🔍 Using MKVMerge JSON to analyze file (engine preference)");
-                match analyze_with_mkvmerge_json(file_path) {
-                    Ok((streams, duration)) => {
-                        println!("✅ MKVMerge JSON analysis successful");
-                        return Ok((streams, duration, "mkvmerge".to_string()));
-                    }
-                    Err(e) => {
-                        println!("⚠️ MKVMerge analysis failed, falling back to FFmpeg: {}", e);
-                    }
-                }
-            } else {
-                println!("⚠️ MKVMerge not available, falling back to FFmpeg");
-            }
-
-            // Fallback to FFmpeg
-            println!("🔍 Using FFmpeg to analyze file (fallback)");
-            analyze_with_ffmpeg(file_path)
-                .map(|(streams, duration)| (streams, duration, "ffmpeg".to_string()))
-        }
-        "ffmpeg" | _ => {
-            // 🎯 NOVA LOGIKA: FFmpeg za sve (default)
-            println!("🔍 Using FFmpeg to analyze file (engine preference)");
-            analyze_with_ffmpeg(file_path)
-                .map(|(streams, duration)| (streams, duration, "ffmpeg".to_string()))
-        }
-    }
-}
-
-// 🎯 NOVA FUNKCIJA: MKVMerge JSON file analysis - KOMPLETAN SA AUTO-SELECTION
-fn analyze_with_mkvmerge_json(file_path: &str) -> Result<(Vec<Stream>, Option<f64>), String> {
-    let output = Command::new("mkvmerge")
-        .args(&["-J", file_path]) // JSON format
-        .output()
-        .map_err(|e| format!("MKVMerge JSON error: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("MKVMerge JSON failed: {}", stderr));
-    }
-
-    let output_str = String::from_utf8_lossy(&output.stdout);
-    parse_mkvmerge_json(&output_str, file_path)
-}
-
-// 🎯 NOVA FUNKCIJA: Parse MKVMerge JSON output
-fn parse_mkvmerge_json(json_str: &str, file_path: &str) -> Result<(Vec<Stream>, Option<f64>), String> {
-    let json: serde_json::Value = serde_json::from_str(json_str)
-        .map_err(|e| format!("JSON parse error: {}", e))?;
-
-    let mut streams = Vec::new();
-    let mut stream_index = 0;
-
-    // Parse tracks
-    if let Some(tracks_array) = json["tracks"].as_array() {
-        for track in tracks_array {
-            if let Some(stream) = parse_mkvmerge_json_track(track, stream_index) {
-                streams.push(stream);
-                stream_index += 1;
-            }
-        }
-    }
-
-    // Parse chapters (if present)
-    let mut chapter_count = 0;
-    if let Some(chapters_array) = json["chapters"].as_array() {
-    // MKVMerge JSON format ima "num_entries" unutar svakog chapter objekta
-    for chapter_object in chapters_array {
-        if let Some(num_entries) = chapter_object["num_entries"].as_u64() {
-            chapter_count += num_entries as usize;
-            println!("📖 Found chapter section with {} entries", num_entries);
-        }
-    }
-}
-
-    // Add chapters if present - automatski selektovan
-    if chapter_count > 0 {
-        let mut chapter_stream = Stream::new(
-            stream_index,
-            "attachment".to_string(),
-            "chapters".to_string(),
-            Some("Unknown".to_string()),
-            Some(format!("{} chapters", chapter_count)),
-            false,
-            false,
-        );
-        chapter_stream.selected = true;
-        streams.push(chapter_stream);
-        println!("📖 Auto-selected {} chapters", chapter_count);
-    }
-
-    // Try to get duration from container (fallback)
-    let duration = json["container"]["properties"]["duration"]
-        .as_i64()
-        .map(|d| d as f64 / 1_000_000_000.0); // nanoseconds to seconds
-
-    if let Some(dur) = duration {
-        println!("📏 MKVMerge duration: {:.2}s ({:.2}min)", dur, dur / 60.0);
-    } else {
-        println!("⚠️ MKVMerge could not determine duration - will try ffprobe fallback");
-        // FALLBACK: pokušaj sa ffprobe
-        let ffmpeg_duration = get_duration_with_ffprobe(file_path)?;
-        if let Some(d) = ffmpeg_duration {
-            println!("📏 FFprobe fallback duration: {:.2}s ({:.2}min)", d, d / 60.0);
-            return Ok((streams, Some(d)));
-        }
-    }
-
-    println!("🎯 MKVMerge JSON found {} streams", streams.len());
-    Ok((streams, duration))
-}
-
-// 🎯 NOVA FUNKCIJA: Parse individual MKVMerge JSON track - SA AUTO-SELECTION
-fn parse_mkvmerge_json_track(track: &serde_json::Value, index: usize) -> Option<Stream> {
-    let track_type = track["type"].as_str()?;
-    let codec = track["codec"].as_str().unwrap_or("unknown");
-
-    // Extract properties
-    let properties = &track["properties"];
-    let language = properties["language"].as_str().unwrap_or("Unknown");
-    let track_name = properties["track_name"].as_str();
-    let default_track = properties["default_track"].as_bool().unwrap_or(false);
-    let forced_track = properties["forced_track"].as_bool().unwrap_or(false);
-
-    // Map MKVMerge type to our stream type
-    let stream_type = match track_type {
-        "video" => "video",
-        "audio" => "audio",
-        "subtitles" => "subtitle",
-        _ => track_type,
-    };
-
-    // Create title (use track_name if available, otherwise default)
-    let title = track_name
-        .map(|name| name.to_string())
-        .unwrap_or_else(|| "No title".to_string());
-
-    // 🎯 NOVO: Auto-select logiku - ISTA kao u FFmpeg!
-    let should_select = should_auto_select_stream(
-        stream_type,
-        language,
-        &title,
-        default_track
-    );
-
-    let mut stream = Stream::new(
-        index,
-        stream_type.to_string(),
-        codec.to_string(),
-        Some(language.to_string()),
-        Some(title.clone()),
-        default_track,
-        forced_track,
-    );
-
-    // 🎯 NOVO: Apply auto-selection
-    stream.selected = should_select;
-
-    if should_select {
-        println!("✅ MKVMerge auto-selected: {} - {} ({})", stream_type, language, title);
-    }
-
-    Some(stream)
-}
-
-// 🎯 NOVA FUNKCIJA: Fallback duration sa ffprobe
-fn get_duration_with_ffprobe(file_path: &str) -> Result<Option<f64>, String> {
-    let output = Command::new("ffprobe")
-        .args(&["-v", "quiet", "-show_format", file_path])
-        .output()
-        .map_err(|e| format!("FFprobe fallback error: {}", e))?;
-
-    if output.status.success() {
-        let output_str = String::from_utf8_lossy(&output.stdout);
-        Ok(crate::processing::streams::parse_duration_from_ffprobe(&output_str))
-    } else {
-        Ok(None)
-    }
-}
-
-// 🎯 Auto-selection logic (shared between FFmpeg and MKVMerge)
-fn should_auto_select_stream(
-    stream_type: &str,
-    language: &str,
-    title: &str,
-    is_default: bool
-) -> bool {
-    match stream_type {
-        "video" => {
-            // 🔧 ISPRAVKA: Video streamovi se UVEK selektuju
-            true
-        }
-        "audio" => {
-            // Audio streamovi - selektuj default ili English (ali ne commentary)
-            if is_default {
-                true
-            } else if is_english_language(language) && !is_commentary_title(title) {
-                println!("🇬🇧 Auto-selecting English audio: {} ({})", language, title);
-                true
-            } else {
-                false
-            }
-        }
-        "subtitle" => {
-            // Subtitle streamovi - prioritizuj srpski/hrvatski, zatim engleski (ali ne commentary)
-            if is_serbian_or_croatian_language(language) {
-                println!("🇷🇸🇭🇷 Auto-selecting subtitle: {} ({})", language, title);
-                true
-            } else if is_english_language(language) && !is_commentary_title(title) {
-                println!("🇬🇧 Auto-selecting English subtitle: {} ({})", language, title);
-                true
-            } else {
-                false
-            }
-        }
-        _ => is_default  // Ostali streamovi - samo default
-    }
-}
-
-/// Proverava da li je language srpski ili hrvatski
-fn is_serbian_or_croatian_language(language: &str) -> bool {
-    let lang_lower = language.to_lowercase();
-    // Srpski: srp, ser, sr
-    // Hrvatski: hrv, cro, hr
-    matches!(lang_lower.as_str(),
-        "srp" | "ser" | "sr" | "serbian" |
-        "hrv" | "cro" | "hr" | "croatian"
-    )
-}
-
-/// Proverava da li je language engleski
-fn is_english_language(language: &str) -> bool {
-    let lang_lower = language.to_lowercase();
-    matches!(lang_lower.as_str(),
-        "eng" | "en" | "english"
-    )
-}
-
-/// Proverava da li title sadrži "commentary"
-fn is_commentary_title(title: &str) -> bool {
-    let title_lower = title.to_lowercase();
-    title_lower.contains("commentary") || title_lower.contains("comment")
-}
-
 // 🎯 EXISTING: FFmpeg analysis (rename for clarity)
 fn analyze_with_ffmpeg(file_path: &str) -> Result<(Vec<Stream>, Option<f64>), String> {
     // Use existing ffprobe logic
@@ -1038,50 +781,52 @@ fn analyze_with_ffmpeg(file_path: &str) -> Result<(Vec<Stream>, Option<f64>), St
 
 // 🎯 HELPER: Update engine indicator from app instance
 pub fn update_engine_indicator_for_app(app: &MkvProcessorApp) {
-    let state_ref = app.state.borrow();
-    let current_engine = &state_ref.processing_engine;
-    let read_engine = &state_ref.read_engine;
+    let engine = app.state.borrow().processing_engine.clone();
+    let mkvmerge = engine == "mkvmerge";
 
-    // Update label text and CSS class
-    match current_engine.as_str() {
-        "ffmpeg" => {
-            app.engine_indicator_label.set_text("FFmpeg");
-            app.engine_indicator_label.remove_css_class("engine-mkvmerge");
-            app.engine_indicator_label.add_css_class("engine-ffmpeg");
-        }
-        "mkvmerge" => {
-            app.engine_indicator_label.set_text("MKVMerge");
-            app.engine_indicator_label.remove_css_class("engine-ffmpeg");
-            app.engine_indicator_label.add_css_class("engine-mkvmerge");
-        }
-        _ => {
-            app.engine_indicator_label.set_text("Unknown");
+    let label = &app.engine_indicator_label;
+    label.set_text(if mkvmerge { "MKVMerge" } else { "FFmpeg" });
+    label.remove_css_class(if mkvmerge { "engine-ffmpeg" } else { "engine-mkvmerge" });
+    label.add_css_class(if mkvmerge { "engine-mkvmerge" } else { "engine-ffmpeg" });
+    label.set_tooltip_text(Some(if mkvmerge {
+        "Processing engine: MKVMerge (MKVToolNix)\n\
+         • Native Matroska muxing, full BCP 47 language tags\n\
+         • External audio is muxed as-is (no volume or format conversion)\n\n\
+         Change in Preferences › General"
+    } else {
+        "Processing engine: FFmpeg\n\
+         • Universal format support\n\
+         • External audio volume and format conversion\n\n\
+         Change in Preferences › General"
+    }));
+
+    // mkvmerge ne transkoduje — konverzija eksternog audija je samo za FFmpeg
+    let tooltip = mkvmerge.then_some("Requires the FFmpeg engine (Preferences › General)");
+    for combo in [
+        &app.external_audio_volume_combo,
+        &app.external_audio_quality_combo,
+        &app.external_audio_format_combo,
+    ] {
+        combo.set_sensitive(!mkvmerge);
+        combo.set_tooltip_text(tooltip);
+    }
+    if mkvmerge {
+        // Vrati na "bez promene" da posao ne bi pao (handleri ažuriraju izabrani stream)
+        app.external_audio_volume_combo.set_selected(0);
+        app.external_audio_quality_combo.set_selected(0);
+        app.external_audio_format_combo.set_selected(0);
+        // ...i direktno u state (combo handleri ne mogu dok je app pozajmljen)
+        if let Ok(mut state) = app.state.try_borrow_mut() {
+            state.external_audio_volume = 1.0;
+            state.external_audio_quality = "copy".to_string();
+            state.external_audio_format = "copy".to_string();
+            for s in state.streams.iter_mut().filter(|s| s.stream_type == "audio_external") {
+                s.external_volume = Some(1.0);
+                s.external_quality = Some("copy".to_string());
+                s.external_format = Some("copy".to_string());
+            }
         }
     }
-
-    // 🎯 Comprehensive tooltip
-    let tooltip_text = format!(
-        "File Analysis: {}\nProcessing: {}\n\n{}\n\nClick Settings to change engine",
-        match read_engine.as_str() {
-            "mkvmerge" => "MKVMerge (optimal for MKV)",
-            "ffmpeg" => "FFmpeg (universal support)",
-            _ => "Unknown"
-        },
-        match current_engine.as_str() {
-            "ffmpeg" => "FFmpeg",
-            "mkvmerge" => "MKVMerge",
-            _ => "Unknown"
-        },
-        match current_engine.as_str() {
-            "ffmpeg" => "• Universal format support\n• Advanced audio features\n• All operations supported",
-            "mkvmerge" => "• Optimized for MKV files\n• Better metadata handling\n• Smaller output files",
-            _ => "• Unknown engine capabilities"
-        }
-    );
-
-    app.engine_indicator_label.set_tooltip_text(Some(&tooltip_text));
-
-    println!("🔧 Engine indicator updated: read={}, process={}", read_engine, current_engine);
 }
 
 /// Detect audio codec from file extension

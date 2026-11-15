@@ -71,9 +71,10 @@ impl Stream {
         }
     }
 
-    /// Returns true if this stream is a mappable media stream (not attachment/cover art)
+    /// Media traka (video/audio/titl, uključujući eksterne) — mapira se kao track.
+    /// Attachment-i, cover art, chapters i data stream-ovi se obrađuju posebno.
     pub fn is_mappable(&self) -> bool {
-        !matches!(self.stream_type.as_str(), "attachment" | "cover_art")
+        !matches!(self.stream_type.as_str(), "attachment" | "cover_art" | "chapters" | "data")
     }
 
     /// Create external SRT stream with per-stream settings
@@ -172,7 +173,9 @@ pub fn format_stream_type(stream_type: &str) -> &str {
         "video" => "Video",
         "audio" => "Audio",
         "subtitle" => "Subtitle",
-        "attachment" => "Chapters",
+        "attachment" => "Attachment",
+        "chapters" => "Chapters",
+        "data" => "Data",
         "cover_art" => "Cover Art",
         "srt_external" => "SRT", // NOVO: External SRT type
         "audio_external" => "Audio (Ext)", // NOVO: External Audio type

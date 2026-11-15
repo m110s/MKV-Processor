@@ -22,6 +22,14 @@ use crate::utils::get_filename_from_path;
 pub type JobFinishedCallback = Box<dyn FnOnce(&JobOutcome, Duration)>;
 
 const UI_TICK: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobKind {
+    /// Remux / Embed SRT / Advanced → jedan MKV
+    Process,
+    /// Izabrane trake → zasebni fajlovi
+    Extract,
+}
 /// Dugme postaje "Cancel" tek posle ovoga — sprečava slučajan dvoklik
 const CANCEL_ARM_DELAY: Duration = Duration::from_millis(1000);
 
@@ -31,21 +39,38 @@ impl MkvProcessorApp {
     }
 
     pub fn start_processing(&mut self, on_finished: Option<JobFinishedCallback>) {
+        self.start_job(JobKind::Process, on_finished);
+    }
+
+    /// Izdvajanje traka — isti progress/Cancel/rezultat kao obrada
+    pub fn start_extraction_process(&mut self) {
+        self.start_job(JobKind::Extract, None);
+    }
+
+    pub fn start_job(&mut self, kind: JobKind, on_finished: Option<JobFinishedCallback>) {
         let state = self.state.borrow().clone();
-        let engine_name = state.get_engine_display_name().to_string();
+        let engine_name = match kind {
+            JobKind::Process => format!("{} processing", state.get_engine_display_name()),
+            JobKind::Extract => "Extracting".to_string(),
+        };
         let cancel_flag = self.cancel_processing.clone();
         cancel_flag.store(false, Ordering::Relaxed);
+
+        // Extract može da krene i kad obrada nije spremna (npr. Embed bez SRT-a) —
+        // posle posla dugme se vraća u prethodno stanje
+        let process_was_sensitive = kind == JobKind::Process || self.process_button.is_sensitive();
 
         // UI: obrada u toku
         self.process_button.set_label("Cancel");
         self.process_button.add_css_class("destructive-action");
         self.process_button.remove_css_class("suggested-action");
         self.clear_button_bottom.set_sensitive(false);
+        self.extract_button.set_sensitive(false);
         self.progress_bar.set_visible(true);
         self.progress_bar.set_fraction(0.0);
         self.progress_bar.set_pulse_step(0.05);
         self.status_label.set_tooltip_text(None);
-        self.status_label.set_text(&format!("Starting {}…", engine_name));
+        self.status_label.set_text(&format!("{}…", engine_name));
 
         let cancel_mode = Arc::new(AtomicBool::new(false));
         {
@@ -58,13 +83,17 @@ impl MkvProcessorApp {
         let (tx, rx) = mpsc::channel::<JobEvent>();
         {
             let cancel = cancel_flag.clone();
-            thread::spawn(move || crate::processing::job::run_job(state, cancel, tx));
+            thread::spawn(move || match kind {
+                JobKind::Process => crate::processing::job::run_job(state, cancel, tx),
+                JobKind::Extract => crate::processing::job::run_extract_job(state, cancel, tx),
+            });
         }
 
         let progress_bar = self.progress_bar.clone();
         let status_label = self.status_label.clone();
         let process_button = self.process_button.clone();
         let clear_button = self.clear_button_bottom.clone();
+        let extract_button = self.extract_button.clone();
         let toast_overlay = self.toast_overlay.clone();
         let fb_list_store = self.file_browser_list_store.clone();
         let fb_current_path = self.file_browser_current_path.clone();
@@ -105,8 +134,9 @@ impl MkvProcessorApp {
                         process_button.set_label("Process file");
                         process_button.remove_css_class("destructive-action");
                         process_button.add_css_class("suggested-action");
-                        process_button.set_sensitive(true);
+                        process_button.set_sensitive(process_was_sensitive);
                         clear_button.set_sensitive(true);
+                        extract_button.set_sensitive(true);
                         cancel_mode.store(false, Ordering::Relaxed);
 
                         if matches!(outcome, JobOutcome::Success { .. }) {
@@ -129,8 +159,8 @@ impl MkvProcessorApp {
 
 fn progress_text(engine: &str, fraction: Option<f64>, speed: Option<f64>, eta_secs: Option<u64>) -> String {
     let mut parts = vec![match fraction {
-        Some(f) => format!("{} processing… {}%", engine, (f * 100.0).floor() as u32),
-        None => format!("{} processing…", engine),
+        Some(f) => format!("{}… {}%", engine, (f * 100.0).floor() as u32),
+        None => format!("{}…", engine),
     }];
     if let Some(s) = speed.filter(|s| *s > 0.0) {
         parts.push(if s >= 10.0 { format!("{:.0}×", s) } else { format!("{:.1}×", s) });
@@ -152,22 +182,26 @@ fn show_outcome(
     let duration_text = format_duration(elapsed);
 
     match outcome {
-        JobOutcome::Success { output_file, warnings } => {
-            let filename = get_filename_from_path(output_file);
-            // ✅ na početku statusa — queue i korisnik ga prepoznaju
-            status_label.set_text(&format!("✅ Created: {} ({})", filename, duration_text));
+        JobOutcome::Success { output_files, warnings } => {
+            let (status, summary) = match output_files.as_slice() {
+                [one] => {
+                    let name = get_filename_from_path(one);
+                    (format!("✅ Created: {} ({})", name, duration_text), format!("File created in {}: {}", duration_text, name))
+                }
+                many => (
+                    format!("✅ Extracted {} files ({})", many.len(), duration_text),
+                    format!("Extracted {} files in {}", many.len(), duration_text),
+                ),
+            };
+            // ✅ na početku statusa — korisnik ga prepoznaje
+            status_label.set_text(&status);
             if warnings.is_empty() {
-                status_label.set_tooltip_text(Some(output_file));
-                toast_overlay.add_toast(
-                    adw::Toast::builder()
-                        .title(format!("File created in {}: {}", duration_text, filename))
-                        .timeout(4)
-                        .build(),
-                );
+                status_label.set_tooltip_text(Some(&output_files.join("\n")));
+                toast_overlay.add_toast(adw::Toast::builder().title(summary).timeout(4).build());
             } else {
                 status_label.set_tooltip_text(Some(&warnings.join("\n")));
                 let toast = adw::Toast::builder()
-                    .title(format!("File created with {} warning(s): {}", warnings.len(), filename))
+                    .title(format!("{} — {} warning(s)", summary, warnings.len()))
                     .button_label("Details")
                     .timeout(8)
                     .build();
@@ -178,7 +212,7 @@ fn show_outcome(
                 });
                 toast_overlay.add_toast(toast);
             }
-            println!("✅ Processing completed in {} → {}", duration_text, output_file);
+            println!("✅ Job completed in {} → {:?}", duration_text, output_files);
         }
         JobOutcome::Failed { message, details } => {
             status_label.set_text(&format!("❌ {}", message));
@@ -245,149 +279,5 @@ fn format_duration(duration: Duration) -> String {
         format!("{}.{}s", s, duration.subsec_millis() / 100)
     } else {
         format!("{}ms", duration.subsec_millis())
-    }
-}
-
-// 🎯 EXTRACTION PROCESS
-impl MkvProcessorApp {
-    pub fn start_extraction_process(&mut self) {
-        let state = self.state.borrow().clone();
-
-        // Proveri da li ima input fajla
-        let input_file = match &state.input_file {
-            Some(file) => file.clone(),
-            None => {
-                let toast = adw::Toast::builder()
-                    .title("No file loaded for extraction")
-                    .timeout(3)
-                    .build();
-                self.toast_overlay.add_toast(toast);
-                return;
-            }
-        };
-
-        // Filtriraj selektovane stream-ove (bez attachment/chapters)
-        let selected_streams: Vec<_> = state.streams.iter()
-            .filter(|s| s.selected && s.is_mappable() && !s.is_external())
-            .collect();
-
-        if selected_streams.is_empty() {
-            let toast = adw::Toast::builder()
-                .title("No streams selected for extraction")
-                .timeout(3)
-                .build();
-            self.toast_overlay.add_toast(toast);
-            return;
-        }
-
-        println!("📤 Extracting {} streams from: {}", selected_streams.len(), input_file);
-
-        // Dobij folder iz input fajla
-        let input_path = std::path::Path::new(&input_file);
-        let parent_dir = input_path.parent()
-            .and_then(|p| p.to_str())
-            .unwrap_or(".");
-        let base_name = input_path.file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("output");
-
-        let toast_overlay = self.toast_overlay.clone();
-        let mut extraction_count = 0;
-        let mut failed_count = 0;
-
-        // Ekstraktuj svaki stream
-        for stream in selected_streams {
-            let extension = get_stream_extension(&stream.codec);
-            let output_file = format!("{}/{}_{}.{}",
-                parent_dir,
-                base_name,
-                stream.index,
-                extension
-            );
-
-            println!("📤 Extracting stream {} ({}) to: {}", stream.index, stream.codec, output_file);
-
-            // FFmpeg komanda za ekstrakciju
-            let output = std::process::Command::new("ffmpeg")
-                .arg("-i")
-                .arg(&input_file)
-                .arg("-map")
-                .arg(format!("0:{}", stream.index))
-                .arg("-c")
-                .arg("copy")
-                .arg("-y")
-                .arg(&output_file)
-                .output();
-
-            match output {
-                Ok(result) => {
-                    if result.status.success() {
-                        extraction_count += 1;
-                        println!("✅ Stream {} extracted successfully", stream.index);
-                    } else {
-                        failed_count += 1;
-                        let stderr = String::from_utf8_lossy(&result.stderr);
-                        println!("❌ Failed to extract stream {}: {}", stream.index, stderr);
-                    }
-                }
-                Err(e) => {
-                    failed_count += 1;
-                    println!("❌ Error extracting stream {}: {}", stream.index, e);
-                }
-            }
-        }
-
-        // Prikaži rezultat
-        let message = if failed_count == 0 {
-            format!("✅ Successfully extracted {} stream(s)", extraction_count)
-        } else {
-            format!("⚠️ Extracted {} stream(s), {} failed", extraction_count, failed_count)
-        };
-
-        let toast = adw::Toast::builder()
-            .title(&message)
-            .timeout(4)
-            .build();
-        toast_overlay.add_toast(toast);
-
-        println!("📤 Extraction complete: {} successful, {} failed", extraction_count, failed_count);
-    }
-}
-
-// 🎯 Helper funkcija za određivanje ekstenzije na osnovu kodeka
-fn get_stream_extension(codec: &str) -> &str {
-    match codec.to_lowercase().as_str() {
-        // Video kodeci
-        "h264" | "avc" => "h264",
-        "h265" | "hevc" => "h265",
-        "vp8" => "ivf",
-        "vp9" => "ivf",
-        "av1" => "ivf",
-        "mpeg4" => "m4v",
-        "mpeg2video" => "m2v",
-
-        // Audio kodeci
-        "aac" => "aac",
-        "ac3" => "ac3",
-        "eac3" | "e-ac-3" => "eac3",
-        "dts" => "dts",
-        "mp3" => "mp3",
-        "opus" => "opus",
-        "vorbis" => "ogg",
-        "flac" => "flac",
-        "pcm_s16le" | "pcm_s24le" => "wav",
-        "truehd" => "truehd",
-
-        // Subtitle kodeci
-        "subrip" | "srt" => "srt",
-        "ass" => "ass",
-        "ssa" => "ssa",
-        "mov_text" => "srt",
-        "webvtt" => "vtt",
-        "hdmv_pgs_subtitle" => "sup",
-        "dvd_subtitle" => "sub",
-
-        // Default fallback
-        _ => "bin",
     }
 }

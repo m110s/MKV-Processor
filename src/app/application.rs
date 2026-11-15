@@ -388,51 +388,7 @@ impl MkvProcessorApp {
     }
 }
 
-// 🎯 NOVA FUNKCIJA: Update engine indicator
+/// Osveži engine indikator (i kontrole koje zavise od engine-a)
 pub fn update_engine_indicator(app_instance: Rc<RefCell<MkvProcessorApp>>) {
-    let app_ref = app_instance.borrow();
-    let state_ref = app_ref.state.borrow();
-    let current_engine = &state_ref.processing_engine;
-    let read_engine = &state_ref.read_engine;
-
-    // Update label text and CSS class
-    match current_engine.as_str() {
-        "ffmpeg" => {
-            app_ref.engine_indicator_label.set_text("FFmpeg");
-            app_ref.engine_indicator_label.remove_css_class("engine-mkvmerge");
-            app_ref.engine_indicator_label.add_css_class("engine-ffmpeg");
-        }
-        "mkvmerge" => {
-            app_ref.engine_indicator_label.set_text("MKVMerge");
-            app_ref.engine_indicator_label.remove_css_class("engine-ffmpeg");
-            app_ref.engine_indicator_label.add_css_class("engine-mkvmerge");
-        }
-        _ => {
-            app_ref.engine_indicator_label.set_text("Unknown");
-        }
-    }
-
-    // 🎯 Comprehensive tooltip with read + processing info
-    let tooltip_text = format!(
-        "File Analysis: {}\nProcessing: {}\n\n{}\n\nClick Settings to change engine",
-        match read_engine.as_str() {
-            "mkvmerge" => "MKVMerge (optimal for MKV)",
-            "ffmpeg" => "FFmpeg (universal support)",
-            _ => "Unknown"
-        },
-        match current_engine.as_str() {
-            "ffmpeg" => "FFmpeg",
-            "mkvmerge" => "MKVMerge",
-            _ => "Unknown"
-        },
-        match current_engine.as_str() {
-            "ffmpeg" => "• Universal format support\n• Advanced audio features\n• All operations supported",
-            "mkvmerge" => "• Optimized for MKV files\n• Better metadata handling\n• Smaller output files",
-            _ => "• Unknown engine capabilities"
-        }
-    );
-
-    app_ref.engine_indicator_label.set_tooltip_text(Some(&tooltip_text));
-
-    println!("🔧 Engine indicator updated: read={}, process={}", read_engine, current_engine);
+    crate::app::file_operations::update_engine_indicator_for_app(&app_instance.borrow());
 }

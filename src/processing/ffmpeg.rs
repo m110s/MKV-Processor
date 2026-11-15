@@ -149,7 +149,8 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
                             println!("🎯 Mapped SRT file (index {}) from input {}", stream.index, input_idx);
                         }
                     }
-                    "attachment" | "cover_art" => {
+                    // attachment-i i chapters idu kroz attachment_and_chapter_args
+                    _ if !stream.is_mappable() => {
                         continue;
                     }
                     _ => {
@@ -490,6 +491,12 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
                 else { "none" });
         }
         
+        // Naziv video trake se briše — isto kao remux/embed i MKVMerge
+        let video_outputs = streams_in_order.iter().filter(|s| s.selected && s.stream_type == "video").count();
+        for v in 0..video_outputs {
+            args.extend([format!("-metadata:s:v:{}", v), "title=".to_string()]);
+        }
+
         // Codec settings
         args.extend(vec!["-c:v".to_string(), "copy".to_string()]);
         
@@ -808,6 +815,15 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
         }
     }
     
+    // Attachment-i i chapters — isto za sve režime; izvorni fajl je posle SRT
+    // ulaza u embed_srt režimu
+    let source_input = if state.operation == "embed_srt" {
+        state.streams.iter().filter(|s| s.stream_type == "srt_external" && s.selected).count()
+    } else {
+        0
+    };
+    args.extend(attachment_and_chapter_args(state, source_input, state.operation != "advanced"));
+
     args.extend(vec![
         "-avoid_negative_ts".to_string(), "make_zero".to_string(),
         output_file.to_string()
@@ -816,4 +832,34 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
     println!("🚀 FFmpeg args prepared: {:?}", args);
     
     Ok(args)
+}
+
+/// Izabrani attachment-i (fontovi) + chapters.
+/// `explicit_metadata`: režim koristi `-map_metadata:s:...` za trake, što gasi
+/// podrazumevano kopiranje metapodataka za SVE stream-ove — tada attachment mora
+/// dobiti svoje (filename/mimetype), inače Matroska muxer odbija fajl.
+fn attachment_and_chapter_args(state: &AppState, input: usize, explicit_metadata: bool) -> Vec<String> {
+    let mut args = Vec::new();
+    let attachments: Vec<&crate::models::Stream> =
+        state.streams.iter().filter(|s| s.stream_type == "attachment").collect();
+    let mut out_t = 0;
+    for (in_t, stream) in attachments.iter().enumerate() {
+        if !stream.selected {
+            continue;
+        }
+        args.extend([format!("-map"), format!("{}:{}", input, stream.index)]);
+        if explicit_metadata {
+            args.extend([format!("-map_metadata:s:t:{}", out_t), format!("{}:s:t:{}", input, in_t)]);
+        }
+        out_t += 1;
+    }
+    if out_t > 0 {
+        args.extend(["-c:t".to_string(), "copy".to_string()]);
+    }
+
+    if let Some(ch) = state.streams.iter().find(|s| s.stream_type == "chapters") {
+        let source = if ch.selected { input.to_string() } else { "-1".to_string() };
+        args.extend(["-map_chapters".to_string(), source]);
+    }
+    args
 }

@@ -281,20 +281,10 @@ pub fn setup_external_audio_delay_handler(app_instance: Rc<RefCell<MkvProcessorA
 // Extract button handler
 pub fn setup_extract_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, extract_button: Button) {
     let app_clone = app_instance.clone();
-    extract_button.connect_clicked(move |button| {
-        println!("📤 Extract button clicked");
-
-        button.set_sensitive(false);
-
+    extract_button.connect_clicked(move |_| {
         if let Ok(mut app_ref) = app_clone.try_borrow_mut() {
             app_ref.start_extraction_process();
         }
-
-        let button_clone = button.clone();
-        glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-            button_clone.set_sensitive(true);
-            glib::ControlFlow::Break
-        });
     });
 }
 
