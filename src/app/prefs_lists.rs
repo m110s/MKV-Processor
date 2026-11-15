@@ -90,6 +90,9 @@ impl SortableList {
     }
 
     fn rebuild(self: &Rc<Self>) {
+        // Zapamti poziciju scroll-a — remove/move ne sme da vrati listu na vrh
+        let saved_scroll = self.scroller.vadjustment().value();
+
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
         }
@@ -99,14 +102,16 @@ impl SortableList {
             self.list.append(&self.make_row(i, id, n));
         }
 
-        if self.scroll_to_end.replace(false) {
-            // Posle layout-a (nova visina još nije izračunata)
-            let scroller = self.scroller.clone();
-            glib::idle_add_local_once(move || {
-                let adj = scroller.vadjustment();
-                adj.set_value(adj.upper() - adj.page_size());
-            });
-        }
+        // Pozicija se postavlja i odmah i posle layout-a (nova visina liste,
+        // pa i granice adjustment-a, poznate su tek tada)
+        let scroll_to_end = self.scroll_to_end.replace(false);
+        let restore = move |adj: &gtk4::Adjustment| {
+            let max = (adj.upper() - adj.page_size()).max(adj.lower());
+            adj.set_value(if scroll_to_end { max } else { saved_scroll.min(max) });
+        };
+        restore(&self.scroller.vadjustment());
+        let scroller = self.scroller.clone();
+        glib::idle_add_local_once(move || restore(&scroller.vadjustment()));
     }
 
     /// Auto-scroll tokom prevlačenja: dok je kursor uz ivicu, timer pomera listu
@@ -181,7 +186,38 @@ impl SortableList {
 
         row.add_suffix(&self.make_menu_button(&row, index, count));
         self.attach_dnd(&row, index);
+        self.scroll_to_keyboard_focus(&row);
         row
+    }
+
+    /// Tab/strelice do reda van vidljivog dela → skroluj da se vidi.
+    /// Samo kad je fokus vidljiv (tastatura) — programski fokus posle klika mišem
+    /// ne sme da pomera listu.
+    fn scroll_to_keyboard_focus(&self, row: &adw::ActionRow) {
+        let focus = gtk4::EventControllerFocus::new();
+        let row_weak = row.downgrade();
+        let list = self.list.clone();
+        let scroller = self.scroller.clone();
+        focus.connect_enter(move |_| {
+            let Some(row) = row_weak.upgrade() else { return };
+            let keyboard = row
+                .root()
+                .and_downcast::<gtk4::Window>()
+                .map(|w| w.gets_focus_visible())
+                .unwrap_or(false);
+            if !keyboard {
+                return;
+            }
+            let Some(top) = row.compute_point(&list, &gtk4::graphene::Point::new(0.0, 0.0)) else { return };
+            let (top, bottom) = (top.y() as f64, top.y() as f64 + row.height() as f64);
+            let adj = scroller.vadjustment();
+            if top < adj.value() {
+                adj.set_value(top);
+            } else if bottom > adj.value() + adj.page_size() {
+                adj.set_value(bottom - adj.page_size());
+            }
+        });
+        row.add_controller(focus);
     }
 
     fn make_menu_button(self: &Rc<Self>, row: &adw::ActionRow, index: usize, count: usize) -> MenuButton {
@@ -503,6 +539,14 @@ pub fn create_sortable_group(
     scroller.add_css_class("card");
     scroller.add_css_class("sortable-scroller");
     scroller.set_overflow(gtk4::Overflow::Hidden);
+    // Bez GTK-ovog automatskog skrolovanja do fokusa (i Viewport i ListBox ga
+    // rade): posle brisanja iz ⋮ menija popover vraća fokus na obrisano dugme,
+    // fokus padne na prvi red i lista bi skočila na vrh. Skrolovanje do reda
+    // fokusiranog TASTATUROM radi `scroll_to_keyboard_focus()` u make_row.
+    if let Some(viewport) = scroller.child().and_downcast::<gtk4::Viewport>() {
+        viewport.set_scroll_to_focus(false);
+    }
+    list.set_adjustment(None::<&gtk4::Adjustment>);
     group.add(&scroller);
 
     let model = Rc::new(SortableList {
