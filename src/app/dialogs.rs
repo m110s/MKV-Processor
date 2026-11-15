@@ -46,7 +46,15 @@ pub fn show_config_dialog(app_instance: App) {
     dialog.set_title("Preferences");
     dialog.set_content_width(650);
 
-    dialog.add(&create_general_page(app_instance.clone()));
+    // Visina kao kad su sve stranice bile napravljene odjednom: najviša stranica
+    // (Streams/Languages) je viša od prozora, pa je dijalog bio visok koliko
+    // prozor dozvoljava. Sa lenjim stranicama pri otvaranju postoji samo General
+    // — zato se visina traži eksplicitno (AdwDialog je sam smanji da stane u prozor).
+    dialog.set_content_height(window.height());
+
+    let general = create_general_page(app_instance.clone());
+    natural_page_layout(&general);
+    dialog.add(&general);
     {
         let app = app_instance.clone();
         add_lazy_page(&dialog, "Processing", "applications-multimedia-symbolic", move |page| {
@@ -101,6 +109,7 @@ fn add_lazy_page(
     build: impl FnOnce(&adw::PreferencesPage) + 'static,
 ) {
     let page = adw::PreferencesPage::builder().title(title).icon_name(icon).build();
+    natural_page_layout(&page);
     dialog.add(&page);
 
     let pending: RefCell<Option<Box<dyn FnOnce(&adw::PreferencesPage)>>> = RefCell::new(Some(Box::new(build)));
@@ -113,6 +122,28 @@ fn add_lazy_page(
             }
         }
     });
+}
+
+/// Sadržaj stranice dobija PRIRODNU visinu i stranica skroluje. Podrazumevano
+/// (`vscroll-policy = minimum`) GTK, kad stranica ne staje, sabija decu na
+/// minimalnu visinu — liste sa scroll-om tada padnu na jedan red.
+fn natural_page_layout(page: &adw::PreferencesPage) {
+    fn find(w: &gtk4::Widget) -> Option<gtk4::Scrollable> {
+        if let Ok(s) = w.clone().dynamic_cast::<gtk4::Scrollable>() {
+            return Some(s);
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            if let Some(s) = find(&c) {
+                return Some(s);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+    if let Some(scrollable) = find(page.upcast_ref()) {
+        scrollable.set_vscroll_policy(gtk4::ScrollablePolicy::Natural);
+    }
 }
 
 fn group(title: &str, description: Option<&str>) -> adw::PreferencesGroup {

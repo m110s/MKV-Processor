@@ -25,6 +25,9 @@ use crate::ui::catalog_combo::CatalogKind;
 /// Maksimalna visina liste pre nego što pređe na scroll (~5.5 redova — vidi se
 /// da ima još). Ograničava i rast Preferences dijaloga.
 const MAX_LIST_HEIGHT: i32 = 300;
+/// Lista nikad ne prikazuje manje od ovoliko redova (ako ih ima)
+const MIN_VISIBLE_ROWS: usize = 3;
+const ROW_HEIGHT_FALLBACK: i32 = 56;
 /// Zona uz gornju/donju ivicu u kojoj prevlačenje skroluje listu
 const AUTOSCROLL_EDGE: f64 = 48.0;
 
@@ -104,6 +107,9 @@ impl SortableList {
             self.list.append(&self.make_row(i, id, n));
         }
 
+        // Minimum 3 reda (ili koliko ih ima) — lista nikad ne pada na jedan red
+        self.update_min_height();
+
         // Pozicija se postavlja i odmah i posle layout-a (nova visina liste,
         // pa i granice adjustment-a, poznate su tek tada)
         let scroll_to_end = self.scroll_to_end.replace(false);
@@ -114,6 +120,23 @@ impl SortableList {
         restore(&self.scroller.vadjustment());
         let scroller = self.scroller.clone();
         glib::idle_add_local_once(move || restore(&scroller.vadjustment()));
+    }
+
+    fn update_min_height(&self) {
+        let mut height = 0;
+        let mut row = self.list.first_child();
+        let mut shown = 0;
+        while let Some(r) = row {
+            if shown == MIN_VISIBLE_ROWS {
+                break;
+            }
+            let (_, natural, _, _) = r.measure(Orientation::Vertical, -1);
+            height += if natural > 0 { natural } else { ROW_HEIGHT_FALLBACK };
+            shown += 1;
+            row = r.next_sibling();
+        }
+        // Prazna lista: placeholder određuje visinu
+        self.scroller.set_min_content_height(if shown == 0 { -1 } else { height.min(MAX_LIST_HEIGHT) });
     }
 
     /// Auto-scroll tokom prevlačenja: dok je kursor uz ivicu, timer pomera listu
