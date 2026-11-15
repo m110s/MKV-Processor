@@ -3,6 +3,7 @@ use libadwaita::prelude::*;
 
 mod app;
 mod catalog;
+mod catalog_iso639_3;
 mod models;
 mod processing;
 mod queue_qc;

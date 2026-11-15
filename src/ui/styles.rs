@@ -319,131 +319,26 @@ pub fn setup_css() {
              background-color: alpha(@accent_color, 0.1);
          }
 
-         /* Twin Panel Settings Styles */
-         .available-panel-header {
-             color: currentColor;
-             opacity: 0.8;
-             font-weight: 600;
-         }
-
-         .active-panel-header {
-             color: @accent_color;
+         /* Preferences: liste sa redosledom (src/app/prefs_lists.rs) */
+         .default-badge {
+             font-size: 0.8em;
              font-weight: 700;
-         }
-
-         /* Fiksni wrapper sa okvirom */
-         .available-panel-list {
-             border: 2px solid alpha(currentColor, 0.25);
-             border-radius: 12px;
-             background-color: alpha(currentColor, 0.02);
-             transition: all 0.2s ease;
-         }
-
-         .active-panel-list {
-             border: 2px solid @accent_color;
-             border-radius: 12px;
-             background-color: alpha(@accent_color, 0.05);
-             box-shadow: 0 0 0 1px alpha(@accent_color, 0.1);
-             transition: all 0.2s ease;
-         }
-
-         /* Button stilovi */
-         .twin-panel-button {
-             border: 1.5px solid alpha(currentColor, 0.3);
-             background: alpha(currentColor, 0.02);
-             color: currentColor;
-             transition: all 0.25s ease;
-             margin: 2px;
-         }
-
-         .twin-panel-button:hover {
-             background: alpha(@accent_color, 0.12);
-             border-color: @accent_color;
              color: @accent_color;
-             box-shadow: 0 2px 6px alpha(@accent_color, 0.2);
+             background-color: alpha(@accent_bg_color, 0.15);
+             border-radius: 999px;
+             padding: 2px 8px;
          }
 
-         /* Hover efekti za wrapper-e */
-         .available-panel-list:hover {
-             border-color: alpha(currentColor, 0.4);
-             background-color: alpha(currentColor, 0.04);
+         .sortable-list row.drag-source-row {
+             opacity: 0.4;
          }
 
-         .active-panel-list:hover {
-             border-color: @accent_color;
-             background-color: alpha(@accent_color, 0.08);
-             box-shadow: 0 0 0 2px alpha(@accent_color, 0.15);
+         .sortable-list row.drop-before {
+             box-shadow: inset 0 2px 0 0 @accent_color;
          }
 
-         /* Lista unutar wrapper-a */
-         .twin-panel-wrapper > scrolledwindow > listbox {
-             background: transparent;
-             border: none;
-         }
-
-         /* Twin panel row efekti */
-         .twin-panel-wrapper row {
-             transition: all 0.2s ease;
-             border-radius: 6px;
-             margin: 1px 4px;
-         }
-
-         .twin-panel-wrapper row:hover {
-             background-color: alpha(@accent_color, 0.08);
-         }
-
-         .twin-panel-wrapper row.row-selected {
-             background-color: alpha(@accent_color, 0.15);
-             box-shadow: 2px 0 0 @accent_color;
-         }
-
-         .twin-panel-wrapper row.row-selected:hover {
-             background-color: alpha(@accent_color, 0.18);
-         }
-
-         .twin-panel-wrapper row.row-active {
-             transition: background-color 0.1s ease;
-         }
-
-         /* Settings Drag & Drop stilovi */
-         .dragging-row {
-             opacity: 0.5;
-             background-color: alpha(@accent_color, 0.2);
-             border: 2px dashed @accent_color;
-             border-radius: 8px;
-             transition: all 0.2s ease;
-             box-shadow: 0 4px 12px alpha(@accent_color, 0.3);
-         }
-
-         .drop-target-active {
-             background-color: alpha(@accent_color, 0.15);
-             border-top: 3px solid @accent_color;
-             border-radius: 6px;
-             transition: all 0.15s ease;
-             box-shadow: 0 -2px 8px alpha(@accent_color, 0.2);
-         }
-
-         .end-drop-target {
-             opacity: 0.6;
-             border: 2px dashed alpha(@accent_color, 0.4);
-             border-radius: 8px;
-             background-color: alpha(@accent_color, 0.02);
-             transition: all 0.2s ease;
-         }
-
-         .end-drop-active {
-             opacity: 1;
-             border-color: @accent_color;
-             background-color: alpha(@accent_color, 0.1);
-         }
-
-         .scroll-drop-active {
-             background-color: alpha(@accent_color, 0.08);
-             border: 2px solid @accent_color;
-         }
-
-         .end-padding {
-             opacity: 0.3;
+         .sortable-list row.drop-after {
+             box-shadow: inset 0 -2px 0 0 @accent_color;
          }
 
          /* ComboRow - centered layout with inset padding */

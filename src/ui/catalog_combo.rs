@@ -50,6 +50,27 @@ impl CatalogKind {
         }
     }
 
+    /// Naslov reda u Preferences listi ("Serbian (Latin)" / "Windows-1250 (Central European)")
+    pub fn row_title(self, id: &str) -> String {
+        match self {
+            CatalogKind::Language => catalog::language_name(id),
+            CatalogKind::SubtitleEncoding => catalog::encoding_label(id),
+        }
+    }
+
+    /// Tekst po kome se pretražuje u "Add" stranici (naziv, ID, alternativni kodovi)
+    pub fn search_haystack(self, id: &str) -> String {
+        let extra = match self {
+            CatalogKind::Language => catalog::find_language(id)
+                .map(|l| l.iso639_2.to_string())
+                .unwrap_or_default(),
+            CatalogKind::SubtitleEncoding => catalog::find_encoding(id)
+                .map(|e| e.aliases.join(" "))
+                .unwrap_or_default(),
+        };
+        format!("{} {} {}", self.row_title(id), id, extra).to_lowercase()
+    }
+
     pub fn label(self, id: &str) -> String {
         match self {
             CatalogKind::Language => catalog::language_label(id),

@@ -67,6 +67,18 @@ pub fn find_language(code: &str) -> Option<&'static Language> {
     None
 }
 
+/// Naziv jezika iz punog ISO 639-3 spiska (~8000 kodova) — za proizvoljne tagove
+/// koji nisu u glavnom katalogu ("yue" → "Yue Chinese", "hbs" → "Serbo-Croatian")
+fn iso639_3_name(code: &str) -> Option<&'static str> {
+    let code = code.to_ascii_lowercase();
+    if code.len() != 3 {
+        return None;
+    }
+    crate::catalog_iso639_3::ISO639_3
+        .lines()
+        .find_map(|line| line.split_once('|').filter(|(c, _)| *c == code).map(|(_, n)| n))
+}
+
 /// Primarni jezički podtag ("sr-Latn" → "sr")
 fn primary_subtag(tag: &str) -> &str {
     tag.split('-').next().unwrap_or(tag)
@@ -79,6 +91,9 @@ pub fn language_name(code: &str) -> String {
     }
     if let Some(l) = find_language(primary_subtag(code)) {
         return format!("{} ({})", l.name, code);
+    }
+    if let Some(name) = iso639_3_name(primary_subtag(code)) {
+        return if code.contains('-') { format!("{} ({})", name, code) } else { name.to_string() };
     }
     code.to_string()
 }
@@ -107,6 +122,53 @@ pub fn legacy_code(tag: &str) -> String {
 /// Normalizuj bilo koji kod u kanonski BCP 47 tag iz kataloga (ako postoji).
 pub fn normalize_language(code: &str) -> Option<String> {
     find_language(code).map(|l| l.tag.to_string())
+}
+
+/// Proveri i kanonizuj korisnički unet BCP 47 tag ("SR-latn-rs" → "sr-Latn-RS").
+/// Primarni podtag mora biti poznat jezik (ISO 639-1/2) ili 3 slova (ISO 639-3).
+/// Podržano: jezik[-script][-region][-varijante] — dovoljno za Matroska upotrebu.
+pub fn canonicalize_tag(input: &str) -> Option<String> {
+    let input = input.trim();
+    let mut parts = input.split('-');
+    let primary = parts.next()?;
+    if !(2..=3).contains(&primary.len()) || !primary.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let primary = primary.to_ascii_lowercase();
+    // 2 slova moraju biti poznati ISO 639-1; 3 slova moraju postojati u ISO 639-2/3
+    let primary = if primary.len() == 2 {
+        find_language(&primary)?.tag.to_string()
+    } else if let Some(l) = find_language(&primary).filter(|l| !l.tag.contains('-')) {
+        // T → B kodovi i 639-2 se svode na 639-1 kad postoji ("deu" → "de")
+        l.tag.to_string()
+    } else {
+        iso639_3_name(&primary)?;
+        primary
+    };
+
+    let mut out = vec![primary];
+    for (i, sub) in parts.enumerate() {
+        if sub.is_empty() || sub.len() > 8 || !sub.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        let canon = match sub.len() {
+            // script: Latn, Cyrl, Hans (samo odmah posle jezika)
+            4 if i == 0 && sub.chars().all(|c| c.is_ascii_alphabetic()) => {
+                let mut c = sub.to_ascii_lowercase();
+                c[..1].make_ascii_uppercase();
+                c
+            }
+            // region: RS, BR ili UN M.49 kod (419)
+            2 if sub.chars().all(|c| c.is_ascii_alphabetic()) => sub.to_ascii_uppercase(),
+            3 if sub.chars().all(|c| c.is_ascii_digit()) => sub.to_string(),
+            // varijante: 5–8 znakova, ili 4 koja počinju cifrom
+            5..=8 => sub.to_ascii_lowercase(),
+            4 if sub.starts_with(|c: char| c.is_ascii_digit()) => sub.to_ascii_lowercase(),
+            _ => return None,
+        };
+        out.push(canon);
+    }
+    Some(out.join("-"))
 }
 
 // ── Encodings ───────────────────────────────────────────────────────────────
@@ -185,6 +247,23 @@ mod tests {
         assert_eq!(legacy_code("de"), "ger");
         assert_eq!(legacy_code("cnr"), "cnr");
         assert_eq!(legacy_code("zz"), "und");
+    }
+
+    #[test]
+    fn custom_tags() {
+        assert_eq!(canonicalize_tag("SR-latn-rs").as_deref(), Some("sr-Latn-RS"));
+        assert_eq!(canonicalize_tag("es-419").as_deref(), Some("es-419"));
+        assert_eq!(canonicalize_tag("deu-CH").as_deref(), Some("de-CH"));
+        assert_eq!(canonicalize_tag("cnr").as_deref(), Some("cnr"));
+        assert_eq!(canonicalize_tag("de-1996").as_deref(), Some("de-1996"));
+        assert_eq!(canonicalize_tag("xx"), None); // nepoznat ISO 639-1
+        assert_eq!(canonicalize_tag("xyz"), None); // nepostojeći ISO 639-3
+        assert_eq!(canonicalize_tag("hbs").as_deref(), Some("hbs"));
+        assert_eq!(language_name("hbs"), "Serbo-Croatian");
+        assert_eq!(language_name("hbs-Latn"), "Serbo-Croatian (hbs-Latn)");
+        assert_eq!(canonicalize_tag("sr_Latn"), None);
+        assert_eq!(canonicalize_tag("sr-"), None);
+        assert_eq!(canonicalize_tag("serbian"), None);
     }
 
     #[test]

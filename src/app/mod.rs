@@ -5,6 +5,7 @@ pub mod file_operations;
 pub mod processing_control;
 pub mod config;
 pub mod dialogs;
+pub mod prefs_lists;
 pub mod handlers;
 
 pub use application::MkvProcessorApp;
