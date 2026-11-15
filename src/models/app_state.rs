@@ -42,10 +42,42 @@ pub struct AppState {
     pub external_audio_format: String,
     pub external_audio_delay: i32,
 
+    pub options: ProcessingOptions,
+
     #[allow(dead_code)]
     pub extract_mode: bool,
     pub clipboard_file_path: Option<String>,
     pub clipboard_operation: ClipboardOperation,
+}
+
+/// Podešavanja koja utiču na komandu obrade. Osvežavaju se iz Preferences pri
+/// svakom pokretanju posla (`start_job`), pa i queue koristi trenutna podešavanja.
+#[derive(Debug, Clone)]
+pub struct ProcessingOptions {
+    pub output_name_pattern: String,
+    pub clear_video_track_name: bool,
+    pub fallback_default_audio: bool,
+}
+
+impl Default for ProcessingOptions {
+    fn default() -> Self {
+        Self {
+            output_name_pattern: crate::settings::DEFAULT_OUTPUT_NAME_PATTERN.to_string(),
+            clear_video_track_name: true,
+            fallback_default_audio: true,
+        }
+    }
+}
+
+impl ProcessingOptions {
+    pub fn from_settings() -> Self {
+        let s = crate::settings::get();
+        Self {
+            output_name_pattern: s.output_name_pattern,
+            clear_video_track_name: s.clear_video_track_name,
+            fallback_default_audio: s.fallback_default_audio,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,17 +119,18 @@ impl Default for AppState {
             srt_encoding: cfg.default_subtitle_encoding(),
             srt_language_title: crate::catalog::language_name(&srt_language),
             srt_language,
-            srt_default: true,
-            srt_forced: true,
+            srt_default: cfg.srt_default,
+            srt_forced: cfg.srt_forced,
             external_audio_language_title: crate::catalog::language_name(&audio_language),
             external_audio_language: audio_language,
-            external_audio_default: true,
+            external_audio_default: cfg.external_audio_default,
             external_audio_forced: false,
             external_audio_volume: 1.0,
             external_audio_quality: "copy".to_string(),
             external_audio_format: "copy".to_string(),
             external_audio_delay: 0,
 
+            options: ProcessingOptions::from_settings(),
             extract_mode: false,
             clipboard_file_path: None,
             clipboard_operation: ClipboardOperation::None,

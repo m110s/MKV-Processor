@@ -48,7 +48,9 @@ impl MkvProcessorApp {
     }
 
     pub fn start_job(&mut self, kind: JobKind, on_finished: Option<JobFinishedCallback>) {
-        let state = self.state.borrow().clone();
+        let mut state = self.state.borrow().clone();
+        // Uvek trenutna podešavanja (i za queue snapshot-ove napravljene ranije)
+        state.options = crate::models::app_state::ProcessingOptions::from_settings();
         let engine_name = match kind {
             JobKind::Process => format!("{} processing", state.get_engine_display_name()),
             JobKind::Extract => "Extracting".to_string(),

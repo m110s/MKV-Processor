@@ -41,8 +41,8 @@ impl SortableList {
     fn texts(&self) -> (&'static str, &'static str, &'static str) {
         // (naslov Add stranice, placeholder pretrage, imenica za tooltip)
         match self.kind {
-            CatalogKind::Language => ("Add Language", "Search languages or type a BCP 47 tag", "language"),
             CatalogKind::SubtitleEncoding => ("Add Encoding", "Search encodings", "encoding"),
+            _ => ("Add Language", "Search languages or type a BCP 47 tag", "language"),
         }
     }
 
@@ -74,7 +74,9 @@ impl SortableList {
 
     fn remove_item(self: &Rc<Self>, index: usize) {
         self.mutate(|ids| {
-            if ids.len() > 1 && index < ids.len() {
+            // Liste sa redosledom moraju imati bar jednu stavku (podrazumevanu)
+            let min = if self.kind.ordered() { 1 } else { 0 };
+            if ids.len() > min && index < ids.len() {
                 ids.remove(index);
             }
         });
@@ -170,6 +172,25 @@ impl SortableList {
             .subtitle(id)
             .use_markup(false)
             .build();
+
+        // Lista bez redosleda: samo dugme za uklanjanje
+        if !self.kind.ordered() {
+            let remove = Button::builder()
+                .icon_name("user-trash-symbolic")
+                .tooltip_text("Remove")
+                .valign(Align::Center)
+                .css_classes(["flat"])
+                .build();
+            let weak = Rc::downgrade(self);
+            remove.connect_clicked(move |_| {
+                if let Some(me) = weak.upgrade() {
+                    me.remove_item(index);
+                }
+            });
+            row.add_suffix(&remove);
+            self.scroll_to_keyboard_focus(&row);
+            return row;
+        }
 
         let handle = Image::from_icon_name("list-drag-handle-symbolic");
         handle.add_css_class("dim-label");
@@ -430,9 +451,10 @@ impl SortableList {
         let empty = adw::StatusPage::builder()
             .icon_name("edit-find-symbolic")
             .title("No Results")
-            .description(match kind {
-                CatalogKind::Language => "Try a different name, or type a BCP 47 tag such as sr-Latn",
-                CatalogKind::SubtitleEncoding => "Try a different name",
+            .description(if kind.is_language() {
+                "Try a different name, or type a BCP 47 tag such as sr-Latn"
+            } else {
+                "Try a different name"
             })
             .vexpand(true)
             .build();
@@ -460,11 +482,12 @@ impl SortableList {
                 }
 
                 // Proizvoljan tag: validan BCP 47, nije u katalogu i nije već aktivan
-                let custom = match kind {
-                    CatalogKind::Language => catalog::canonicalize_tag(e.text().trim())
+                let custom = if kind.is_language() {
+                    catalog::canonicalize_tag(e.text().trim())
                         .filter(|t| catalog::find_language(t).is_none())
-                        .filter(|t| !active.iter().any(|a| a.eq_ignore_ascii_case(t))),
-                    CatalogKind::SubtitleEncoding => None,
+                        .filter(|t| !active.iter().any(|a| a.eq_ignore_ascii_case(t)))
+                } else {
+                    None
                 };
                 match &custom {
                     Some(tag) => {
@@ -527,6 +550,13 @@ pub fn create_sortable_group(
     list.set_selection_mode(SelectionMode::None);
     list.add_css_class("boxed-list");
     list.add_css_class("sortable-list");
+    if !kind.ordered() {
+        let empty = Label::new(Some("None — no tracks are selected by language"));
+        empty.add_css_class("dim-label");
+        empty.set_margin_top(14);
+        empty.set_margin_bottom(14);
+        list.set_placeholder(Some(&empty));
+    }
 
     // Kartica = scroller (zaobljen, sa senkom); lista unutra skroluje kad
     // pređe MAX_LIST_HEIGHT. Kratka lista zauzima samo koliko joj treba.
@@ -556,7 +586,9 @@ pub fn create_sortable_group(
         ids: RefCell::new(kind.configured_ids()),
         scroll_to_end: Cell::new(false),
     });
-    model.attach_autoscroll();
+    if kind.ordered() {
+        model.attach_autoscroll();
+    }
     model.rebuild();
 
     let (_, _, noun) = model.texts();

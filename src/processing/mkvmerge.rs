@@ -117,7 +117,8 @@ pub(crate) fn build_with_identity(
         .collect();
     let has_user_default_audio = selected_audio.iter().any(|s| s.user_default);
     let first_audio_index = selected_audio.first().map(|s| s.index);
-    let audio_default = |s: &Stream| s.user_default || (!has_user_default_audio && Some(s.index) == first_audio_index);
+    let fallback = state.options.fallback_default_audio && !has_user_default_audio;
+    let audio_default = |s: &Stream| s.user_default || (fallback && Some(s.index) == first_audio_index);
 
     // ── Ulaz 0: izvorni fajl ──────────────────────────────────────────────
     let mut video_ids = Vec::new();
@@ -137,7 +138,9 @@ pub(crate) fn build_with_identity(
                 let id = track_id(state, stream, identity)?;
                 video_ids.push(id);
                 // Naziv video trake se briše — isto kao FFmpeg (`title=`)
-                flags.extend(["--track-name".into(), format!("{}:", id)]);
+                if state.options.clear_video_track_name {
+                    flags.extend(["--track-name".into(), format!("{}:", id)]);
+                }
                 track_order.push((0, id));
             }
             "audio" => {
@@ -262,6 +265,7 @@ mod tests {
     #[test]
     fn mp4_ids_are_mapped_by_type_ordinal() {
         let mut st = AppState::default();
+        st.options = Default::default();
         st.streams = vec![
             stream(0, "video", true),
             stream(1, "audio", true),
@@ -283,6 +287,7 @@ mod tests {
     #[test]
     fn advanced_external_audio_srt_and_chapters() {
         let mut st = AppState::default();
+        st.options = Default::default();
         let mut sub = stream(2, "subtitle", true);
         sub.user_default = true;
         st.streams = vec![stream(0, "video", true), stream(1, "audio", true), sub, stream(3, "attachment", true)];
@@ -318,6 +323,7 @@ mod tests {
     #[test]
     fn mkvmerge_refuses_audio_conversion() {
         let mut st = AppState::default();
+        st.options = Default::default();
         st.streams = vec![stream(0, "video", true)];
         st.initialize_display_order();
         st.operation = "advanced".into();
@@ -330,6 +336,7 @@ mod tests {
     #[test]
     fn missing_track_gives_clear_error() {
         let mut st = AppState::default();
+        st.options = Default::default();
         st.streams = vec![stream(0, "video", true), stream(1, "audio", true)];
         st.initialize_display_order();
         let id = MkvIdentity { video: vec![0], ..Default::default() };

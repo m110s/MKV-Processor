@@ -19,6 +19,7 @@ use std::sync::{Mutex, OnceLock};
 use crate::catalog;
 
 const SETTINGS_VERSION: u32 = 1;
+pub const DEFAULT_OUTPUT_NAME_PATTERN: &str = "{name}_({n})";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -36,6 +37,26 @@ pub struct Settings {
     // Output
     pub output_location_mode: String, // "same_as_source" | "custom"
     pub custom_output_path: Option<String>,
+    /// Ime izlaznog fajla bez ".mkv": {name} = ime izvora, {n} = redni broj
+    pub output_name_pattern: String,
+
+    // Trake u izlazu
+    pub clear_video_track_name: bool,
+    /// Prva audio traka postaje default kad korisnik nijednu nije označio
+    pub fallback_default_audio: bool,
+
+    // Eksterni stream-ovi — flagovi za NOVE stream-ove
+    pub srt_default: bool,
+    pub srt_forced: bool,
+    /// Dodavanje SRT-a skida default/forced sa postojećih titlova
+    pub srt_clear_existing_flags: bool,
+    pub external_audio_default: bool,
+
+    // Auto-selekcija traka pri učitavanju fajla
+    pub auto_select_default_audio: bool,
+    pub auto_select_skip_commentary: bool,
+    pub auto_select_audio_languages: Vec<String>,    // BCP 47
+    pub auto_select_subtitle_languages: Vec<String>, // BCP 47
 
     // Files tab / Rename panel
     pub file_browser_initial_path: Option<String>,
@@ -64,6 +85,17 @@ impl Default for Settings {
             processing_engine: "ffmpeg".to_string(),
             output_location_mode: "same_as_source".to_string(),
             custom_output_path: None,
+            output_name_pattern: DEFAULT_OUTPUT_NAME_PATTERN.to_string(),
+            clear_video_track_name: true,
+            fallback_default_audio: true,
+            srt_default: true,
+            srt_forced: true,
+            srt_clear_existing_flags: true,
+            external_audio_default: true,
+            auto_select_default_audio: true,
+            auto_select_skip_commentary: true,
+            auto_select_audio_languages: to_vec(&["en"]),
+            auto_select_subtitle_languages: to_vec(&["sr", "hr", "en"]),
             file_browser_initial_path: None,
             rename_folder_mode: "sidebar".to_string(),
             rename_custom_folder: None,
@@ -92,6 +124,20 @@ impl Settings {
             *list = out;
         };
         fix_langs(&mut self.languages, catalog::DEFAULT_LANGUAGES);
+
+        // Auto-select liste smeju biti prazne (= ne biraj po jeziku)
+        for list in [&mut self.auto_select_audio_languages, &mut self.auto_select_subtitle_languages] {
+            let mut out: Vec<String> = Vec::new();
+            for code in list.iter() {
+                let tag = catalog::normalize_language(code).unwrap_or_else(|| code.trim().to_string());
+                if !tag.is_empty() && !out.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                    out.push(tag);
+                }
+            }
+            *list = out;
+        }
+
+        self.output_name_pattern = sanitize_name_pattern(&self.output_name_pattern);
 
         let mut encs: Vec<String> = Vec::new();
         for e in &self.subtitle_encodings {
@@ -127,6 +173,21 @@ impl Settings {
 
     pub fn default_subtitle_encoding(&self) -> String {
         self.subtitle_encodings.first().cloned().unwrap_or_else(|| "utf-8".to_string())
+    }
+}
+
+/// Šablon imena: bez separatora putanje i bez ".mkv" na kraju; prazno → default
+pub fn sanitize_name_pattern(pattern: &str) -> String {
+    let mut p: String = pattern.chars().filter(|c| !matches!(c, '/' | '\\' | '\0')).collect();
+    p = p.trim().to_string();
+    if p.to_ascii_lowercase().ends_with(".mkv") {
+        p.truncate(p.len() - 4);
+        p = p.trim_end().to_string();
+    }
+    if p.is_empty() {
+        DEFAULT_OUTPUT_NAME_PATTERN.to_string()
+    } else {
+        p
     }
 }
 
@@ -319,6 +380,13 @@ mod tests {
         s.sanitize();
         assert_eq!(s.languages, vec!["sr", "en"]);
         assert_eq!(s.subtitle_encodings, vec!["cp1250"]);
+    }
+
+    #[test]
+    fn name_pattern_sanitizing() {
+        assert_eq!(sanitize_name_pattern("  {name} [remux].MKV "), "{name} [remux]");
+        assert_eq!(sanitize_name_pattern("../{name}"), "..{name}");
+        assert_eq!(sanitize_name_pattern("   "), DEFAULT_OUTPUT_NAME_PATTERN);
     }
 
     #[test]

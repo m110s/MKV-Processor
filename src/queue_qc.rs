@@ -287,16 +287,12 @@ fn pretty_show(s: &str) -> String {
         .join(" ")
 }
 
-// ── Settings persistence (settings.json → queue_qc) ──────────────────────
+// ── Settings (settings.json → queue_qc; menja se u Preferences › General) ──
 
 pub fn load_settings() -> QcSettings {
     crate::settings::get().queue_qc
 }
 
-pub fn save_settings(s: &QcSettings) {
-    let s = *s;
-    crate::settings::update(|cfg| cfg.queue_qc = s);
-}
 
 // ── Summary text (Pango markup for AlertDialog body) ─────────────────────
 //

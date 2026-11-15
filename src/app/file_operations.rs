@@ -228,7 +228,8 @@ impl MkvProcessorApp {
         self.srt_file_label.set_tooltip_text(Some(&filename));
 
         // EXTERNAL SRT AUTO-CLEAR: Skini default+forced sa SVIH subtitle-ova
-        {
+        // (Preferences › Streams › External Subtitles)
+        if crate::settings::get().srt_clear_existing_flags {
             let mut state_ref = self.state.borrow_mut();
             let mut cleared_count = 0;
 

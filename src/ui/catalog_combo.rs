@@ -20,6 +20,9 @@ pub enum CatalogKind {
     /// Jedna lista za titlove i audio
     Language,
     SubtitleEncoding,
+    /// Auto-selekcija pri učitavanju (Preferences › Streams) — bez redosleda
+    AutoSelectAudio,
+    AutoSelectSubtitle,
 }
 
 impl CatalogKind {
@@ -28,6 +31,8 @@ impl CatalogKind {
         match self {
             CatalogKind::Language => ConfigManager::load_languages(),
             CatalogKind::SubtitleEncoding => ConfigManager::load_subtitle_encodings(),
+            CatalogKind::AutoSelectAudio => crate::settings::get().auto_select_audio_languages,
+            CatalogKind::AutoSelectSubtitle => crate::settings::get().auto_select_subtitle_languages,
         }
     }
 
@@ -35,13 +40,21 @@ impl CatalogKind {
         match self {
             CatalogKind::Language => ConfigManager::save_languages(ids),
             CatalogKind::SubtitleEncoding => ConfigManager::save_subtitle_encodings(ids),
+            CatalogKind::AutoSelectAudio => {
+                let ids = ids.to_vec();
+                crate::settings::update(|s| s.auto_select_audio_languages = ids);
+            }
+            CatalogKind::AutoSelectSubtitle => {
+                let ids = ids.to_vec();
+                crate::settings::update(|s| s.auto_select_subtitle_languages = ids);
+            }
         }
     }
 
     /// Svi ID-jevi iz kataloga
     pub fn all_ids(self) -> Vec<String> {
         match self {
-            CatalogKind::Language => {
+            CatalogKind::Language | CatalogKind::AutoSelectAudio | CatalogKind::AutoSelectSubtitle => {
                 catalog::LANGUAGES.iter().map(|l| l.tag.to_string()).collect()
             }
             CatalogKind::SubtitleEncoding => {
@@ -50,22 +63,32 @@ impl CatalogKind {
         }
     }
 
+    /// Redosled je bitan (meni + prva stavka = podrazumevana)
+    pub fn ordered(self) -> bool {
+        matches!(self, CatalogKind::Language | CatalogKind::SubtitleEncoding)
+    }
+
+    /// Jezička lista (Add stranica prihvata i proizvoljan BCP 47 tag)
+    pub fn is_language(self) -> bool {
+        !matches!(self, CatalogKind::SubtitleEncoding)
+    }
+
     /// Naslov reda u Preferences listi ("Serbian (Latin)" / "Windows-1250 (Central European)")
     pub fn row_title(self, id: &str) -> String {
         match self {
-            CatalogKind::Language => catalog::language_name(id),
             CatalogKind::SubtitleEncoding => catalog::encoding_label(id),
+            _ => catalog::language_name(id),
         }
     }
 
     /// Tekst po kome se pretražuje u "Add" stranici (naziv, ID, alternativni kodovi)
     pub fn search_haystack(self, id: &str) -> String {
         let extra = match self {
-            CatalogKind::Language => catalog::find_language(id)
-                .map(|l| l.iso639_2.to_string())
-                .unwrap_or_default(),
             CatalogKind::SubtitleEncoding => catalog::find_encoding(id)
                 .map(|e| e.aliases.join(" "))
+                .unwrap_or_default(),
+            _ => catalog::find_language(id)
+                .map(|l| l.iso639_2.to_string())
                 .unwrap_or_default(),
         };
         format!("{} {} {}", self.row_title(id), id, extra).to_lowercase()
@@ -73,8 +96,8 @@ impl CatalogKind {
 
     pub fn label(self, id: &str) -> String {
         match self {
-            CatalogKind::Language => catalog::language_label(id),
             CatalogKind::SubtitleEncoding => catalog::encoding_label(id),
+            _ => catalog::language_label(id),
         }
     }
 }

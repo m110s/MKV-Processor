@@ -207,7 +207,7 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
             let mut final_default = *is_default;
             
             // FALLBACK: If no user set default, make first audio default
-            if !has_user_default_audio && idx == 0 {
+            if state.options.fallback_default_audio && !has_user_default_audio && idx == 0 {
                 final_default = true;
                 println!("🎵 FALLBACK: Setting first audio as default (no user preference)");
             }
@@ -266,9 +266,11 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
                         let input_video_index = video_index_map[&stream.index];
                         args.push(format!("-map_metadata:s:v:{}", output_video_index));
                         args.push(format!("{}:s:v:{}", video_input_idx, input_video_index));
-                        // Remove title metadata for videos
-                        args.push(format!("-metadata:s:v:{}", output_video_index));
-                        args.push("title=".to_string());
+                        // Remove title metadata for videos (Preferences › Processing)
+                        if state.options.clear_video_track_name {
+                            args.push(format!("-metadata:s:v:{}", output_video_index));
+                            args.push("title=".to_string());
+                        }
                         
                         println!("🎥 Video metadata: output v:{} ← input v:{} (global:{})", 
                                 output_video_index, input_video_index, stream.index);
@@ -444,7 +446,7 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
             let mut final_default = *is_default;
             
             // FALLBACK: If no user set default, make first audio default
-            if !has_user_default_audio && idx == 0 {
+            if state.options.fallback_default_audio && !has_user_default_audio && idx == 0 {
                 final_default = true;
                 println!("🎵 FALLBACK: Setting first audio as default (no user preference)");
             }
@@ -493,7 +495,7 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
         
         // Naziv video trake se briše — isto kao remux/embed i MKVMerge
         let video_outputs = streams_in_order.iter().filter(|s| s.selected && s.stream_type == "video").count();
-        for v in 0..video_outputs {
+        for v in (0..video_outputs).filter(|_| state.options.clear_video_track_name) {
             args.extend([format!("-metadata:s:v:{}", v), "title=".to_string()]);
         }
 
@@ -686,7 +688,7 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
             let mut final_default = *is_default;
             
             // FALLBACK: If no user set default, make first audio default
-            if !has_user_default_audio && idx == 0 {
+            if state.options.fallback_default_audio && !has_user_default_audio && idx == 0 {
                 final_default = true;
                 println!("🎵 FALLBACK: Setting first audio as default (no user preference)");
             }
@@ -774,9 +776,11 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
                         let input_video_index = video_index_map[&stream.index];
                         args.push(format!("-map_metadata:s:v:{}", output_video_index));
                         args.push(format!("0:s:v:{}", input_video_index));
-                        // Remove title metadata for videos (optional - možeš ostaviti)
-                        args.push(format!("-metadata:s:v:{}", output_video_index));
-                        args.push("title=".to_string());
+                        // Remove title metadata for videos (Preferences › Processing)
+                        if state.options.clear_video_track_name {
+                            args.push(format!("-metadata:s:v:{}", output_video_index));
+                            args.push("title=".to_string());
+                        }
                         
                         println!("🎥 Video metadata: output v:{} ← input v:{} (global:{})", 
                                 output_video_index, input_video_index, stream.index);

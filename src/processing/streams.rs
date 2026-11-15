@@ -263,66 +263,71 @@ pub fn parse_streams_with_duration(output: &str) -> Result<(Vec<Stream>, Option<
     Ok((streams, duration))
 }
 
-// 🎯 MOVED TO file_operations.rs: Auto-selection functions moved to share between FFmpeg and MKVMerge
-// Use external auto-selection functions from file_operations.rs
-
-/// Helper function to call auto-selection from file_operations.rs
-pub fn should_auto_select_stream(
-    stream_type: &str,
-    language: &str,
-    title: &str,
-    is_default: bool
-) -> bool {
-    // This function will be imported from file_operations.rs
-    // For now, provide fallback logic
+/// Da li traku treba automatski izabrati pri učitavanju fajla.
+/// Pravila su u Preferences › Streams (settings: auto_select_*).
+pub fn should_auto_select_stream(stream_type: &str, language: &str, title: &str, is_default: bool) -> bool {
+    let cfg = crate::settings::get();
+    let commentary = cfg.auto_select_skip_commentary && is_commentary_title(title);
     match stream_type {
         "video" => true,
         // Fontovi i sl. — potrebni ASS titlovima, podrazumevano se zadržavaju
         "attachment" => true,
         "audio" => {
-            if is_default {
-                true
-            } else if is_english_language(language) && !is_commentary_title(title) {
-                println!("🇬🇧 Auto-selecting English audio: {} ({})", language, title);
-                true
-            } else {
-                false
-            }
+            (cfg.auto_select_default_audio && is_default)
+                || (!commentary && language_matches(language, &cfg.auto_select_audio_languages))
         }
-        "subtitle" => {
-            if is_serbian_or_croatian_language(language) {
-                println!("🇷🇸🇭🇷 Auto-selecting subtitle: {} ({})", language, title);
-                true
-            } else if is_english_language(language) && !is_commentary_title(title) {
-                println!("🇬🇧 Auto-selecting English subtitle: {} ({})", language, title);
-                true
-            } else {
-                false
-            }
-        }
-        _ => is_default
+        "subtitle" => !commentary && language_matches(language, &cfg.auto_select_subtitle_languages),
+        _ => is_default,
     }
 }
 
-/// Proverava da li je language srpski ili hrvatski
-fn is_serbian_or_croatian_language(language: &str) -> bool {
-    let lang_lower = language.to_lowercase();
-    matches!(lang_lower.as_str(),
-        "srp" | "ser" | "sr" | "serbian" |
-        "hrv" | "cro" | "hr" | "croatian"
-    )
-}
-
-/// Proverava da li je language engleski
-fn is_english_language(language: &str) -> bool {
-    let lang_lower = language.to_lowercase();
-    matches!(lang_lower.as_str(),
-        "eng" | "en" | "english"
-    )
+/// Jezik trake iz fajla (ISO 639-2 "srp", 639-1 "sr", BCP 47 "sr-Latn"…) u odnosu
+/// na listu BCP 47 tagova iz podešavanja — poredi se primarni jezik
+/// ("srp" odgovara i "sr" i "sr-Latn" u listi).
+pub fn language_matches(language: &str, wanted: &[String]) -> bool {
+    let lang = language.trim();
+    if lang.is_empty() || wanted.is_empty() {
+        return false;
+    }
+    // Zastareli ISO 639-2 kodovi koji se i dalje sreću u fajlovima
+    let lang = match lang.to_ascii_lowercase().as_str() {
+        "scc" => "sr".to_string(),
+        "scr" => "hr".to_string(),
+        other => other.to_string(),
+    };
+    let primary = |code: &str| -> String {
+        let p = code.split('-').next().unwrap_or(code);
+        crate::catalog::find_language(p)
+            .map(|l| l.tag.to_string())
+            .unwrap_or_else(|| p.to_ascii_lowercase())
+    };
+    let lang_primary = primary(&lang);
+    wanted
+        .iter()
+        .any(|w| w.eq_ignore_ascii_case(&lang) || primary(w) == lang_primary)
 }
 
 /// Proverava da li title sadrži "commentary"
 fn is_commentary_title(title: &str) -> bool {
     let title_lower = title.to_lowercase();
     title_lower.contains("commentary") || title_lower.contains("comment")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::language_matches;
+
+    #[test]
+    fn language_matching() {
+        let want = vec!["sr-Latn".to_string(), "en".to_string()];
+        assert!(language_matches("srp", &want));
+        assert!(language_matches("sr", &want));
+        assert!(language_matches("scc", &want));
+        assert!(language_matches("eng", &want));
+        assert!(!language_matches("hrv", &want));
+        assert!(!language_matches("und", &want));
+        assert!(!language_matches("Unknown", &want));
+        assert!(!language_matches("srp", &[]));
+        assert!(language_matches("cnr", &["cnr".to_string()]));
+    }
 }
