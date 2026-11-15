@@ -697,107 +697,66 @@ fn process_next_in_queue(
         app_ref.clear_button_bottom.set_sensitive(false);
     }
 
-    // Start processing — record start time for duration tracking
+    // Start processing — rezultat stiže kroz callback (ranije: polling teksta
+    // dugmeta "Process file" i traženje ✅/❌ u statusu; bez ijednog → "uspeh")
     job_start_time.set(Some(std::time::Instant::now()));
-    {
-        let mut app_ref = app_instance.borrow_mut();
-        app_ref.start_processing_with_bash_progress();
-    }
 
-    // Poll for completion
-    let app_poll = app_instance.clone();
-    let entries_poll = queue_entries.clone();
-    let processing_poll = queue_processing.clone();
-    let index_poll = current_queue_index.clone();
-    let refresh_poll = refresh_queue_list.clone();
-    let add_poll = add_button.clone();
-    let process_poll = process_queue_button.clone();
-    let clear_poll = clear_button.clone();
-    let job_start_poll = job_start_time.clone();
-    let summary_box_poll = summary_box.clone();
-    let summary_jobs_poll = summary_jobs_label.clone();
-    let summary_time_poll = summary_time_label.clone();
+    let app_cb = app_instance.clone();
+    let entries_cb = queue_entries.clone();
+    let processing_cb = queue_processing.clone();
+    let index_cb = current_queue_index.clone();
+    let refresh_cb = refresh_queue_list.clone();
 
-    gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-        if !processing_poll.get() {
-            return gtk4::glib::ControlFlow::Break;
-        }
+    let on_finished: crate::app::processing_control::JobFinishedCallback = Box::new(move |outcome, elapsed| {
+        use crate::processing::runner::JobOutcome;
 
-        let app_ref = app_poll.borrow();
-        let button_label = app_ref.process_button.label().map(|s| s.to_string()).unwrap_or_default();
-        let status_text = app_ref.status_label.text().to_string();
-        drop(app_ref);
-
-        // Done when button returns to "Process file"
-        if button_label == "Process file" {
-            let idx = index_poll.get();
-
-            // Compute job duration from our own timer
-            let job_duration = job_start_poll.get().map(|t| t.elapsed());
-            let duration_secs = job_duration.map(|d| d.as_secs_f64());
-            let duration_display = job_duration.map(|d| {
-                let total = d.as_secs();
-                let mins = total / 60;
-                let secs = total % 60;
-                if mins > 0 {
-                    format!("{}m {}s", mins, secs)
-                } else {
-                    format!("{}s", secs)
-                }
-            });
-
-            {
-                let mut entries = entries_poll.borrow_mut();
-                if idx < entries.len() {
-                    if status_text.contains("\u{2705}") {
-                        entries[idx].status = QueueStatus::Completed;
-                        entries[idx].error_message = None;
-                        entries[idx].processing_time = duration_display;
-                        entries[idx].processing_duration_secs = duration_secs;
-                    } else if status_text.contains("\u{274c}") {
-                        entries[idx].status = QueueStatus::Failed;
-                        let err = status_text.replace("\u{274c}", "").trim().to_string();
-                        entries[idx].error_message = Some(err);
-                        entries[idx].processing_duration_secs = duration_secs;
-                    } else {
-                        entries[idx].status = QueueStatus::Completed;
-                        entries[idx].processing_time = duration_display;
-                        entries[idx].processing_duration_secs = duration_secs;
+        let idx = index_cb.get();
+        {
+            let mut entries = entries_cb.borrow_mut();
+            if let Some(entry) = entries.get_mut(idx) {
+                let secs = elapsed.as_secs();
+                let display = if secs >= 60 { format!("{}m {}s", secs / 60, secs % 60) } else { format!("{}s", secs) };
+                entry.processing_duration_secs = Some(elapsed.as_secs_f64());
+                match outcome {
+                    JobOutcome::Success { .. } => {
+                        entry.status = QueueStatus::Completed;
+                        entry.error_message = None;
+                        entry.processing_time = Some(display);
+                    }
+                    JobOutcome::Failed { message, .. } => {
+                        entry.status = QueueStatus::Failed;
+                        entry.error_message = Some(message.clone());
+                    }
+                    JobOutcome::Cancelled => {
+                        entry.status = QueueStatus::Failed;
+                        entry.error_message = Some("Cancelled".to_string());
                     }
                 }
             }
+        }
+        refresh_cb();
 
-            refresh_poll();
-
-            // Refresh file browser after completed job
-            {
-                let app_ref = app_poll.borrow();
-                if let (Some(list_store), Some(current_path)) = (&app_ref.file_browser_list_store, &app_ref.file_browser_current_path) {
-                    let path = current_path.borrow().clone();
-                    crate::sidebar::components::file_browser::load_directory(list_store, &path);
-                }
-            }
-
-            // Advance to next
-            index_poll.set(idx + 1);
-            process_next_in_queue(
-                app_poll.clone(),
-                entries_poll.clone(),
-                processing_poll.clone(),
-                index_poll.clone(),
-                refresh_poll.clone(),
-                add_poll.clone(),
-                process_poll.clone(),
-                clear_poll.clone(),
-                job_start_poll.clone(),
-                summary_box_poll.clone(),
-                summary_jobs_poll.clone(),
-                summary_time_poll.clone(),
-            );
-
-            return gtk4::glib::ControlFlow::Break;
+        // Queue otkazan — ne nastavljaj
+        if !processing_cb.get() {
+            return;
         }
 
-        gtk4::glib::ControlFlow::Continue
+        // Sledeći posao van ovog callback-a (app se tada ne drži pozajmljen)
+        index_cb.set(idx + 1);
+        let (app, entries, processing, index, refresh) = (
+            app_cb.clone(), entries_cb.clone(), processing_cb.clone(), index_cb.clone(), refresh_cb.clone(),
+        );
+        let (add, process, clear, job_start, summary_box, summary_jobs, summary_time) = (
+            add_button.clone(), process_queue_button.clone(), clear_button.clone(), job_start_time.clone(),
+            summary_box.clone(), summary_jobs_label.clone(), summary_time_label.clone(),
+        );
+        gtk4::glib::idle_add_local_once(move || {
+            process_next_in_queue(
+                app, entries, processing, index, refresh, add, process, clear, job_start,
+                summary_box, summary_jobs, summary_time,
+            );
+        });
     });
+
+    app_instance.borrow_mut().start_processing(Some(on_finished));
 }

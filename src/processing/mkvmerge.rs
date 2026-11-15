@@ -1,54 +1,10 @@
 // processing/mkvmerge.rs - FINALNA VERZIJA sa track order kontrolom
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::Sender;
+// Gradnja mkvmerge komande. Pokretanje: processing::job + runner.
 
 use crate::models::AppState;
-use crate::processing::generate_output_filename;
-
-// 🎯 NOVO: Import ProgressUpdate struct
-use crate::processing::progress_parser::ProgressUpdate;
-
-#[allow(dead_code)]
-pub fn run_mkvmerge_processing(
-    state: AppState,
-    cancel_flag: Arc<AtomicBool>,
-) -> Result<String, String> {
-    let input_file = state.input_file.as_ref().ok_or("No input file")?.clone();
-    let output_file = generate_output_filename(&state);
-    
-    let args = build_mkvmerge_args(&state, &input_file, &output_file)?;
-    
-    crate::processing::mkvmerge_progress::run_mkvmerge_with_progress_monitoring(
-        args,
-        output_file,
-        cancel_flag,
-        state.video_duration,
-        None,
-    )
-}
-
-pub fn run_mkvmerge_processing_with_progress(
-    state: AppState,
-    cancel_flag: Arc<AtomicBool>,
-    progress_tx: Option<Sender<ProgressUpdate>>,
-) -> Result<String, String> {
-    let input_file = state.input_file.as_ref().ok_or("No input file")?.clone();
-    let output_file = generate_output_filename(&state);
-    
-    let args = build_mkvmerge_args(&state, &input_file, &output_file)?;
-    
-    crate::processing::mkvmerge_progress::run_mkvmerge_with_progress_monitoring(
-        args,
-        output_file,
-        cancel_flag,
-        state.video_duration,
-        progress_tx,
-    )
-}
 
 /// 🎯 FINALNA MKVMERGE SINTAKSA - sa track order kontrolom
-fn build_mkvmerge_args(state: &AppState, input_file: &str, output_file: &str) -> Result<Vec<String>, String> {
+pub(crate) fn build_mkvmerge_args(state: &AppState, input_file: &str, output_file: &str) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = vec![
         "--output".to_string(), output_file.to_string(),
         "--gui-mode".to_string(),

@@ -370,60 +370,25 @@ pub fn setup_language_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
 
 pub fn setup_process_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, process_button: Button) {
     let app_clone = app_instance.clone();
-    process_button.connect_clicked(move |_| {
+    process_button.connect_clicked(move |button| {
         let mut app_ref = app_clone.borrow_mut();
 
-        if let Some(cancel_mode) = &app_ref.cancel_mode {
-            if cancel_mode.load(std::sync::atomic::Ordering::Relaxed) {
-                println!("🛑 Process button clicked in cancel mode");
-
-                if let Some(cancel_flag) = &app_ref.cancel_flag_for_button {
-                    let current_state = cancel_flag.load(std::sync::atomic::Ordering::Relaxed);
-                    if !current_state {
-                        cancel_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                        println!("✅ Cancel flag set to true");
-
-                        let clear_button_clone = app_ref.clear_button_bottom.clone();
-                        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(2000), move || {
-                            clear_button_clone.set_sensitive(true);
-                            println!("🔓 Remove file button reactivated - cancel clicked timeout");
-                            gtk4::glib::ControlFlow::Break
-                        });
-
-                        // 🎯 NOVO: Engine-specific cleanup
-                        if let Some(output_file) = &app_ref.output_file_for_cleanup {
-                            let output_file_clone = output_file.clone();
-                            let engine = {
-                                let state_ref = app_ref.state.borrow();
-                                state_ref.processing_engine.clone()
-                            };
-
-                            std::thread::spawn(move || {
-                                std::thread::sleep(std::time::Duration::from_millis(500));
-
-                                // 🎯 CHOOSE CLEANUP METHOD BASED ON ENGINE
-                                match engine.as_str() {
-                                    "mkvmerge" => {
-                                        println!("🛑 Cleaning up MKVMerge processes");
-                                        crate::utils::cleanup_mkvmerge_processes(&output_file_clone);
-                                    }
-                                    "ffmpeg" | _ => {
-                                        println!("🛑 Cleaning up FFmpeg processes");
-                                        crate::utils::cleanup_ffmpeg_processes(&output_file_clone);
-                                    }
-                                }
-                            });
-                        }
-                    }
-                }
-                return;
-            }
+        // U toku obrade dugme je "Cancel": postavi flag — runner ubija SAMO svoj
+        // proces i briše nepotpun izlaz; UI se resetuje kad stigne Finished(Cancelled)
+        let armed = app_ref
+            .cancel_mode
+            .as_ref()
+            .map(|m| m.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(false);
+        if armed {
+            println!("🛑 Cancel requested");
+            app_ref.cancel_processing.store(true, std::sync::atomic::Ordering::Relaxed);
+            button.set_sensitive(false); // dok se proces ne zaustavi
+            return;
         }
-
-        println!("🚀 Process button clicked in normal mode");
-
-        app_ref.clear_button_bottom.set_sensitive(false);
-        println!("🔒 Remove file button deactivated - Process button clicked");
+        if button.label().as_deref() == Some("Cancel") {
+            return; // tek pokrenuto — Cancel se aktivira posle ~1s (sprečava dvoklik)
+        }
 
         app_ref.start_processing_with_bash_progress();
     });

@@ -1,98 +1,11 @@
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::Sender;
+// ffmpeg.rs — gradnja FFmpeg komande. Pokretanje: processing::job + runner.
 
 use crate::models::AppState;
-use crate::processing::generate_output_filename;
-
-// 🎯 NOVO: Import ProgressUpdate struct
-use crate::processing::progress_parser::ProgressUpdate;
-
-#[allow(dead_code)]
-pub fn run_ffmpeg_processing(
-    state: AppState,
-    cancel_flag: Arc<AtomicBool>,
-) -> Result<String, String> {
-    let input_file = state.input_file.as_ref().ok_or("No input file")?.clone();
-    let output_file = generate_output_filename(&state);
-    
-    // 🎯 KORAK 3: Minimalan ffmpeg.rs - samo poziv progress parser-a
-    let args = build_ffmpeg_args(&state, &input_file, &output_file)?;
-    
-    // 🎯 SVA progress logika u progress_parser.rs - BEZ progress channel ovde
-    crate::processing::progress_parser::run_ffmpeg_with_progress_monitoring(
-        args,
-        output_file,
-        cancel_flag,
-        state.video_duration,
-        None, // No progress channel - will be handled in processing_control.rs
-    )
-}
-
-// 🎯 NOVO: Function with progress channel support
-pub fn run_ffmpeg_processing_with_progress(
-    state: AppState,
-    cancel_flag: Arc<AtomicBool>,
-    progress_tx: Option<Sender<ProgressUpdate>>,
-) -> Result<String, String> {
-    let input_file = state.input_file.as_ref().ok_or("No input file")?.clone();
-    let output_file = generate_output_filename(&state);
-    
-    let args = build_ffmpeg_args(&state, &input_file, &output_file)?;
-    
-    // 🎯 Progress monitoring sa channel
-    let result = crate::processing::progress_parser::run_ffmpeg_with_progress_monitoring(
-        args,
-        output_file,
-        cancel_flag,
-        state.video_duration,
-        progress_tx, // Pass progress channel
-    );
-
-    if let Ok(output) = &result {
-        apply_bcp47_language_tags(&state, output);
-    }
-    result
-}
-
-/// FFmpeg upisuje jezik samo u legacy Matroska element (ISO 639-2), pa se BCP 47
-/// tagovi sa scriptom/regionom ("sr-Latn", "pt-BR") gube. Posle muxovanja ih
-/// `mkvpropedit` upisuje u mestu (sekunda, bez remuxa) — on postavlja oba elementa.
-/// Ako mkvpropedit nije dostupan ili ne uspe, fajl ostaje validan sa ISO 639-2 kodom.
-fn apply_bcp47_language_tags(state: &AppState, output_file: &str) {
-    let edits = bcp47_track_edits(state);
-    if edits.is_empty() {
-        return;
-    }
-    if !crate::app::config::ConfigManager::is_engine_available("mkvpropedit") {
-        println!("ℹ️ mkvpropedit not available — BCP 47 tags kept as ISO 639-2 only");
-        return;
-    }
-
-    let mut args = vec![output_file.to_string()];
-    for (selector, tag) in &edits {
-        args.extend([
-            "--edit".to_string(), selector.clone(),
-            "--set".to_string(), format!("language={}", tag),
-        ]);
-    }
-    println!("🏷️ mkvpropedit BCP 47 fixups: {:?}", edits);
-
-    match std::process::Command::new("mkvpropedit").args(&args).output() {
-        Ok(out) if out.status.success() || out.status.code() == Some(1) => {} // 1 = samo upozorenja
-        Ok(out) => println!(
-            "⚠️ mkvpropedit failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout).trim()
-        ),
-        Err(e) => println!("⚠️ mkvpropedit launch error: {}", e),
-    }
-}
 
 /// (mkvpropedit selektor, BCP 47 tag) za eksterne stream-ove čiji tag ne može
 /// da se izrazi kao ISO 639-2. Brojanje prati redosled mapiranja u build_ffmpeg_args
 /// (display order, selected && mappable) — mkvpropedit broji trake po tipu od 1.
-fn bcp47_track_edits(state: &AppState) -> Vec<(String, String)> {
+pub(crate) fn bcp47_track_edits(state: &AppState) -> Vec<(String, String)> {
     // Remux ne mapira eksterne stream-ove
     if state.operation == "remux" {
         return Vec::new();
@@ -122,7 +35,7 @@ fn bcp47_track_edits(state: &AppState) -> Vec<(String, String)> {
 }
 
 /// 🎯 BUILD FFMPEG ARGS - čista funkcija, bez I/O operacija
-fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> Result<Vec<String>, String> {
+pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = vec![
         "-nostdin".to_string(),
         "-y".to_string(),
