@@ -5,96 +5,15 @@ use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::app::{MkvProcessorApp, config::ConfigManager};
+use crate::app::MkvProcessorApp;
+use crate::ui::catalog_combo;
 use crate::utils::open_file_dialog;
 
-// Helper function za mapiranje encoding indeksa na vrednost
-fn get_encoding_by_index(index: u32) -> &'static str {
-    let saved_order = ConfigManager::load_encoding_order();
-
-    match saved_order.get(index as usize) {
-        Some(encoding) => {
-            match encoding.as_str() {
-                "CP1250 (Windows-1250)" => "cp1250",
-                "UTF-8 (recommended)" => "utf-8",
-                "ISO-8859-2 (Latin-2)" => "iso8859-2",
-                "ISO-8859-1 (Latin-1)" => "iso8859-1",
-                "ISO-8859-5 (Cyrillic)" => "iso8859-5",
-                "CP1251 (Windows Cyrillic)" => "cp1251",
-                "CP1252 (Windows Latin)" => "cp1252",
-                "KOI8-R (Russian)" => "koi8-r",
-                "KOI8-U (Ukrainian)" => "koi8-u",
-                "ASCII" => "ascii",
-                "UTF-16" => "utf-16",
-                "UTF-32" => "utf-32",
-                _ => "cp1250", // fallback
-            }
-        }
-        None => "cp1250", // fallback
-    }
-}
-
-// Helper function za mapiranje language indeksa na vrednost
-fn get_language_by_index(index: u32) -> (&'static str, &'static str) {
-    let saved_order = ConfigManager::load_language_order();
-
-    match saved_order.get(index as usize) {
-        Some(language) => {
-            match language.as_str() {
-                // Osnovni jezici (default)
-                "Serbian (srp)" => ("srp", "Serbian"),
-                "English (eng)" => ("eng", "English"),
-                "French (fre)" => ("fre", "French"),
-                "German (ger)" => ("ger", "German"),
-
-                // Balkanski jezici
-                "Croatian (hrv)" => ("hrv", "Croatian"),
-                "Bosnian (bos)" => ("bos", "Bosnian"),
-                "Montenegrin (cnr)" => ("cnr", "Montenegrin"),
-                "Slovenian (slv)" => ("slv", "Slovenian"),
-                "Bulgarian (bul)" => ("bul", "Bulgarian"),
-                "Macedonian (mkd)" => ("mkd", "Macedonian"),
-                "Albanian (alb)" => ("alb", "Albanian"),
-                "Greek (gre)" => ("gre", "Greek"),
-                "Romanian (rum)" => ("rum", "Romanian"),
-
-                // Zapadnoevropski jezici
-                "Spanish (spa)" => ("spa", "Spanish"),
-                "Italian (ita)" => ("ita", "Italian"),
-                "Portuguese (por)" => ("por", "Portuguese"),
-                "Dutch (dut)" => ("dut", "Dutch"),
-                "Swedish (swe)" => ("swe", "Swedish"),
-                "Norwegian (nor)" => ("nor", "Norwegian"),
-                "Danish (dan)" => ("dan", "Danish"),
-                "Finnish (fin)" => ("fin", "Finnish"),
-                "Icelandic (ice)" => ("ice", "Icelandic"),
-
-                // Centralnoevropski jezici
-                "Polish (pol)" => ("pol", "Polish"),
-                "Czech (cze)" => ("cze", "Czech"),
-                "Slovak (slo)" => ("slo", "Slovak"),
-                "Hungarian (hun)" => ("hun", "Hungarian"),
-
-                // Istočnoevropski jezici
-                "Russian (rus)" => ("rus", "Russian"),
-                "Ukrainian (ukr)" => ("ukr", "Ukrainian"),
-                "Belarusian (bel)" => ("bel", "Belarusian"),
-
-                // Ostali svetski jezici
-                "Japanese (jpn)" => ("jpn", "Japanese"),
-                "Korean (kor)" => ("kor", "Korean"),
-                "Chinese (chi)" => ("chi", "Chinese"),
-                "Arabic (ara)" => ("ara", "Arabic"),
-                "Hebrew (heb)" => ("heb", "Hebrew"),
-                "Hindi (hin)" => ("hin", "Hindi"),
-                "Thai (tha)" => ("tha", "Thai"),
-                "Vietnamese (vie)" => ("vie", "Vietnamese"),
-
-                _ => ("srp", "Serbian"), // fallback
-            }
-        }
-        None => ("srp", "Serbian"), // fallback
-    }
+/// Izabrani jezik iz combo-a → (BCP 47 tag, naziv za track title)
+fn selected_language(combo: &adw::ComboRow) -> Option<(String, String)> {
+    let tag = catalog_combo::selected_id(combo)?;
+    let name = crate::catalog::language_name(&tag);
+    Some((tag, name))
 }
 
 pub fn setup_clear_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, clear_button_bottom: Button) {
@@ -232,18 +151,22 @@ pub fn setup_external_audio_combo_handlers(app_instance: Rc<RefCell<MkvProcessor
     // Language combo
     let app_clone_lang = app_instance.clone();
     app_instance.borrow().external_audio_language_combo.connect_selected_notify(move |combo| {
-        let selected = combo.selected();
-        let (language_code, language_title) = get_language_by_index(selected);
+        if catalog_combo::is_reloading() {
+            return;
+        }
+        let Some((language_code, language_title)) = selected_language(combo) else { return };
 
         if let Ok(app_ref) = app_clone_lang.try_borrow() {
             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.external_audio_language = language_code.to_string();
-                state_ref.external_audio_language_title = language_title.to_string();
-                // Update selected external stream's language
+                state_ref.external_audio_language = language_code.clone();
+                state_ref.external_audio_language_title = language_title.clone();
+                // Update selected external stream's language — samo ako je to audio stream
                 if let Some(idx) = state_ref.selected_external_index {
-                    state_ref.update_external_stream_settings(
-                        idx, Some(language_code), Some(language_title), None, None, None, None, None,
-                    );
+                    if state_ref.streams.iter().any(|s| s.index == idx && s.stream_type == "audio_external") {
+                        state_ref.update_external_stream_settings(
+                            idx, Some(&language_code), Some(&language_title), None, None, None, None, None,
+                        );
+                    }
                 }
                 println!("🌍 Selected external audio language: {} ({})", language_title, language_code);
             }
@@ -379,17 +302,21 @@ pub fn setup_extract_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
 pub fn setup_encoding_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, encoding_combo: adw::ComboRow) {
     let app_clone = app_instance.clone();
     encoding_combo.connect_selected_notify(move |combo| {
-        let selected = combo.selected();
-        let encoding = get_encoding_by_index(selected);
+        if catalog_combo::is_reloading() {
+            return;
+        }
+        let Some(encoding) = catalog_combo::selected_id(combo) else { return };
 
         if let Ok(app_ref) = app_clone.try_borrow() {
             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.srt_encoding = encoding.to_string();
-                // Update selected external stream's encoding
+                state_ref.srt_encoding = encoding.clone();
+                // Update selected external stream's encoding — samo ako je to SRT stream
                 if let Some(idx) = state_ref.selected_external_index {
-                    state_ref.update_external_stream_settings(
-                        idx, None, None, Some(encoding), None, None, None, None,
-                    );
+                    if state_ref.streams.iter().any(|s| s.index == idx && s.stream_type == "srt_external") {
+                        state_ref.update_external_stream_settings(
+                            idx, None, None, Some(&encoding), None, None, None, None,
+                        );
+                    }
                 }
                 println!("🔤 Selected encoding: {}", encoding);
             }
@@ -409,18 +336,22 @@ pub fn setup_encoding_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
 pub fn setup_language_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, language_combo: adw::ComboRow) {
     let app_clone = app_instance.clone();
     language_combo.connect_selected_notify(move |combo| {
-        let selected = combo.selected();
-        let (language_code, language_title) = get_language_by_index(selected);
+        if catalog_combo::is_reloading() {
+            return;
+        }
+        let Some((language_code, language_title)) = selected_language(combo) else { return };
 
         if let Ok(app_ref) = app_clone.try_borrow() {
             if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.srt_language = language_code.to_string();
-                state_ref.srt_language_title = language_title.to_string();
-                // Update selected external stream's language
+                state_ref.srt_language = language_code.clone();
+                state_ref.srt_language_title = language_title.clone();
+                // Update selected external stream's language — samo ako je to SRT stream
                 if let Some(idx) = state_ref.selected_external_index {
-                    state_ref.update_external_stream_settings(
-                        idx, Some(language_code), Some(language_title), None, None, None, None, None,
-                    );
+                    if state_ref.streams.iter().any(|s| s.index == idx && s.stream_type == "srt_external") {
+                        state_ref.update_external_stream_settings(
+                            idx, Some(&language_code), Some(&language_title), None, None, None, None, None,
+                        );
+                    }
                 }
                 println!("🌍 Selected subtitle language: {} ({})", language_title, language_code);
             }

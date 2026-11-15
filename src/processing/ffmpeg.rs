@@ -41,13 +41,84 @@ pub fn run_ffmpeg_processing_with_progress(
     let args = build_ffmpeg_args(&state, &input_file, &output_file)?;
     
     // 🎯 Progress monitoring sa channel
-    crate::processing::progress_parser::run_ffmpeg_with_progress_monitoring(
+    let result = crate::processing::progress_parser::run_ffmpeg_with_progress_monitoring(
         args,
         output_file,
         cancel_flag,
         state.video_duration,
         progress_tx, // Pass progress channel
-    )
+    );
+
+    if let Ok(output) = &result {
+        apply_bcp47_language_tags(&state, output);
+    }
+    result
+}
+
+/// FFmpeg upisuje jezik samo u legacy Matroska element (ISO 639-2), pa se BCP 47
+/// tagovi sa scriptom/regionom ("sr-Latn", "pt-BR") gube. Posle muxovanja ih
+/// `mkvpropedit` upisuje u mestu (sekunda, bez remuxa) — on postavlja oba elementa.
+/// Ako mkvpropedit nije dostupan ili ne uspe, fajl ostaje validan sa ISO 639-2 kodom.
+fn apply_bcp47_language_tags(state: &AppState, output_file: &str) {
+    let edits = bcp47_track_edits(state);
+    if edits.is_empty() {
+        return;
+    }
+    if !crate::app::config::ConfigManager::is_engine_available("mkvpropedit") {
+        println!("ℹ️ mkvpropedit not available — BCP 47 tags kept as ISO 639-2 only");
+        return;
+    }
+
+    let mut args = vec![output_file.to_string()];
+    for (selector, tag) in &edits {
+        args.extend([
+            "--edit".to_string(), selector.clone(),
+            "--set".to_string(), format!("language={}", tag),
+        ]);
+    }
+    println!("🏷️ mkvpropedit BCP 47 fixups: {:?}", edits);
+
+    match std::process::Command::new("mkvpropedit").args(&args).output() {
+        Ok(out) if out.status.success() || out.status.code() == Some(1) => {} // 1 = samo upozorenja
+        Ok(out) => println!(
+            "⚠️ mkvpropedit failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout).trim()
+        ),
+        Err(e) => println!("⚠️ mkvpropedit launch error: {}", e),
+    }
+}
+
+/// (mkvpropedit selektor, BCP 47 tag) za eksterne stream-ove čiji tag ne može
+/// da se izrazi kao ISO 639-2. Brojanje prati redosled mapiranja u build_ffmpeg_args
+/// (display order, selected && mappable) — mkvpropedit broji trake po tipu od 1.
+fn bcp47_track_edits(state: &AppState) -> Vec<(String, String)> {
+    // Remux ne mapira eksterne stream-ove
+    if state.operation == "remux" {
+        return Vec::new();
+    }
+    let mut edits = Vec::new();
+    let (mut audio_no, mut sub_no) = (0, 0);
+    for stream in state.get_streams_in_display_order() {
+        if !stream.selected || !stream.is_mappable() {
+            continue;
+        }
+        let selector = match stream.stream_type.as_str() {
+            "audio" | "audio_external" => { audio_no += 1; format!("track:a{}", audio_no) }
+            "subtitle" | "srt_external" => { sub_no += 1; format!("track:s{}", sub_no) }
+            _ => continue,
+        };
+        if !stream.is_external() {
+            continue;
+        }
+        if let Some(tag) = stream.external_language.as_deref() {
+            let roundtrip = crate::catalog::normalize_language(&crate::catalog::legacy_code(tag));
+            if roundtrip.as_deref() != Some(tag) {
+                edits.push((selector, tag.to_string()));
+            }
+        }
+    }
+    edits
 }
 
 /// 🎯 BUILD FFMPEG ARGS - čista funkcija, bez I/O operacija
@@ -269,7 +340,7 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
                         let lang_title = stream.external_language_title.as_deref().unwrap_or("");
                         args.extend(vec![
                             format!("-metadata:s:s:{}", output_subtitle_index),
-                            format!("language={}", lang),
+                            format!("language={}", crate::catalog::legacy_code(lang)),
                             format!("-metadata:s:s:{}", output_subtitle_index),
                             format!("title={}", lang_title)
                         ]);
@@ -566,7 +637,7 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
                         let lang_title = stream.external_language_title.as_deref().unwrap_or("");
                         args.extend(vec![
                             format!("-metadata:s:a:{}", audio_output_idx),
-                            format!("language={}", lang),
+                            format!("language={}", crate::catalog::legacy_code(lang)),
                             format!("-metadata:s:a:{}", audio_output_idx),
                             format!("title={}", lang_title),
                         ]);
@@ -591,7 +662,7 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
                         let lang_title = stream.external_language_title.as_deref().unwrap_or("");
                         args.extend(vec![
                             format!("-metadata:s:s:{}", sub_out_idx),
-                            format!("language={}", lang),
+                            format!("language={}", crate::catalog::legacy_code(lang)),
                             format!("-metadata:s:s:{}", sub_out_idx),
                             format!("title={}", lang_title),
                         ]);
@@ -611,10 +682,11 @@ fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> R
             println!("🎬 Setting global MKV title: {}", state.mkv_title);
         }
         
-        // Copy all stream metadata from main file
-        args.extend(vec![
-            "-map_metadata:s".to_string(), "0".to_string(),
-        ]);
+        // NAPOMENA: bez `-map_metadata:s 0` — on kopira metapodatke po INDEKSU ulaza,
+        // pa svaki eksterni stream ubačen ispred postojećeg pomera jezik/naziv na
+        // pogrešnu traku (npr. postojeći titl dobije "und"). FFmpeg podrazumevano
+        // kopira metapodatke sa stvarno mapiranog stream-a, a eksternima ih
+        // postavljamo eksplicitno iznad.
 
         // Ensure proper interleaving for large video streams (AV1/HEVC with DV/HDR)
         args.extend(vec![

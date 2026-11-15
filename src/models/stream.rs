@@ -180,12 +180,11 @@ pub fn format_stream_type(stream_type: &str) -> &str {
     }
 }
 
-/// Format language for display
+/// Format language for display — radi za ISO 639-1/2 kodove iz fajla i BCP 47 tagove
 pub fn format_language(language: &str) -> String {
     match language {
-        lang if lang.contains("eng") || lang.contains("en") => "English".to_string(),
-        lang if lang.contains("srp") || lang.contains("sr") => "Serbian".to_string(),
-        "Unknown" => "Unknown".to_string(),
-        _ => language.to_string(),
+        "" | "Unknown" => "Unknown".to_string(),
+        "und" => "Undetermined".to_string(),
+        code => crate::catalog::language_name(code),
     }
 }

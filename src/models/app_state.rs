@@ -58,6 +58,11 @@ pub enum ClipboardOperation {
 
 impl Default for AppState {
     fn default() -> Self {
+        // Podrazumevani jezik/encoding za NOVE eksterne stream-ove = prvi u listi
+        // iz Preferences (isti redosled kao u padajućem meniju)
+        let cfg = crate::settings::get();
+        let srt_language = cfg.default_subtitle_language();
+        let audio_language = cfg.default_audio_language();
         Self {
             input_file: None,
             input_format: "mkv".to_string(),
@@ -81,13 +86,13 @@ impl Default for AppState {
             selected_external_index: None,
 
             // Default settings for new external streams
-            srt_encoding: "cp1250".to_string(),
-            srt_language: "srp".to_string(),
-            srt_language_title: "Serbian".to_string(),
+            srt_encoding: cfg.default_subtitle_encoding(),
+            srt_language_title: crate::catalog::language_name(&srt_language),
+            srt_language,
             srt_default: true,
             srt_forced: true,
-            external_audio_language: "srp".to_string(),
-            external_audio_language_title: "Serbian".to_string(),
+            external_audio_language_title: crate::catalog::language_name(&audio_language),
+            external_audio_language: audio_language,
             external_audio_default: true,
             external_audio_forced: false,
             external_audio_volume: 1.0,

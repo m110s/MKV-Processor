@@ -12,6 +12,7 @@ use crate::processing::parse_streams_with_duration;
 use crate::ui::populate_streams_list;
 use crate::utils::{get_filename_from_path, parse_mkv_title_from_filename, detect_srt_encoding, EncodingDetectionResult};
 use crate::app::config::ConfigManager;
+use crate::ui::catalog_combo;
 use crate::models::Stream;
 
 impl MkvProcessorApp {
@@ -279,9 +280,9 @@ impl MkvProcessorApp {
             let state_ref = self.state.borrow();
             if let Some(idx) = state_ref.selected_external_index {
                 drop(state_ref);
-                let enc_value = map_encoding_name_to_value(&detection_result.encoding);
+                let enc_value = crate::catalog::normalize_encoding(&detection_result.encoding);
                 self.state.borrow_mut().update_external_stream_settings(
-                    idx, None, None, Some(enc_value), None, None, None, None,
+                    idx, None, None, Some(&enc_value), None, None, None, None,
                 );
             }
         }
@@ -610,15 +611,16 @@ impl MkvProcessorApp {
 
         self.toast_overlay.add_toast(toast);
 
-        // Update dropdown selection
-        let encoding_index = get_encoding_index_by_name(&detection_result.encoding);
-        self.encoding_combo.set_selected(encoding_index);
+        // Kanonski iconv naziv ("windows-1250" → "cp1250"); nepoznat ali validan
+        // naziv se zadržava. Ako nije među aktivnima, privremeno se dodaje u meni.
+        let encoding = crate::catalog::normalize_encoding(&detection_result.encoding);
 
-        // Update state
+        // Update state first, then UI (combo handler upisuje u izabrani SRT stream)
         if let Ok(mut state) = self.state.try_borrow_mut() {
-            state.srt_encoding = map_encoding_name_to_value(&detection_result.encoding).to_string();
+            state.srt_encoding = encoding.clone();
             println!("💾 Updated state encoding: {}", state.srt_encoding);
         }
+        catalog_combo::select_id(&self.encoding_combo, &encoding);
 
         // Set detailed tooltip
         let tooltip_text = format!(
@@ -672,15 +674,12 @@ impl MkvProcessorApp {
                     self.srt_file_label.add_css_class("file-loaded");
                     self.srt_file_label.set_tooltip_text(Some(&filename));
 
-                    // Set encoding combo
+                    // Set encoding + language combo (po vrednosti, ne po indeksu)
                     let enc = self.state.borrow().srt_encoding.clone();
-                    let enc_idx = get_encoding_index_by_name(&enc);
-                    self.encoding_combo.set_selected(enc_idx);
+                    catalog_combo::select_id(&self.encoding_combo, &enc);
 
-                    // Set language combo
                     let lang = self.state.borrow().srt_language.clone();
-                    let lang_idx = get_language_index_by_code(&lang);
-                    self.language_combo.set_selected(lang_idx);
+                    catalog_combo::select_id(&self.language_combo, &lang);
 
                     println!("🎯 Selected SRT stream {} for editing", stream_index);
                 }
@@ -721,8 +720,7 @@ impl MkvProcessorApp {
                     self.external_audio_file_label.add_css_class("file-loaded");
 
                     // Set language combo
-                    let lang_idx = get_language_index_by_code(&lang);
-                    self.external_audio_language_combo.set_selected(lang_idx);
+                    catalog_combo::select_id(&self.external_audio_language_combo, &lang);
 
                     // Set volume combo
                     let vol_idx = match vol {
@@ -1086,53 +1084,6 @@ pub fn update_engine_indicator_for_app(app: &MkvProcessorApp) {
     println!("🔧 Engine indicator updated: read={}, process={}", read_engine, current_engine);
 }
 
-/// Maps encoding name to dropdown index based on saved order
-fn get_encoding_index_by_name(encoding_name: &str) -> u32 {
-    let saved_order = ConfigManager::load_encoding_order();
-
-    // Map detection result to display names
-    let display_name = match encoding_name {
-        "cp1250" => "CP1250 (Windows-1250)",
-        "utf-8" => "UTF-8 (recommended)",
-        "iso8859-1" => "ISO-8859-1 (Latin-1)",
-        "iso8859-2" => "ISO-8859-2 (Latin-2)",
-        "cp1251" => "CP1251 (Windows Cyrillic)",
-        "cp1252" => "CP1252 (Windows Latin)",
-        _ => "CP1250 (Windows-1250)", // fallback
-    };
-
-    // Find index in saved order
-    saved_order.iter()
-        .position(|item| item == display_name)
-        .map(|pos| pos as u32)
-        .unwrap_or(0) // fallback to first item
-}
-
-/// Find language combo index by language code (reverse of get_language_by_index)
-fn get_language_index_by_code(code: &str) -> u32 {
-    let saved_order = ConfigManager::load_language_order();
-
-    // Map code to display name format "Language (code)"
-    let display_suffix = format!("({})", code);
-
-    saved_order.iter()
-        .position(|item| item.ends_with(&display_suffix))
-        .map(|pos| pos as u32)
-        .unwrap_or(0)
-}
-
-/// Maps encoding name to internal value used by FFmpeg
-fn map_encoding_name_to_value(encoding_name: &str) -> &'static str {
-    match encoding_name {
-        "cp1250" => "cp1250",
-        "utf-8" => "utf-8",
-        "iso8859-1" => "iso8859-1",
-        "iso8859-2" => "iso8859-2",
-        "cp1251" => "cp1251",
-        "cp1252" => "cp1252",
-        _ => "cp1250", // fallback
-    }
-}
 /// Detect audio codec from file extension
 fn detect_audio_codec(file_path: &str) -> String {
     let extension = std::path::Path::new(file_path)

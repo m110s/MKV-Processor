@@ -1,3 +1,4 @@
+pub mod catalog_combo;
 pub mod components;
 pub mod styles;
 pub mod drag_drop;

@@ -13,7 +13,8 @@ use std::path::Path;
 
 use crate::models::QueueEntry;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct QcSettings {
     pub check_name_match: bool,
     pub check_series_continuity: bool,
@@ -286,45 +287,15 @@ fn pretty_show(s: &str) -> String {
         .join(" ")
 }
 
-// ── Settings persistence ─────────────────────────────────────────────────
-
-use std::fs;
-use std::path::PathBuf;
-
-fn settings_path() -> PathBuf {
-    let mut p = crate::app::config::ConfigManager::get_config_dir();
-    p.push("queue_qc.txt");
-    p
-}
+// ── Settings persistence (settings.json → queue_qc) ──────────────────────
 
 pub fn load_settings() -> QcSettings {
-    let path = settings_path();
-    let mut s = QcSettings::default();
-    if let Ok(content) = fs::read_to_string(&path) {
-        for line in content.lines() {
-            if let Some((k, v)) = line.split_once('=') {
-                let val = v.trim() == "1" || v.trim().eq_ignore_ascii_case("true");
-                match k.trim() {
-                    "name_match" => s.check_name_match = val,
-                    "series_continuity" => s.check_series_continuity = val,
-                    "subtitle_present" => s.check_subtitle_present = val,
-                    _ => {}
-                }
-            }
-        }
-    }
-    s
+    crate::settings::get().queue_qc
 }
 
 pub fn save_settings(s: &QcSettings) {
-    let path = settings_path();
-    let content = format!(
-        "name_match={}\nseries_continuity={}\nsubtitle_present={}\n",
-        if s.check_name_match { 1 } else { 0 },
-        if s.check_series_continuity { 1 } else { 0 },
-        if s.check_subtitle_present { 1 } else { 0 },
-    );
-    let _ = fs::write(path, content);
+    let s = *s;
+    crate::settings::update(|cfg| cfg.queue_qc = s);
 }
 
 // ── Summary text (Pango markup for AlertDialog body) ─────────────────────

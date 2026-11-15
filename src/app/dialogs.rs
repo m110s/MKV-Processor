@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::app::{MkvProcessorApp, config::ConfigManager};
+use crate::ui::catalog_combo::{self, CatalogKind};
 use crate::utils::open_folder_dialog;
 
 pub fn show_about_dialog(app_instance: Rc<RefCell<MkvProcessorApp>>) {
@@ -62,37 +63,44 @@ pub fn show_config_dialog(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     dialog.present(Some(&window));
 }
 
-// NOVO: Refresh all dropdown menus in the main UI
+/// Posle zatvaranja Preferences: ponovo učitaj liste u glavnim combo-ima
+/// (zadržava izabranu vrednost, ne indeks)
 fn refresh_all_dropdowns(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     if let Ok(app_ref) = app_instance.try_borrow() {
-        // Refresh SRT encoding dropdown
-        refresh_combo_row_with_order(&app_ref.encoding_combo, &ConfigManager::load_encoding_order());
-        
-        // Refresh SRT language dropdown
-        refresh_combo_row_with_order(&app_ref.language_combo, &ConfigManager::load_language_order());
-        
-        // Refresh external audio language dropdown
-        refresh_combo_row_with_order(&app_ref.external_audio_language_combo, &ConfigManager::load_language_order());
-        
-        println!("✅ All dropdowns refreshed with new order!");
+        catalog_combo::reload(&app_ref.encoding_combo, CatalogKind::SubtitleEncoding);
+        catalog_combo::reload(&app_ref.language_combo, CatalogKind::SubtitleLanguage);
+        catalog_combo::reload(&app_ref.external_audio_language_combo, CatalogKind::AudioLanguage);
     }
 }
 
-// Helper function to refresh a ComboRow with new order
-fn refresh_combo_row_with_order(combo_row: &adw::ComboRow, new_order: &[String]) {
-    use gtk4::StringList;
+/// Twin-panel radi sa prikaznim tekstom u redovima — ovde se vraća u ID-jeve
+fn labels_to_ids(kind: CatalogKind, labels: &[String]) -> Vec<String> {
+    let mut candidates = kind.configured_ids();
+    candidates.extend(kind.all_ids());
+    labels
+        .iter()
+        .filter_map(|label| candidates.iter().find(|id| kind.label(id) == *label).cloned())
+        .collect()
+}
 
-    let string_refs: Vec<&str> = new_order.iter().map(|s| s.as_str()).collect();
-    let new_list = StringList::new(&string_refs);
+fn save_order(kind: CatalogKind, labels: &[String]) {
+    kind.save_ids(&labels_to_ids(kind, labels));
+}
 
-    let current_selection = combo_row.selected();
-    combo_row.set_model(Some(&new_list));
+fn active_labels(kind: CatalogKind) -> Vec<String> {
+    kind.configured_ids().iter().map(|id| kind.label(id)).collect()
+}
 
-    if current_selection < new_order.len() as u32 {
-        combo_row.set_selected(current_selection);
-    } else {
-        combo_row.set_selected(0);
-    }
+fn available_labels(kind: CatalogKind) -> Vec<String> {
+    let active = kind.configured_ids();
+    let mut labels: Vec<String> = kind
+        .all_ids()
+        .into_iter()
+        .filter(|id| !active.iter().any(|a| a.eq_ignore_ascii_case(id)))
+        .map(|id| kind.label(&id))
+        .collect();
+    labels.sort();
+    labels
 }
 
 fn create_general_page(app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::PreferencesPage {
@@ -664,11 +672,11 @@ fn create_encoding_page(_app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Pre
     twin_panel_row.set_activatable(false);
     
     let twin_panel = create_twin_panel_widget(
-        get_sorted_available_encodings(),
-        ConfigManager::load_encoding_order(),
+        available_labels(CatalogKind::SubtitleEncoding),
+        active_labels(CatalogKind::SubtitleEncoding),
         "Available Encodings",
         "Active Encodings",
-        true, // is_encoding
+        CatalogKind::SubtitleEncoding,
     );
     
     twin_panel_row.set_child(Some(&twin_panel));
@@ -689,34 +697,37 @@ fn create_language_page(_app_instance: Rc<RefCell<MkvProcessorApp>>) -> adw::Pre
     let language_page = adw::PreferencesPage::new();
     language_page.set_title("Language");
     language_page.set_icon_name(Some("preferences-desktop-locale-symbolic"));
-    
-    let language_group = adw::PreferencesGroup::new();
-    language_group.set_title("Subtitle Languages");
-    language_group.set_description(Some("Configure available subtitle languages for the application"));
-    
-    // Twin panel container
-    let twin_panel_row = adw::ActionRow::new();
-    twin_panel_row.set_activatable(false);
-    
-    let twin_panel = create_twin_panel_widget(
-        get_sorted_available_languages(),
-        ConfigManager::load_language_order(),
-        "Available Languages", 
-        "Active Languages",
-        false, // is_encoding
-    );
-    
-    twin_panel_row.set_child(Some(&twin_panel));
-    language_group.add(&twin_panel_row);
-    
-    language_page.add(&language_group);
-    
-    let info_group = adw::PreferencesGroup::new();
-    info_group.set_description(Some("These languages will appear in the dropdown menu when processing subtitles"));
-    info_group.set_margin_top(4);
-    info_group.set_margin_bottom(4);
-    language_page.add(&info_group);
-    
+
+    for (kind, title, description) in [
+        (
+            CatalogKind::SubtitleLanguage,
+            "Subtitle Languages",
+            "Languages offered for external subtitles. The first one is the default.",
+        ),
+        (
+            CatalogKind::AudioLanguage,
+            "Audio Languages",
+            "Languages offered for external audio. The first one is the default.",
+        ),
+    ] {
+        let group = adw::PreferencesGroup::new();
+        group.set_title(title);
+        group.set_description(Some(description));
+
+        let twin_panel_row = adw::ActionRow::new();
+        twin_panel_row.set_activatable(false);
+        let twin_panel = create_twin_panel_widget(
+            available_labels(kind),
+            active_labels(kind),
+            "Available Languages",
+            "Active Languages",
+            kind,
+        );
+        twin_panel_row.set_child(Some(&twin_panel));
+        group.add(&twin_panel_row);
+        language_page.add(&group);
+    }
+
     language_page
 }
 
@@ -725,7 +736,7 @@ fn create_twin_panel_widget(
     active_items: Vec<String>,
     available_title: &str,
     active_title: &str,
-    is_encoding: bool,
+    kind: CatalogKind,
 ) -> GtkBox {
     let main_box = GtkBox::new(Orientation::Vertical, 12);
     main_box.set_margin_top(8);
@@ -828,13 +839,13 @@ fn create_twin_panel_widget(
     
     // NOVO: Populate active list sa drag & drop rows! 🎯
     for item in &active_items {
-        let draggable_row = create_draggable_row(item, &active_list, is_encoding, 
+        let draggable_row = create_draggable_row(item, &active_list, kind, 
                                                  available_wrapper.clone(), active_wrapper.clone());
         active_list.append(&draggable_row);
     }
     
     // NOVO: Dodaj "ghost" row na kraj za drop na poslednje mesto
-    let end_drop_row = create_end_drop_target(&active_list, is_encoding,
+    let end_drop_row = create_end_drop_target(&active_list, kind,
                                               available_wrapper.clone(), active_wrapper.clone());
     active_list.append(&end_drop_row);
     
@@ -858,7 +869,7 @@ fn create_twin_panel_widget(
             println!("📦 SCROLL DROP: Dropped '{}' on scroll area at y={}", dragged_title, y);
             
             // Ako je y blizu dna scroll-a, trettiraj kao "move to end"
-            move_to_end(&active_list_for_scroll, &dragged_title, is_encoding,
+            move_to_end(&active_list_for_scroll, &dragged_title, kind,
                        available_wrapper_for_scroll.clone(), active_wrapper_for_scroll.clone());
             return true;
         }
@@ -916,7 +927,7 @@ fn create_twin_panel_widget(
     // Button handlers
     let available_list_clone3 = available_list.clone();
     let active_list_clone3 = active_list.clone();
-    let is_encoding_clone = is_encoding;
+    let kind_clone = kind;
     // 🎯 NOVO: Dodaj wrapper reference za focus switching
     let available_wrapper_for_add = available_wrapper.clone();
     let active_wrapper_for_add = active_wrapper.clone();
@@ -927,7 +938,7 @@ fn create_twin_panel_widget(
                 let title = action_row.title().to_string();
                 
                 // Add to active list sa drag & drop! 🎯
-                let draggable_row = create_draggable_row(&title, &active_list_clone3, is_encoding_clone,
+                let draggable_row = create_draggable_row(&title, &active_list_clone3, kind_clone,
                                                          available_wrapper_for_add.clone(), active_wrapper_for_add.clone());
                 
                 // Insert before end drop target
@@ -944,7 +955,7 @@ fn create_twin_panel_widget(
                 active_wrapper_for_add.add_css_class("active-panel-list");
                 
                 // Save order
-                save_current_order(&active_list_clone3, is_encoding_clone);
+                save_current_order(&active_list_clone3, kind_clone);
                 
                 println!("➡️ Moved '{}' to active - switched focus to Active panel", title);
             }
@@ -953,7 +964,7 @@ fn create_twin_panel_widget(
     
     let available_list_clone4 = available_list.clone();
     let active_list_clone4 = active_list.clone();
-    let is_encoding_clone2 = is_encoding;
+    let kind_clone2 = kind;
     remove_button.connect_clicked(move |_| {
         if let Some(selected_row) = active_list_clone4.selected_row() {
             if let Some(action_row) = selected_row.downcast_ref::<adw::ActionRow>() {
@@ -973,7 +984,7 @@ fn create_twin_panel_widget(
                 active_list_clone4.remove(&selected_row);
                 
                 // Save order
-                save_current_order(&active_list_clone4, is_encoding_clone2);
+                save_current_order(&active_list_clone4, kind_clone2);
                 
                 // Re-sort available list
                 sort_available_list(&available_list_clone4);
@@ -992,7 +1003,7 @@ fn create_twin_panel_widget(
 }
 
 // 🚀 NOVA FUNKCIJA: Kreiraj draggable row sa drag & drop funkcionalnosti!
-fn create_draggable_row(title: &str, parent_listbox: &ListBox, is_encoding: bool,
+fn create_draggable_row(title: &str, parent_listbox: &ListBox, kind: CatalogKind,
                         available_wrapper: GtkBox, active_wrapper: GtkBox) -> adw::ActionRow {
     let row = adw::ActionRow::new();
     row.set_title(title);
@@ -1035,7 +1046,7 @@ fn create_draggable_row(title: &str, parent_listbox: &ListBox, is_encoding: bool
                 let target_title = row_clone_for_drop.title().to_string();
                 
                 // Reorder - pomeri dragged_row ispred target_row
-                reorder_items(&parent_listbox_clone, &dragged_title, &target_title, is_encoding,
+                reorder_items(&parent_listbox_clone, &dragged_title, &target_title, kind,
                              available_wrapper_clone.clone(), active_wrapper_clone.clone());
                 
                 return true;
@@ -1064,7 +1075,7 @@ fn create_draggable_row(title: &str, parent_listbox: &ListBox, is_encoding: bool
 }
 
 // 🎯 NOVA FUNKCIJA: Kreiraj "ghost" row za drop na poslednje mesto
-fn create_end_drop_target(parent_listbox: &ListBox, is_encoding: bool,
+fn create_end_drop_target(parent_listbox: &ListBox, kind: CatalogKind,
                           available_wrapper: GtkBox, active_wrapper: GtkBox) -> adw::ActionRow {
     let row = adw::ActionRow::new();
     row.set_title(""); // Prazan title
@@ -1084,7 +1095,7 @@ fn create_end_drop_target(parent_listbox: &ListBox, is_encoding: bool,
             println!("📦 END DROP: Dropped '{}' at END of list", dragged_title);
             
             // Move to end - samo dodaj na poslednje mesto
-            move_to_end(&parent_listbox_clone, &dragged_title, is_encoding,
+            move_to_end(&parent_listbox_clone, &dragged_title, kind,
                        available_wrapper_clone.clone(), active_wrapper_clone.clone());
             
             return true;
@@ -1144,7 +1155,7 @@ fn get_end_target_position(listbox: &ListBox) -> i32 {
 }
 
 // 🔄 NOVA FUNKCIJA: Reorder items u listbox
-fn reorder_items(listbox: &ListBox, dragged_title: &str, target_title: &str, is_encoding: bool,
+fn reorder_items(listbox: &ListBox, dragged_title: &str, target_title: &str, kind: CatalogKind,
                  available_wrapper: GtkBox, active_wrapper: GtkBox) {
     println!("🔄 Reordering: move '{}' before '{}'", dragged_title, target_title);
     
@@ -1181,7 +1192,7 @@ fn reorder_items(listbox: &ListBox, dragged_title: &str, target_title: &str, is_
     println!("📋 New order: {:?}", new_order);
     
     // 3. Rebuild listbox with new order
-    rebuild_listbox_with_order(listbox, &new_order, is_encoding, available_wrapper.clone(), active_wrapper.clone());
+    rebuild_listbox_with_order(listbox, &new_order, kind, available_wrapper.clone(), active_wrapper.clone());
     
     // 🎯 NOVO: Auto-switch focus to Active panel after successful DnD
     available_wrapper.remove_css_class("active-panel-list");
@@ -1190,17 +1201,13 @@ fn reorder_items(listbox: &ListBox, dragged_title: &str, target_title: &str, is_
     active_wrapper.add_css_class("active-panel-list");
     
     // 4. Save to config
-    if is_encoding {
-        ConfigManager::save_encoding_order(&new_order);
-    } else {
-        ConfigManager::save_language_order(&new_order);
-    }
+    save_order(kind, &new_order);
     
     println!("✅ Reorder completed, saved, and focus switched to Active panel!");
 }
 
 // 🔄 NOVA FUNKCIJA: Move item to end of list
-fn move_to_end(listbox: &ListBox, dragged_title: &str, is_encoding: bool,
+fn move_to_end(listbox: &ListBox, dragged_title: &str, kind: CatalogKind,
                available_wrapper: GtkBox, active_wrapper: GtkBox) {
     println!("🔄 Moving '{}' to end of list", dragged_title);
     
@@ -1229,7 +1236,7 @@ fn move_to_end(listbox: &ListBox, dragged_title: &str, is_encoding: bool,
     println!("📋 New order (moved to end): {:?}", new_order);
     
     // 3. Rebuild listbox with new order + end drop target
-    rebuild_listbox_with_order(listbox, &new_order, is_encoding, available_wrapper.clone(), active_wrapper.clone());
+    rebuild_listbox_with_order(listbox, &new_order, kind, available_wrapper.clone(), active_wrapper.clone());
     
     // 🎯 NOVO: Auto-switch focus to Active panel after successful DnD
     available_wrapper.remove_css_class("active-panel-list");
@@ -1238,17 +1245,13 @@ fn move_to_end(listbox: &ListBox, dragged_title: &str, is_encoding: bool,
     active_wrapper.add_css_class("active-panel-list");
     
     // 4. Save to config
-    if is_encoding {
-        ConfigManager::save_encoding_order(&new_order);
-    } else {
-        ConfigManager::save_language_order(&new_order);
-    }
+    save_order(kind, &new_order);
     
     println!("✅ Moved to end completed, saved, and focus switched to Active panel!");
 }
 
 // 🏗️ Helper funkcija: rebuild listbox sa novim redom
-fn rebuild_listbox_with_order(listbox: &ListBox, new_order: &[String], is_encoding: bool,
+fn rebuild_listbox_with_order(listbox: &ListBox, new_order: &[String], kind: CatalogKind,
                               available_wrapper: GtkBox, active_wrapper: GtkBox) {
     // Clear existing items
     while let Some(child) = listbox.first_child() {
@@ -1257,13 +1260,13 @@ fn rebuild_listbox_with_order(listbox: &ListBox, new_order: &[String], is_encodi
     
     // Add items in new order with drag & drop
     for item in new_order {
-        let draggable_row = create_draggable_row(item, listbox, is_encoding,
+        let draggable_row = create_draggable_row(item, listbox, kind,
                                                  available_wrapper.clone(), active_wrapper.clone());
         listbox.append(&draggable_row);
     }
     
     // Add end drop target
-    let end_drop_row = create_end_drop_target(listbox, is_encoding,
+    let end_drop_row = create_end_drop_target(listbox, kind,
                                               available_wrapper.clone(), active_wrapper.clone());
     listbox.append(&end_drop_row);
     
@@ -1277,7 +1280,7 @@ fn rebuild_listbox_with_order(listbox: &ListBox, new_order: &[String], is_encodi
 }
 
 // NOVO: Save current order to config - ISPRAVLJENA VERZIJA
-fn save_current_order(listbox: &ListBox, is_encoding: bool) {
+fn save_current_order(listbox: &ListBox, kind: CatalogKind) {
     let mut current_order = Vec::new();
     
     // Collect titles using different approach to avoid borrowing issues
@@ -1298,11 +1301,7 @@ fn save_current_order(listbox: &ListBox, is_encoding: bool) {
         child_option = next_sibling;
     }
     
-    if is_encoding {
-        ConfigManager::save_encoding_order(&current_order);
-    } else {
-        ConfigManager::save_language_order(&current_order);
-    }
+    save_order(kind, &current_order);
 }
 
 // NOVO: Sort available list alphabetically - ISPRAVLJENA VERZIJA
@@ -1336,85 +1335,4 @@ fn sort_available_list(listbox: &ListBox) {
         row.set_title(&title);
         listbox.append(&row);
     }
-}
-
-// Helper functions for default data
-fn get_sorted_available_encodings() -> Vec<String> {
-    let mut encodings = vec![
-        "UTF-8 (recommended)".to_string(),
-        "CP1250 (Windows-1250)".to_string(),
-        "CP1251 (Windows Cyrillic)".to_string(),
-        "CP1252 (Windows Latin)".to_string(),
-        "ISO-8859-1 (Latin-1)".to_string(),
-        "ISO-8859-2 (Latin-2)".to_string(),
-        "ISO-8859-5 (Cyrillic)".to_string(),
-        "KOI8-R (Russian)".to_string(),
-        "KOI8-U (Ukrainian)".to_string(),
-        "ASCII".to_string(),
-        "UTF-16".to_string(),
-        "UTF-32".to_string(),
-    ];
-    
-    // Remove items that are already in active list
-    let active_encodings = ConfigManager::load_encoding_order();
-    encodings.retain(|item| !active_encodings.contains(item));
-    
-    // Sort alphabetically
-    encodings.sort();
-    encodings
-}
-
-fn get_sorted_available_languages() -> Vec<String> {
-    let mut languages = vec![
-        // Balkanski jezici
-        "Croatian (hrv)".to_string(),
-        "Bosnian (bos)".to_string(),
-        "Montenegrin (cnr)".to_string(),
-        "Slovenian (slv)".to_string(),
-        "Bulgarian (bul)".to_string(),
-        "Macedonian (mkd)".to_string(),
-        "Albanian (alb)".to_string(),
-        "Greek (gre)".to_string(),
-        "Romanian (rum)".to_string(),
-        
-        // Zapadnoevropski jezici
-        "Spanish (spa)".to_string(),
-        "Italian (ita)".to_string(),
-        "Portuguese (por)".to_string(),
-        "Dutch (dut)".to_string(),
-        "Swedish (swe)".to_string(),
-        "Norwegian (nor)".to_string(),
-        "Danish (dan)".to_string(),
-        "Finnish (fin)".to_string(),
-        "Icelandic (ice)".to_string(),
-        
-        // Centralnoevropski jezici
-        "Polish (pol)".to_string(),
-        "Czech (cze)".to_string(),
-        "Slovak (slo)".to_string(),
-        "Hungarian (hun)".to_string(),
-        
-        // Istočnoevropski jezici
-        "Russian (rus)".to_string(),
-        "Ukrainian (ukr)".to_string(),
-        "Belarusian (bel)".to_string(),
-        
-        // Ostali svetski jezici
-        "Japanese (jpn)".to_string(),
-        "Korean (kor)".to_string(),
-        "Chinese (chi)".to_string(),
-        "Arabic (ara)".to_string(),
-        "Hebrew (heb)".to_string(),
-        "Hindi (hin)".to_string(),
-        "Thai (tha)".to_string(),
-        "Vietnamese (vie)".to_string(),
-    ];
-    
-    // Remove items that are already in active list
-    let active_languages = ConfigManager::load_language_order();
-    languages.retain(|item| !active_languages.contains(item));
-    
-    // Sort alphabetically
-    languages.sort();
-    languages
 }

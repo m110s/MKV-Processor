@@ -9,7 +9,7 @@ use gtk4::{
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use crate::app::config::ConfigManager;
+use crate::ui::catalog_combo::{self, CatalogKind};
 
 pub struct UIComponents {
     pub file_label: Label,
@@ -295,14 +295,10 @@ fn create_advanced_section() -> (GtkBox, AdvancedComponents) {
     audio_file_row.set_child(Some(&audio_file_box));
 
     // Language selection
-    let language_strings = ConfigManager::load_language_order();
-    let language_list = StringList::new(&language_strings.iter().map(|s| s.as_str()).collect::<Vec<&str>>());
     let language_combo = adw::ComboRow::new();
     language_combo.set_title("Audio language");
-    language_combo.set_model(Some(&language_list));
-    language_combo.set_selected(0);
     language_combo.add_css_class("combo-row-wide");
-    setup_combo_row_factory(&language_combo);
+    catalog_combo::setup(&language_combo, CatalogKind::AudioLanguage);
 
     // Volume selection
     let volume_strings = vec![
@@ -537,24 +533,16 @@ fn create_srt_section() -> (GtkBox, Label, Button, adw::ComboRow, adw::ComboRow,
     srt_file_row.set_child(Some(&srt_file_box));
 
     // Encoding selection
-    let encoding_strings = ConfigManager::load_encoding_order();
-    let encoding_list = StringList::new(&encoding_strings.iter().map(|s| s.as_str()).collect::<Vec<&str>>());
     let encoding_combo = adw::ComboRow::new();
     encoding_combo.set_title("Subtitle encoding");
-    encoding_combo.set_model(Some(&encoding_list));
-    encoding_combo.set_selected(0);
     encoding_combo.add_css_class("combo-row-wide");
-    setup_combo_row_factory(&encoding_combo);
+    catalog_combo::setup(&encoding_combo, CatalogKind::SubtitleEncoding);
 
     // Language selection
-    let language_strings = ConfigManager::load_language_order();
-    let language_list = StringList::new(&language_strings.iter().map(|s| s.as_str()).collect::<Vec<&str>>());
     let language_combo = adw::ComboRow::new();
     language_combo.set_title("Subtitle language");
-    language_combo.set_model(Some(&language_list));
-    language_combo.set_selected(0);
     language_combo.add_css_class("combo-row-wide");
-    setup_combo_row_factory(&language_combo);
+    catalog_combo::setup(&language_combo, CatalogKind::SubtitleLanguage);
 
     // Overlap detection row — title left, result label right (same layout as ComboRow)
     let overlap_row = adw::ActionRow::new();

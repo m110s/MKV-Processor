@@ -2,9 +2,11 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 
 mod app;
+mod catalog;
 mod models;
 mod processing;
 mod queue_qc;
+mod settings;
 mod sidebar;
 mod ui;
 mod utils;
