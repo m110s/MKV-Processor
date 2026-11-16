@@ -556,3 +556,49 @@ fn fill_languages_page(page: &adw::PreferencesPage, dialog: &adw::PreferencesDia
          when automatic detection is not confident. Drag to reorder.",
     ));
 }
+
+/// Prozor "Keyboard Shortcuts" (Ctrl+?) — AdwShortcutsDialog (libadwaita 1.8)
+pub fn show_shortcuts_dialog(app_instance: App) {
+    let window = app_instance.borrow().window.clone();
+    let dialog = adw::ShortcutsDialog::new();
+
+    let section = |title: &str, items: &[(&str, &str)]| {
+        let section = adw::ShortcutsSection::new(Some(title));
+        for (name, accel) in items {
+            section.add(adw::ShortcutsItem::new(name, accel));
+        }
+        section
+    };
+
+    dialog.add(section("General", &[
+        ("Add Video", "<Control>o"),
+        ("Preferences", "<Control>comma"),
+        ("Keyboard Shortcuts", "<Control>question"),
+    ]));
+    dialog.add(section("Files", &[
+        ("Open", "Return"),
+        ("Parent Folder", "BackSpace <Alt>Up"),
+        ("Clear Selection / Parent Folder", "Escape"),
+        ("Select All", "<Control>a"),
+        ("Cut", "<Control>x"),
+        ("Copy", "<Control>c"),
+        ("Paste", "<Control>v"),
+        ("Rename", "F2"),
+        ("New Folder", "<Shift><Control>n"),
+        ("Copy Path", "<Shift><Control>c"),
+        ("Move to Trash", "Delete"),
+        ("Delete Permanently", "<Shift>Delete"),
+        ("Refresh", "F5"),
+        ("Context Menu", "Menu <Shift>F10"),
+    ]));
+    dialog.add(section("Bookmarks", &[
+        ("Open", "Return"),
+        ("Remove", "Delete"),
+        ("Context Menu", "Menu <Shift>F10"),
+    ]));
+    dialog.add(section("Lists", &[
+        ("Previous / Next Stream or Queue Entry", "Up Down"),
+    ]));
+
+    dialog.present(Some(&window));
+}

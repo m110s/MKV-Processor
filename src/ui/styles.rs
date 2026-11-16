@@ -186,6 +186,11 @@ pub fn setup_css() {
              outline-color: transparent;
          }
 
+         /* Bookmarks (AdwSidebar) — ikonice u accent boji kao u listi fajlova */
+         .bookmarks-sidebar row image.icon {
+             color: @accent_color;
+         }
+
          /* Recent Files Styles */
          .recent-file-row {
              padding: 4px;

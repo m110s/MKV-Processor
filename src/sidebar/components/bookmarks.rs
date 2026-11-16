@@ -2,14 +2,19 @@
 //! Bookmarks u Files tabu. Ključ je PUTANJA (ranije ime foldera — dva foldera
 //! "Season 1" su se brisala/premeštala zajedno).
 use gtk4::prelude::*;
-use gtk4::Button;
+use gtk4::{gdk, gio, glib};
 use libadwaita as adw;
 use libadwaita::prelude::*;
-use std::cell::RefCell;
-use std::path::Path;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 
 use crate::app::config::ConfigManager;
+use crate::sidebar::components::file_browser::{paste_items, ClipOp, FileBrowser, PasteResult};
+
+/// Sadržaj prevlačenja bookmark-a (promena redosleda) — prefiks da tekst
+/// prevučen iz drugih programa ne bude shvaćen kao bookmark
+const BOOKMARK_DRAG_PREFIX: &str = "mkv-processor-bookmark:";
 
 pub struct BookmarkManager {
     bookmarks: RefCell<Vec<(String, String)>>, // (name, path)
@@ -58,16 +63,14 @@ impl BookmarkManager {
         self.bookmarks.borrow().iter().any(|(_, p)| p == path)
     }
 
-    /// Premesti `dragged` ispred (`after == false`) ili iza `target`
-    pub fn move_bookmark(&self, dragged: &str, target: &str, after: bool) {
+    /// Premesti stavku sa indeksa `from` na indeks `to` (promena redosleda)
+    pub fn move_index(&self, from: usize, to: usize) {
         let mut list = self.bookmarks.borrow_mut();
-        let Some(from) = list.iter().position(|(_, p)| p == dragged) else { return };
-        let item = list.remove(from);
-        let Some(target_idx) = list.iter().position(|(_, p)| p == target) else {
-            list.insert(from, item);
+        if from >= list.len() || to >= list.len() || from == to {
             return;
-        };
-        list.insert(if after { target_idx + 1 } else { target_idx }, item);
+        }
+        let item = list.remove(from);
+        list.insert(to, item);
         drop(list);
         self.save();
     }
@@ -83,124 +86,323 @@ impl Default for BookmarkManager {
     }
 }
 
-/// Red bookmark-a. `on_click(path)` = navigacija, `on_changed()` = lista je
-/// izmenjena (uklanjanje / premeštanje) i treba je ponovo iscrtati.
-pub fn create_bookmark_row(
-    name: &str,
-    path: &str,
-    bookmark_manager: Rc<BookmarkManager>,
-    on_click: Rc<dyn Fn(&str)>,
-    on_changed: Rc<dyn Fn()>,
-) -> adw::ActionRow {
-    let row = adw::ActionRow::new();
-    let exists = Path::new(path).is_dir();
+/// Bookmarks kao `AdwSidebar` (libadwaita 1.9) — isti izgled kao "Places" u Nautilusu.
+///
+/// - klik / Enter: otvori folder u Files tabu; bookmark trenutnog foldera je istaknut
+/// - desni klik / Menu: Open, Show in Files, Move Up/Down, Remove; Delete = Remove
+/// - prevlačenje bookmark-a: promena redosleda (AdwSidebar to nema — DragSource na
+///   unutrašnjem GtkListBox-u, red → indeks; ako se struktura promeni, ostaje Move Up/Down)
+/// - spuštanje fajlova (Files tab, Nautilus) na bookmark: premesti u taj folder,
+///   uz Ctrl kopiraj
+pub struct BookmarksView {
+    pub sidebar: adw::Sidebar,
+    section: adw::SidebarSection,
+    manager: Rc<BookmarkManager>,
+    browser: Weak<FileBrowser>,
+    /// Indeks stavke za koju je otvoren kontekst meni
+    menu_index: Cell<Option<u32>>,
+    actions: gio::SimpleActionGroup,
+}
 
-    let main_container = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
-    main_container.set_margin_start(8);
-    main_container.set_margin_end(8);
-    main_container.set_margin_top(8);
-    main_container.set_margin_bottom(8);
+impl BookmarksView {
+    pub fn new(manager: Rc<BookmarkManager>, browser: &Rc<FileBrowser>) -> Rc<Self> {
+        let sidebar = adw::Sidebar::new();
+        sidebar.add_css_class("bookmarks-sidebar");
+        let section = adw::SidebarSection::new();
+        sidebar.append(section.clone());
 
-    let content_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-    content_box.set_hexpand(true);
+        let placeholder = adw::StatusPage::builder()
+            .icon_name("starred-symbolic")
+            .description("Use + to bookmark the current folder")
+            .build();
+        placeholder.add_css_class("compact");
+        sidebar.set_placeholder(Some(&placeholder));
 
-    let title_label = gtk4::Label::new(Some(name));
-    title_label.set_halign(gtk4::Align::Start);
-    title_label.add_css_class("body");
-    title_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-
-    let icon = gtk4::Image::from_icon_name(if exists { bookmark_icon(path) } else { "dialog-warning-symbolic" });
-    icon.add_css_class("accent");
-    icon.set_valign(gtk4::Align::Center);
-    icon.set_margin_end(4);
-
-    let title_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-    title_row.append(&icon);
-    title_row.append(&title_label);
-
-    let subtitle_label = gtk4::Label::new(Some(if exists { path } else { "Folder not found" }));
-    subtitle_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-    subtitle_label.set_halign(gtk4::Align::Start);
-    subtitle_label.add_css_class("caption");
-    subtitle_label.set_max_width_chars(50);
-    subtitle_label.set_margin_top(4);
-    subtitle_label.set_margin_start(16);
-
-    content_box.append(&title_row);
-    content_box.append(&subtitle_label);
-    if !exists {
-        content_box.add_css_class("dim-label");
-    }
-
-    let remove_btn = Button::from_icon_name("edit-delete-symbolic");
-    remove_btn.add_css_class("flat");
-    remove_btn.add_css_class("circular");
-    remove_btn.set_valign(gtk4::Align::Center);
-    remove_btn.set_tooltip_text(Some("Remove bookmark"));
-
-    {
-        let manager = bookmark_manager.clone();
-        let path = path.to_string();
-        let on_changed = on_changed.clone();
-        remove_btn.connect_clicked(move |_| {
-            manager.remove_bookmark(&path);
-            // Posle idle-a: handler pripada redu koji rebuild uništava
-            let on_changed = on_changed.clone();
-            gtk4::glib::idle_add_local_once(move || on_changed());
+        let view = Rc::new(Self {
+            sidebar,
+            section,
+            manager,
+            browser: Rc::downgrade(browser),
+            menu_index: Cell::new(None),
+            actions: gio::SimpleActionGroup::new(),
         });
-    }
 
-    main_container.append(&content_box);
-    main_container.append(&remove_btn);
+        view.setup_activation();
+        view.setup_menu();
+        view.setup_shortcuts();
+        view.setup_drop();
+        view.setup_reorder_drag();
 
-    // DnD za promenu redosleda — sadržaj = putanja
-    let drag_source = gtk4::DragSource::new();
-    drag_source.set_actions(gtk4::gdk::DragAction::MOVE);
-    {
-        let path = path.to_string();
-        drag_source.connect_prepare(move |_, _, _| Some(gtk4::gdk::ContentProvider::for_value(&path.to_value())));
-    }
-    {
-        let row = row.clone();
-        drag_source.connect_drag_begin(move |source, _| {
-            source.set_icon(Some(&gtk4::WidgetPaintable::new(Some(&row))), 0, 0);
-        });
-    }
-    row.add_controller(drag_source);
-
-    let drop_target = gtk4::DropTarget::new(gtk4::glib::Type::STRING, gtk4::gdk::DragAction::MOVE);
-    {
-        let target_path = path.to_string();
-        let manager = bookmark_manager.clone();
-        let on_changed = on_changed.clone();
-        drop_target.connect_drop(move |target, value, _x, y| {
-            let Ok(dragged) = value.get::<String>() else { return false };
-            if dragged == target_path || !manager.has_bookmark(&dragged) {
-                return false;
+        // Isticanje bookmark-a trenutnog foldera
+        let weak = Rc::downgrade(&view);
+        browser.connect_navigated(move |path| {
+            if let Some(v) = weak.upgrade() {
+                v.sync_selection(path);
             }
-            let after = target.widget().is_some_and(|w| y > w.height() as f64 / 2.0);
-            manager.move_bookmark(&dragged, &target_path, after);
-            let on_changed = on_changed.clone();
-            gtk4::glib::idle_add_local_once(move || on_changed());
-            true
+        });
+
+        view.rebuild();
+        view
+    }
+
+    pub fn rebuild(&self) {
+        self.section.remove_all();
+        for (name, path) in self.manager.get_bookmarks() {
+            let exists = Path::new(&path).is_dir();
+            let item = adw::SidebarItem::new(&name);
+            item.set_icon_name(Some(if exists { bookmark_icon(&path) } else { "dialog-warning-symbolic" }));
+            item.set_subtitle(Some(if exists { path.as_str() } else { "Folder not found" }));
+            item.set_tooltip(Some(&if exists { path.clone() } else { format!("Folder not found:\n{}", path) }));
+            self.section.append(item);
+        }
+        if let Some(b) = self.browser.upgrade() {
+            let current = b.current_path.borrow().clone();
+            self.sync_selection(&current);
+        }
+    }
+
+    fn sync_selection(&self, current: &Path) {
+        let index = self
+            .manager
+            .get_bookmarks()
+            .iter()
+            .position(|(_, p)| Path::new(p) == current)
+            .map(|i| i as u32)
+            .unwrap_or(gtk4::INVALID_LIST_POSITION);
+        if self.sidebar.selected() != index {
+            self.sidebar.set_selected(index);
+        }
+    }
+
+    fn path_at(&self, index: u32) -> Option<String> {
+        self.manager.get_bookmarks().get(index as usize).map(|(_, p)| p.clone())
+    }
+
+    fn open(&self, index: u32) {
+        let (Some(path), Some(browser)) = (self.path_at(index), self.browser.upgrade()) else { return };
+        browser.navigate(Path::new(&path), None);
+        // navigate ne uspe za nepostojeći folder — vrati isticanje
+        let current = browser.current_path.borrow().clone();
+        self.sync_selection(&current);
+    }
+
+    fn remove(&self, index: u32) {
+        if let Some(path) = self.path_at(index) {
+            self.manager.remove_bookmark(&path);
+            self.rebuild();
+        }
+    }
+
+    fn move_by(&self, index: u32, delta: i32) {
+        let to = index as i32 + delta;
+        if to >= 0 {
+            self.manager.move_index(index as usize, to as usize);
+            self.rebuild();
+        }
+    }
+
+    /// Indeks reda koji ima fokus (za tastaturu)
+    fn focused_index(&self) -> Option<u32> {
+        let focus = self.sidebar.root()?.focus()?;
+        let row = if let Some(r) = focus.downcast_ref::<gtk4::ListBoxRow>() {
+            r.clone()
+        } else {
+            focus.ancestor(gtk4::ListBoxRow::static_type())?.downcast().ok()?
+        };
+        row.is_ancestor(&self.sidebar).then(|| row.index()).filter(|&i| i >= 0).map(|i| i as u32)
+    }
+
+    fn setup_activation(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.sidebar.connect_activated(move |_, index| {
+            if let Some(v) = weak.upgrade() {
+                v.open(index);
+            }
         });
     }
-    row.add_controller(drop_target);
 
-    row.set_child(Some(&main_container));
-    row.set_tooltip_text(Some(&if exists {
-        format!("{}\n\n{}", name, path)
-    } else {
-        format!("{}\n\nFolder not found:\n{}", name, path)
-    }));
+    fn setup_menu(self: &Rc<Self>) {
+        let add = |name: &str, f: fn(&BookmarksView, u32)| {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                let Some(v) = weak.upgrade() else { return };
+                if let Some(index) = v.menu_index.get().or_else(|| v.focused_index()) {
+                    f(&v, index);
+                }
+            });
+            self.actions.add_action(&action);
+        };
+        add("open", |v, i| v.open(i));
+        add("show-in-files", |v, i| {
+            let Some(path) = v.path_at(i) else { return };
+            let window = v.sidebar.root().and_downcast::<gtk4::Window>();
+            gtk4::FileLauncher::new(Some(&gio::File::for_path(path))).launch(
+                window.as_ref(),
+                gio::Cancellable::NONE,
+                |_| {},
+            );
+        });
+        add("move-up", |v, i| v.move_by(i, -1));
+        add("move-down", |v, i| v.move_by(i, 1));
+        add("remove", |v, i| v.remove(i));
+        self.sidebar.insert_action_group("bm", Some(&self.actions));
 
-    row.set_activatable(true);
-    {
-        let path = path.to_string();
-        row.connect_activated(move |_| on_click(&path));
+        let menu = gio::Menu::new();
+        let open = gio::Menu::new();
+        open.append(Some("Open"), Some("bm.open"));
+        open.append(Some("Show in Files"), Some("bm.show-in-files"));
+        menu.append_section(None, &open);
+        let order = gio::Menu::new();
+        order.append(Some("Move Up"), Some("bm.move-up"));
+        order.append(Some("Move Down"), Some("bm.move-down"));
+        menu.append_section(None, &order);
+        let remove = gio::Menu::new();
+        remove.append(Some("Remove"), Some("bm.remove"));
+        menu.append_section(None, &remove);
+        self.sidebar.set_menu_model(Some(&menu));
+
+        let weak = Rc::downgrade(self);
+        self.sidebar.connect_setup_menu(move |_, item| {
+            let Some(v) = weak.upgrade() else { return };
+            let index = item.map(|i| i.index());
+            v.menu_index.set(index);
+            let count = v.manager.get_bookmarks().len() as u32;
+            let set = |name: &str, on: bool| {
+                if let Some(a) = v.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                    a.set_enabled(on);
+                }
+            };
+            let exists = index.and_then(|i| v.path_at(i)).is_some_and(|p| Path::new(&p).is_dir());
+            set("open", exists);
+            set("show-in-files", exists);
+            set("move-up", index.is_some_and(|i| i > 0));
+            set("move-down", index.is_some_and(|i| i + 1 < count));
+            set("remove", index.is_some());
+        });
     }
 
-    row
+    fn setup_shortcuts(self: &Rc<Self>) {
+        // Delete na redu sa fokusom (meni nije otvoren → menu_index = None)
+        let weak = Rc::downgrade(self);
+        let action = gtk4::CallbackAction::new(move |_, _| {
+            let Some(v) = weak.upgrade() else { return glib::Propagation::Proceed };
+            match v.focused_index() {
+                Some(i) => {
+                    v.remove(i);
+                    glib::Propagation::Stop
+                }
+                None => glib::Propagation::Proceed,
+            }
+        });
+        let controller = gtk4::ShortcutController::new();
+        if let Some(trigger) = gtk4::ShortcutTrigger::parse_string("Delete|KP_Delete") {
+            controller.add_shortcut(gtk4::Shortcut::new(Some(trigger), Some(action)));
+        }
+        self.sidebar.add_controller(controller);
+    }
+
+    /// Spuštanje: fajlovi → premesti/kopiraj u folder bookmark-a; bookmark → nov redosled
+    fn setup_drop(self: &Rc<Self>) {
+        self.sidebar.setup_drop_target(
+            gdk::DragAction::MOVE | gdk::DragAction::COPY,
+            &[gdk::FileList::static_type(), String::static_type()],
+        );
+        self.sidebar.connect_drop_enter(|_, _| gdk::DragAction::MOVE);
+
+        let weak = Rc::downgrade(self);
+        self.sidebar.connect_drop(move |_, index, value, action| {
+            weak.upgrade().is_some_and(|v| v.handle_drop(index, value, action))
+        });
+    }
+
+    fn handle_drop(self: &Rc<Self>, index: u32, value: &glib::Value, action: gdk::DragAction) -> bool {
+        if let Ok(text) = value.get::<String>() {
+            let Some(from) = text.strip_prefix(BOOKMARK_DRAG_PREFIX).and_then(|n| n.parse::<usize>().ok()) else {
+                return false;
+            };
+            self.manager.move_index(from, index as usize);
+            // Posle idle-a: drop handler pripada listi koju rebuild menja
+            let weak = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(v) = weak.upgrade() {
+                    v.rebuild();
+                }
+            });
+            return true;
+        }
+
+        let Ok(list) = value.get::<gdk::FileList>() else { return false };
+        let Some(target) = self.path_at(index).map(PathBuf::from) else { return false };
+        let sources: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
+        if sources.is_empty() || !target.is_dir() {
+            return false;
+        }
+        let op = if action.contains(gdk::DragAction::MOVE) { ClipOp::Cut } else { ClipOp::Copy };
+        self.drop_files(sources, target, op);
+        true
+    }
+
+    fn drop_files(&self, sources: Vec<PathBuf>, target: PathBuf, op: ClipOp) {
+        let browser = self.browser.clone();
+        let folder = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        glib::spawn_future_local(async move {
+            let results = gio::spawn_blocking(move || paste_items(&sources, &target, op))
+                .await
+                .unwrap_or_default();
+            let Some(b) = browser.upgrade() else { return };
+            let done = results.iter().filter(|r| matches!(r, PasteResult::Done(_))).count();
+            let failed: Vec<_> = results
+                .iter()
+                .filter_map(|r| if let PasteResult::Failed(n, e) = r { Some((n, e)) } else { None })
+                .collect();
+            let verb = if op == ClipOp::Copy { "Copied" } else { "Moved" };
+            if let Some((name, err)) = failed.first() {
+                let inf = if op == ClipOp::Copy { "copy" } else { "move" };
+                b.toast_message(&format!("Couldn't {} “{}”: {}", inf, name, err), true);
+            } else if done > 0 {
+                let what = if done == 1 { "1 item".to_string() } else { format!("{} items", done) };
+                b.toast_message(&format!("{} {} to “{}”", verb, what, folder), false);
+            }
+        });
+    }
+
+    /// Prevlačenje bookmark-a. AdwSidebar nema ugrađenu promenu redosleda:
+    /// DragSource na unutrašnjem GtkListBox-u, red ispod kursora → indeks.
+    fn setup_reorder_drag(self: &Rc<Self>) {
+        let Some(listbox) = find_descendant::<gtk4::ListBox>(self.sidebar.upcast_ref()) else {
+            eprintln!("Bookmarks: GtkListBox not found — drag to reorder disabled");
+            return;
+        };
+        let drag = gtk4::DragSource::new();
+        drag.set_actions(gdk::DragAction::MOVE);
+        let lb = listbox.clone();
+        drag.connect_prepare(move |source, _x, y| {
+            let row = lb.row_at_y(y as i32)?;
+            let index = row.index();
+            if index < 0 {
+                return None;
+            }
+            let (w, h) = (row.width(), row.height());
+            source.set_icon(Some(&gtk4::WidgetPaintable::new(Some(&row))), w / 2, h / 2);
+            Some(gdk::ContentProvider::for_value(&format!("{}{}", BOOKMARK_DRAG_PREFIX, index).to_value()))
+        });
+        listbox.add_controller(drag);
+    }
+}
+
+fn find_descendant<T: IsA<gtk4::Widget>>(w: &gtk4::Widget) -> Option<T> {
+    if let Some(t) = w.downcast_ref::<T>() {
+        return Some(t.clone());
+    }
+    let mut child = w.first_child();
+    while let Some(c) = child {
+        if let Some(t) = find_descendant::<T>(&c) {
+            return Some(t);
+        }
+        child = c.next_sibling();
+    }
+    None
 }
 
 fn bookmark_icon(path: &str) -> &'static str {

@@ -194,7 +194,12 @@ impl RecentList {
         // Zatvori popover PRE učitavanja (analiza fajla može da potraje)
         self.popover.popdown();
         if Path::new(&path).exists() {
-            (self.config.open)(&self.app, path);
+            (self.config.open)(&self.app, path.clone());
+            // Prikaži fajl i u Files tabu (folder sa titlovima je odmah tu)
+            let browser = self.app.try_borrow().ok().and_then(|a| a.file_browser.clone());
+            if let Some(browser) = browser {
+                browser.reveal(Path::new(&path));
+            }
         } else {
             self.toast("File no longer exists");
             self.refresh();

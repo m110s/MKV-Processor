@@ -49,7 +49,7 @@ const RELOAD_DEBOUNCE: Duration = Duration::from_millis(300);
 const GNOME_COPIED_FILES: &str = "x-special/gnome-copied-files";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ClipOp {
+pub(crate) enum ClipOp {
     Copy,
     Cut,
 }
@@ -64,7 +64,7 @@ struct Clip {
 
 /// Rezultat paste-a jedne stavke
 #[derive(Debug)]
-enum PasteResult {
+pub(crate) enum PasteResult {
     Done(String),
     Skipped(String, &'static str),
     Failed(String, String),
@@ -90,6 +90,8 @@ pub struct FileBrowser {
     app: Rc<RefCell<MkvProcessorApp>>,
     toast_overlay: adw::ToastOverlay,
     window: adw::ApplicationWindow,
+    /// Pozivaju se posle svake promene foldera (npr. isticanje bookmark-a)
+    on_navigated: RefCell<Vec<Box<dyn Fn(&Path)>>>,
 }
 
 impl FileBrowser {
@@ -131,6 +133,7 @@ impl FileBrowser {
             app,
             toast_overlay,
             window,
+            on_navigated: RefCell::new(Vec::new()),
         });
 
         browser.setup_actions();
@@ -159,6 +162,9 @@ impl FileBrowser {
 
         let had_focus = self.list_has_focus();
         *self.current_path.borrow_mut() = path.to_path_buf();
+        for f in self.on_navigated.borrow().iter() {
+            f(path);
+        }
         self.set_items(&items);
         self.update_breadcrumb();
         self.start_monitor();
@@ -172,6 +178,32 @@ impl FileBrowser {
             None => {}
         }
         self.update_actions();
+    }
+
+    pub fn connect_navigated(&self, f: impl Fn(&Path) + 'static) {
+        self.on_navigated.borrow_mut().push(Box::new(f));
+    }
+
+    /// Prikaži fajl u Files tabu: otvori njegov folder, izaberi ga i prebaci
+    /// sidebar na Files tab (npr. posle otvaranja iz Recent liste)
+    pub fn reveal(self: &Rc<Self>, file: &Path) {
+        let Some(dir) = file.parent() else { return };
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string());
+        if *self.current_path.borrow() == dir {
+            if let Some(name) = name.as_deref() {
+                self.reload();
+                self.select_name(name);
+            }
+        } else {
+            self.navigate(dir, name.as_deref());
+        }
+        if let Some(stack) = self.widget.ancestor(adw::ViewStack::static_type()).and_downcast::<adw::ViewStack>() {
+            stack.set_visible_child_name("files");
+        }
+    }
+
+    pub(crate) fn toast_message(&self, text: &str, long: bool) {
+        if long { self.toast(text) } else { self.toast_short(text) }
     }
 
     pub fn go_up(self: &Rc<Self>) {
@@ -277,7 +309,7 @@ impl FileBrowser {
         let path = self.current_path.borrow();
         let display = match dirs::home_dir().and_then(|home| path.strip_prefix(&home).ok().map(PathBuf::from)) {
             Some(rel) if rel.as_os_str().is_empty() => "Home".to_string(),
-            Some(rel) => format!("Home › {}", rel.display()).replace('/', " › "),
+            Some(rel) => format!("Home > {}", rel.display()),
             None => path.display().to_string(),
         };
         self.breadcrumb.set_text(&display);
@@ -356,7 +388,7 @@ impl FileBrowser {
     }
 
     /// Izaberi tačno ove stavke (ostale poništi) i prikaži prvu
-    fn select_names(&self, names: &[String]) {
+    fn select_names(&self, names: &[String], focus: bool) {
         let n = self.list_store.n_items();
         let selected = gtk4::Bitset::new_empty();
         let mut first = None;
@@ -368,7 +400,8 @@ impl FileBrowser {
         }
         self.selection.set_selection(&selected, &gtk4::Bitset::new_range(0, n));
         if let Some(pos) = first {
-            self.list_view.scroll_to(pos, ListScrollFlags::NONE, None);
+            let flags = if focus { ListScrollFlags::FOCUS } else { ListScrollFlags::NONE };
+            self.list_view.scroll_to(pos, flags, None);
         }
     }
 
@@ -433,11 +466,6 @@ impl FileBrowser {
                 b.update_actions();
             }
         });
-    }
-
-    /// Grupa akcija `fb.*` — za dugmad van liste (npr. Refresh u zaglavlju)
-    pub fn actions(&self) -> gio::SimpleActionGroup {
-        self.actions.clone()
     }
 
     fn set_enabled(&self, name: &str, enabled: bool) {
@@ -663,7 +691,9 @@ impl FileBrowser {
             if *b.current_path.borrow() == dest_dir {
                 b.reload();
                 if !done.is_empty() {
-                    b.select_names(&done);
+                    // Fokus na nalepljenu stavku — inače ostane na redu koji je
+                    // ubacivanje pomerilo (okvir oko susednog reda)
+                    b.select_names(&done, true);
                 }
             }
             b.update_actions();
@@ -860,7 +890,8 @@ impl FileBrowser {
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("delete", "Delete");
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancel"));
+        // Fokus na Delete: Shift+Delete pa Enter briše; Escape odustaje
+        dialog.set_default_response(Some("delete"));
         dialog.set_close_response("cancel");
 
         let weak = Rc::downgrade(self);
@@ -1177,7 +1208,8 @@ fn build_factory(
         // Prevlačenje: fajl ispod kursora (glavni prozor prima jedan gio::File),
         // a ako je deo selekcije, i svi izabrani fajlovi kao FileList (Nautilus...)
         let drag = gtk4::DragSource::new();
-        drag.set_actions(gdk::DragAction::COPY);
+        // COPY za glavni prozor, MOVE za spuštanje na bookmark (i Nautilus)
+        drag.set_actions(gdk::DragAction::COPY | gdk::DragAction::MOVE);
         drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let weak_item = list_item.downgrade();
         let sel = selection_setup.clone();
@@ -1316,7 +1348,7 @@ fn parse_gnome_copied_files(text: &str) -> Option<(Vec<PathBuf>, ClipOp)> {
 }
 
 /// Kopiraj / premesti sve izvore u `dest_dir` (u pozadinskom thread-u)
-fn paste_items(sources: &[PathBuf], dest_dir: &Path, op: ClipOp) -> Vec<PasteResult> {
+pub(crate) fn paste_items(sources: &[PathBuf], dest_dir: &Path, op: ClipOp) -> Vec<PasteResult> {
     sources
         .iter()
         .map(|src| {

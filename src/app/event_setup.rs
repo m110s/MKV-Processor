@@ -242,6 +242,18 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
     });
     app.add_action(&about_action);
 
+    // Keyboard Shortcuts
+    let shortcuts_action = gio::SimpleAction::new("shortcuts", None);
+    let app_clone_shortcuts = app_instance.clone();
+    shortcuts_action.connect_activate(move |_, _| {
+        crate::app::dialogs::show_shortcuts_dialog(app_clone_shortcuts.clone());
+    });
+    app.add_action(&shortcuts_action);
+
+    app.set_accels_for_action("app.shortcuts", &["<Control>question"]);
+    app.set_accels_for_action("app.settings", &["<Control>comma"]);
+    app.set_accels_for_action("app.add-video", &["<Control>o"]);
+
     // Add Video action
     let add_video_action = gio::SimpleAction::new("add-video", None);
     let app_clone_video = app_instance.clone();

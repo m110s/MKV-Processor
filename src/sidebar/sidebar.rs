@@ -95,6 +95,7 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> (adw::Navig
 
     let settings_section = gio::Menu::new();
     settings_section.append(Some("Preferences"), Some("app.settings"));
+    settings_section.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
     menu_model.append_section(None, &settings_section);
 
     let about_section = gio::Menu::new();
