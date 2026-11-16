@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{
     Button, Label, ListBox, TextView, Entry, Frame,
-    ProgressBar, ToggleButton, gio,
+    ProgressBar, ToggleButton,
     Box as GtkBox, Stack,
 };
 use libadwaita as adw;
@@ -68,7 +68,7 @@ pub struct MkvProcessorApp {
     pub engine_indicator_label: Label,
 
     // File browser state for refresh after processing
-    pub file_browser_list_store: Option<gio::ListStore>,
+    pub file_browser: Option<Rc<crate::sidebar::components::FileBrowser>>,
     pub file_browser_current_path: Option<Rc<RefCell<std::path::PathBuf>>>,
 
     // Rename panel
@@ -231,7 +231,7 @@ impl MkvProcessorApp {
             // 🎯 NOVO: Engine indicator
             engine_indicator_label,
 
-            file_browser_list_store: None,
+            file_browser: None,
             file_browser_current_path: None,
 
             // Placeholders — replaced in sidebar setup block below

@@ -13,7 +13,8 @@ use crate::settings;
 pub struct ConfigManager;
 
 impl ConfigManager {
-    const MAX_RECENT_FILES: usize = 10;
+    /// Po vrsti (video / titlovi)
+    const MAX_RECENT_FILES: usize = 15;
 
     pub fn get_config_dir() -> PathBuf {
         settings::config_dir()
@@ -104,11 +105,19 @@ impl ConfigManager {
     }
 
     // ── Recent files (poseban fajl — podaci, ne podešavanja) ────────────────
+    /// Video i titlovi dele recent_files.json, ali svaka vrsta ima svoj limit —
+    /// ranije je zajednički limit od 10 značio da učitani titlovi izbacuju videe.
     pub fn add_recent_file(file_path: String) {
         let mut recent_files = Self::load_recent_files();
         recent_files.retain(|f| f.path != file_path);
         recent_files.insert(0, RecentFile::new(file_path));
-        recent_files.truncate(Self::MAX_RECENT_FILES);
+
+        let mut counts = std::collections::HashMap::new();
+        recent_files.retain(|f| {
+            let n = counts.entry(f.kind()).or_insert(0usize);
+            *n += 1;
+            *n <= Self::MAX_RECENT_FILES
+        });
         Self::save_recent_files(&recent_files);
     }
 
@@ -119,14 +128,14 @@ impl ConfigManager {
             .unwrap_or_default()
     }
 
-    pub fn save_recent_files(files: &Vec<RecentFile>) {
+    pub fn save_recent_files(files: &[RecentFile]) {
         match serde_json::to_string_pretty(files) {
             Ok(json) => {
                 if let Err(e) = fs::write(Self::get_recent_files_config_path(), json) {
-                    println!("⚠️ Error saving recent files: {}", e);
+                    eprintln!("⚠️ Error saving recent files: {}", e);
                 }
             }
-            Err(e) => println!("⚠️ Error serializing recent files: {}", e),
+            Err(e) => eprintln!("⚠️ Error serializing recent files: {}", e),
         }
     }
 
@@ -136,8 +145,11 @@ impl ConfigManager {
         Self::save_recent_files(&recent_files);
     }
 
-    pub fn clear_recent_files() {
-        Self::save_recent_files(&Vec::new());
+    /// Briše samo jednu vrstu (Clear u video listi više ne briše i titlove)
+    pub fn clear_recent_files(kind: crate::utils::file_types::FileKind) {
+        let mut recent_files = Self::load_recent_files();
+        recent_files.retain(|f| f.kind() != kind);
+        Self::save_recent_files(&recent_files);
     }
 
     // ── Liste za padajuće menije (ID-jevi; redosled = redosled u meniju) ────
@@ -221,16 +233,9 @@ impl ConfigManager {
         }
     }
 
-    pub fn load_bookmarks() -> Vec<(String, String)> {
-        let path = Self::get_bookmarks_config_path();
-        
-        if let Ok(content) = fs::read_to_string(path) {
-            if let Ok(bookmarks) = serde_json::from_str(&content) {
-                println!("📂 Loaded bookmarks");
-                return bookmarks;
-            }
-        }
-        
-        Vec::new()
+    /// `None` = bookmarks.json ne postoji (prvo pokretanje) ili je neispravan
+    pub fn load_bookmarks() -> Option<Vec<(String, String)>> {
+        let content = fs::read_to_string(Self::get_bookmarks_config_path()).ok()?;
+        serde_json::from_str(&content).ok()
     }
 }

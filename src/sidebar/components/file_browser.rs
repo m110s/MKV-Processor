@@ -1,256 +1,1142 @@
 // sidebar/components/file_browser.rs
+//! Files tab: lista foldera/medija fajlova sa kontekst menijem i prečicama.
+//!
+//! Sve operacije su `gio` akcije u grupi `fb` (instalirana na ScrolledWindow):
+//! kontekst meni i prečice (ShortcutController na ListView-u) pozivaju ISTE
+//! akcije, a omogućenost akcija prati selekciju i clipboard — pa meni uvek
+//! prikazuje šta stvarno može da se uradi.
+//!
+//! Selekcija: više stavki (Ctrl+klik, Shift+klik, Ctrl+A). ".." se nikad ne
+//! računa u izabrane stavke.
+//!
+//! Clipboard je SISTEMSKI (isti format kao Nautilus, `x-special/gnome-copied-files`
+//! + `GdkFileList` + `text/uri-list` + putanje kao tekst): Ctrl+C ovde → Ctrl+V u
+//! Nautilusu radi, i obrnuto (uključujući Cut).
+//!
+//! | Akcija          | Prečica                                 |
+//! |-----------------|-----------------------------------------|
+//! | Open            | Enter / dupli klik                      |
+//! | Cut/Copy/Paste  | Ctrl+X / Ctrl+C / Ctrl+V                |
+//! | Select all      | Ctrl+A (ugrađeno u ListView)            |
+//! | Rename          | F2 (samo jedna stavka)                  |
+//! | New Folder      | Ctrl+Shift+N                            |
+//! | Copy Path       | Ctrl+Shift+C                            |
+//! | Move to Trash   | Delete                                  |
+//! | Delete (trajno) | Shift+Delete (uz potvrdu)               |
+//! | Parent folder   | Backspace / Alt+Up                      |
+//! | Escape          | poništi selekciju više stavki, inače gore |
+//! | Refresh         | F5 / Ctrl+R                             |
+//! | Kontekst meni   | Menu / Shift+F10                        |
+
 use gtk4::prelude::*;
-use libadwaita::prelude::*;
-use gtk4::{
-    ScrolledWindow, PolicyType,
-    glib, Label, PopoverMenu
-};
-use gtk4::{DragSource, gdk, gio};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-use std::path::{Path, PathBuf};
-use std::fs;
-use crate::app::{MkvProcessorApp, config::ConfigManager};
-use crate::models::app_state::ClipboardOperation;
-use crate::sidebar::components::FileEntry;
+use gtk4::{gdk, gio, glib, Label, ListScrollFlags, PolicyType, PopoverMenu, ScrolledWindow};
 use libadwaita as adw;
+use libadwaita::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
 
+use crate::app::{config::ConfigManager, MkvProcessorApp};
+use crate::sidebar::components::FileEntry;
+use crate::utils::file_types::{natural_cmp, FileKind};
 
-    pub fn create_file_context_menu() -> PopoverMenu {
-        let popover = PopoverMenu::from_model(None::<&gio::MenuModel>);
+const PARENT_NAME: &str = "..";
+const RELOAD_DEBOUNCE: Duration = Duration::from_millis(300);
+/// Format koji koriste Nautilus i ostali GNOME file manager-i (prvi red copy/cut)
+const GNOME_COPIED_FILES: &str = "x-special/gnome-copied-files";
 
-        // Glavna sekcija
-        let main_menu = gio::Menu::new();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClipOp {
+    Copy,
+    Cut,
+}
 
-        // Sekcija 1: Clipboard
-        let clipboard_section = gio::Menu::new();
-        clipboard_section.append(Some("Paste"), Some("file.paste"));
-        clipboard_section.append(Some("Copy"), Some("file.copy"));
-        clipboard_section.append(Some("Cut"), Some("file.cut"));
-        main_menu.append_section(None, &clipboard_section);
+/// Šta je OVA aplikacija stavila u sistemski clipboard (za prigušene "cut"
+/// stavke i brz paste bez čitanja clipboard-a)
+#[derive(Clone, Debug)]
+struct Clip {
+    paths: Vec<PathBuf>,
+    op: ClipOp,
+}
 
-        // Sekcija 2: File operations
-        let file_section = gio::Menu::new();
-        file_section.append(Some("Rename"), Some("file.rename"));
-        main_menu.append_section(None, &file_section);
+/// Rezultat paste-a jedne stavke
+#[derive(Debug)]
+enum PasteResult {
+    Done(String),
+    Skipped(String, &'static str),
+    Failed(String, String),
+}
 
-        // Sekcija 3: Delete
-        let delete_section = gio::Menu::new();
-        delete_section.append(Some("Delete"), Some("file.delete"));
-        main_menu.append_section(None, &delete_section);
+pub struct FileBrowser {
+    /// Widget koji se ubacuje u Files tab
+    pub widget: ScrolledWindow,
+    /// Trenutni folder (deli se sa rename panelom)
+    pub current_path: Rc<RefCell<PathBuf>>,
+    list_store: gio::ListStore,
+    selection: gtk4::MultiSelection,
+    list_view: gtk4::ListView,
+    breadcrumb: Label,
+    /// Trenutno otvoren kontekst meni (novi pri svakom otvaranju)
+    menu: RefCell<Option<PopoverMenu>>,
+    actions: gio::SimpleActionGroup,
+    clip: Rc<RefCell<Option<Clip>>>,
+    monitor: RefCell<Option<gio::FileMonitor>>,
+    reload_version: Cell<u32>,
+    /// Desni klik je pogodio red (postavlja gesture reda, čita gesture liste)
+    row_hit: Rc<Cell<bool>>,
+    app: Rc<RefCell<MkvProcessorApp>>,
+    toast_overlay: adw::ToastOverlay,
+    window: adw::ApplicationWindow,
+}
 
-        popover.set_menu_model(Some(&main_menu));
-        popover.set_has_arrow(false);
+impl FileBrowser {
+    pub fn new(app: Rc<RefCell<MkvProcessorApp>>, breadcrumb: Label) -> Rc<Self> {
+        let (toast_overlay, window) = {
+            let a = app.borrow();
+            (a.toast_overlay.clone(), a.window.clone())
+        };
 
-        popover
+        let list_store = gio::ListStore::new::<FileEntry>();
+        let selection = gtk4::MultiSelection::new(Some(list_store.clone()));
+
+        let clip: Rc<RefCell<Option<Clip>>> = Rc::new(RefCell::new(None));
+        let row_hit = Rc::new(Cell::new(false));
+        let factory = build_factory(&selection, clip.clone(), row_hit.clone());
+
+        let list_view = gtk4::ListView::new(Some(selection.clone()), Some(factory));
+        list_view.add_css_class("file-browser");
+        list_view.set_show_separators(false);
+
+        let scroll = ScrolledWindow::new();
+        scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
+        scroll.set_vexpand(true);
+        scroll.set_child(Some(&list_view));
+
+        let browser = Rc::new(Self {
+            widget: scroll,
+            current_path: Rc::new(RefCell::new(PathBuf::new())),
+            list_store,
+            selection,
+            list_view,
+            breadcrumb,
+            menu: RefCell::new(None),
+            actions: gio::SimpleActionGroup::new(),
+            clip,
+            monitor: RefCell::new(None),
+            reload_version: Cell::new(0),
+            row_hit,
+            app,
+            toast_overlay,
+            window,
+        });
+
+        browser.setup_actions();
+        browser.setup_shortcuts();
+        browser.setup_activation();
+        browser.setup_context_menu();
+        browser.setup_system_clipboard();
+
+        let start = initial_path();
+        browser.navigate(&start, None);
+        browser
     }
 
-    pub fn setup_file_context_actions(
-    popover: &PopoverMenu,
-    selection_model: &gtk4::SingleSelection,
-    list_store: &gio::ListStore,
-    current_path: Rc<RefCell<PathBuf>>,
-    app_instance: Rc<RefCell<MkvProcessorApp>>,
-) {
-    let selection_clone = selection_model.clone();
-    let selection_clone2 = selection_model.clone();
-    let selection_clone3 = selection_model.clone();
-    let selection_clone4 = selection_model.clone();
-    let app_clone = app_instance.clone();
-    let app_clone_paste = app_instance.clone();
-    let app_clone_cut = app_instance.clone();
-    let app_clone_for_delete = app_instance.clone();
-    let app_clone_for_rename = app_instance.clone();
-    let current_path_clone = current_path.clone();
-    let list_store_clone = list_store.clone();
-    let current_path_clone_delete = current_path.clone();
-    let current_path_clone_rename = current_path.clone();
-    let list_store_clone_delete = list_store.clone();
-    let list_store_clone_rename = list_store.clone();
+    // ── Navigacija ─────────────────────────────────────────────────────────
 
-    // Kreiraj actions
-    let paste_action = gio::SimpleAction::new("paste", None);
-    paste_action.set_enabled(false);
-    let copy_action = gio::SimpleAction::new("copy", None);
-    let cut_action = gio::SimpleAction::new("cut", None);
-    let rename_action = gio::SimpleAction::new("rename", None);
-    let delete_action = gio::SimpleAction::new("delete", None);
-    let paste_action_clone1 = paste_action.clone();
-    let paste_action_clone2 = paste_action.clone();
-
-
-    // Paste handler
-    paste_action.connect_activate(move |_, _| {
-        let dest_path = current_path_clone.borrow();
-        if let Ok(app_ref) = app_clone_paste.try_borrow() {
-            if let Ok(state_ref) = app_ref.state.try_borrow() {
-                if let Some(source_file) = &state_ref.clipboard_file_path {
-                    if state_ref.clipboard_operation != ClipboardOperation::None {
-                        println!("Pasting: {} to: {:?}", source_file, dest_path);
-                        perform_file_operation(
-                            source_file,
-                            &dest_path,
-                            &state_ref.clipboard_operation,
-                            list_store_clone.clone()
-                        );
-                    }
-                }
+    /// Otvori folder; `select` = ime stavke koju treba izabrati (npr. folder iz
+    /// kog smo izašli). Ako folder ne može da se pročita, ostaje se gde jesmo.
+    pub fn navigate(self: &Rc<Self>, path: &Path, select: Option<&str>) {
+        let items = match read_entries(path) {
+            Ok(items) => items,
+            Err(e) => {
+                self.toast(&format!("Can't open “{}”: {}", display_name(path), short_io_error(&e)));
+                return;
             }
+        };
+
+        let had_focus = self.list_has_focus();
+        *self.current_path.borrow_mut() = path.to_path_buf();
+        self.set_items(&items);
+        self.update_breadcrumb();
+        self.start_monitor();
+
+        self.selection.unselect_all();
+        let target = select.and_then(|name| self.position_of(name));
+        let focus = if had_focus { ListScrollFlags::FOCUS } else { ListScrollFlags::NONE };
+        match target {
+            Some(pos) => self.list_view.scroll_to(pos, ListScrollFlags::SELECT | focus, None),
+            None if self.list_store.n_items() > 0 => self.list_view.scroll_to(0, focus, None),
+            None => {}
         }
-    });
-
-    // Copy handler
-    copy_action.connect_activate(move |_, _| {
-        let pos = selection_clone.selected();
-        if let Some(item) = selection_clone.model().and_then(|m| m.item(pos)) {
-            if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                let file_path = entry.full_path();
-                let file_name = entry.filename();
-                if let Ok(app_ref) = app_clone.try_borrow_mut() {
-                    if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                        state_ref.clipboard_file_path = Some(file_path.clone());
-                        state_ref.clipboard_operation = ClipboardOperation::Copy;
-                    }
-                }
-                println!("Copy file: {} ({})", file_name, file_path);
-            }
-        } else {
-            println!("No file selected for copy");
-        }
-        paste_action_clone1.set_enabled(true);
-        println!("Paste enabled after copy");
-    });
-
-        // Cut handler
-        cut_action.connect_activate(move |_, _| {
-            let pos = selection_clone2.selected();
-            if let Some(item) = selection_clone2.model().and_then(|m| m.item(pos)) {
-                if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                    let file_path = entry.full_path();
-                    let file_name = entry.filename();
-                    if let Ok(app_ref) = app_clone_cut.try_borrow_mut() {
-                        if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                            state_ref.clipboard_file_path = Some(file_path.clone());
-                            state_ref.clipboard_operation = ClipboardOperation::Cut;
-                        }
-                    }
-                    println!("Cut file: {} ({})", file_name, file_path);
-                    println!("File marked for cutting - will be moved on paste");
-                }
-            }
-            paste_action_clone2.set_enabled(true);
-            println!("Paste enabled after cut");
-        });
-
-        // Rename handler
-        rename_action.connect_activate(move |_, _| {
-            let pos = selection_clone3.selected();
-            if let Some(item) = selection_clone3.model().and_then(|m| m.item(pos)) {
-                if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                    let file_path = entry.full_path();
-                    let file_name = entry.filename();
-                    let current_dir = current_path_clone_rename.borrow().clone();
-                    show_rename_dialog(&file_name, &file_path, list_store_clone_rename.clone(), &current_dir, app_clone_for_rename.clone());
-                }
-            }
-        });
-
-        delete_action.connect_activate(move |_, _| {
-            let pos = selection_clone4.selected();
-            if let Some(item) = selection_clone4.model().and_then(|m| m.item(pos)) {
-                if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                    let file_path = entry.full_path();
-                    let file_name = entry.filename();
-                    let current_dir = current_path_clone_delete.borrow().clone();
-                    show_delete_confirmation(&file_name, &file_path, list_store_clone_delete.clone(), &current_dir, app_clone_for_delete.clone());
-                }
-            }
-        });
-
-        // Dodaj actions u action group
-        let action_group = gio::SimpleActionGroup::new();
-        action_group.add_action(&paste_action);
-        action_group.add_action(&copy_action);
-        action_group.add_action(&cut_action);
-        action_group.add_action(&rename_action);
-        action_group.add_action(&delete_action);
-
-        // Instaliraj action group na PopoverMenu
-        popover.insert_action_group("file", Some(&action_group));
+        self.update_actions();
     }
 
-    pub fn create_file_browser(
-        app_instance: Rc<RefCell<MkvProcessorApp>>,
-        breadcrumb_label: Label
-    ) -> (ScrolledWindow, Rc<RefCell<PathBuf>>, gio::ListStore, Rc<dyn Fn()>, Rc<dyn Fn()>) {
-    let scroll = ScrolledWindow::new();
-    scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
-    scroll.set_vexpand(true);
-
-    // Create ListStore with FileEntry items
-    let list_store = gio::ListStore::new::<FileEntry>();
-
-    // Load initial path from config
-    let initial_path = if let Some(saved_path) = ConfigManager::load_file_browser_initial_path() {
-        let saved_pathbuf = PathBuf::from(saved_path);
-        if saved_pathbuf.exists() {
-            println!("Using saved initial path: {}", saved_pathbuf.display());
-            saved_pathbuf
-        } else {
-            println!("Saved path doesn't exist, using fallback");
-            get_fallback_initial_path()
+    pub fn go_up(self: &Rc<Self>) {
+        let current = self.current_path.borrow().clone();
+        if let Some(parent) = current.parent() {
+            let came_from = current.file_name().map(|n| n.to_string_lossy().to_string());
+            self.navigate(parent, came_from.as_deref());
         }
-    } else {
-        println!("No saved initial path, using fallback");
-        get_fallback_initial_path()
-    };
+    }
 
-    // Track current path
-    let current_path = Rc::new(RefCell::new(initial_path.clone()));
+    /// Ponovo učitaj trenutni folder, zadrži selekciju i poziciju scroll-a.
+    /// Ako je folder u međuvremenu obrisan / odmontiran, pređi na prvi postojeći roditelj.
+    pub fn reload(self: &Rc<Self>) {
+        let path = self.current_path.borrow().clone();
+        let items = match read_entries(&path) {
+            Ok(items) => items,
+            Err(_) => {
+                if let Some(existing) = path.ancestors().skip(1).find(|p| p.is_dir()) {
+                    self.navigate(&existing.to_path_buf(), None);
+                }
+                return;
+            }
+        };
 
-    // Kreiraj funkciju za azuriranje breadcrumb-a
-    let update_breadcrumb = {
-        let current_path_clone = current_path.clone();
-        let breadcrumb_label_clone = breadcrumb_label.clone();
-        move || {
-            let path = current_path_clone.borrow();
-            let display = if let Some(home) = dirs::home_dir() {
-                if path.starts_with(&home) {
-                    if let Ok(relative) = path.strip_prefix(&home) {
-                        if relative.as_os_str().is_empty() {
-                            "Home".to_string()
-                        } else {
-                            format!("Home > {}", relative.display())
-                        }
-                    } else {
-                        format!("{}", path.display())
+        let selected: Vec<String> = self.selected_entries().iter().map(|e| e.full_path()).collect();
+        self.apply_diff(&items);
+
+        // Stavke koje su zamenjene (promenjena veličina) gube selekciju — vrati je
+        for path in &selected {
+            if let Some(pos) = self.position_of_path(Path::new(path)) {
+                if !self.selection.is_selected(pos) {
+                    self.selection.select_item(pos, false);
+                }
+            }
+        }
+        self.update_actions();
+    }
+
+    /// Uskladi listu sa novim sadržajem foldera izmenom samo onoga što se
+    /// promenilo. Ranije se cela lista menjala: ListView je fokus (okvir)
+    /// prebacivao na prvi red "..", skrolovao na vrh pa nazad — treptanje
+    /// posle svakog paste-a/brisanja, i još jednom kad file monitor javi izmenu.
+    fn apply_diff(&self, new: &[FileEntry]) {
+        use std::collections::HashMap;
+        let index: HashMap<String, usize> = new.iter().enumerate().map(|(i, e)| (e.full_path(), i)).collect();
+
+        let mut i = 0u32;
+        let mut j = 0usize;
+        while j < new.len() {
+            if let Some(old) = self.entry_at(i) {
+                let key = old.full_path();
+                if key == new[j].full_path() {
+                    if !same_entry(&old, &new[j]) {
+                        self.list_store.splice(i, 1, &[new[j].clone()]);
                     }
-                } else {
-                    format!("{}", path.display())
+                    i += 1;
+                    j += 1;
+                    continue;
+                }
+                match index.get(&key) {
+                    // Nema ga više, ili je već obrađen — ukloni
+                    None => {
+                        self.list_store.remove(i);
+                        continue;
+                    }
+                    Some(&k) if k < j => {
+                        self.list_store.remove(i);
+                        continue;
+                    }
+                    // Dolazi kasnije — nova stavka ide ispred
+                    Some(_) => {}
+                }
+            }
+            self.list_store.insert(i, &new[j]);
+            i += 1;
+            j += 1;
+        }
+        let n = self.list_store.n_items();
+        if n > i {
+            self.list_store.splice(i, n - i, &[] as &[glib::Object]);
+        }
+    }
+
+    fn schedule_reload(self: &Rc<Self>) {
+        let version = self.reload_version.get().wrapping_add(1);
+        self.reload_version.set(version);
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(RELOAD_DEBOUNCE, move || {
+            if let Some(b) = weak.upgrade() {
+                if b.reload_version.get() == version {
+                    b.reload();
+                }
+            }
+        });
+    }
+
+    fn set_items(&self, items: &[FileEntry]) {
+        let objects: Vec<glib::Object> = items.iter().map(|e| e.clone().upcast()).collect();
+        self.list_store.splice(0, self.list_store.n_items(), &objects);
+    }
+
+    fn update_breadcrumb(&self) {
+        let path = self.current_path.borrow();
+        let display = match dirs::home_dir().and_then(|home| path.strip_prefix(&home).ok().map(PathBuf::from)) {
+            Some(rel) if rel.as_os_str().is_empty() => "Home".to_string(),
+            Some(rel) => format!("Home › {}", rel.display()).replace('/', " › "),
+            None => path.display().to_string(),
+        };
+        self.breadcrumb.set_text(&display);
+        self.breadcrumb.set_tooltip_text(Some(&path.display().to_string()));
+    }
+
+    /// Prati izmene u folderu (Nautilus, završena obrada, ...) — osvežavanje sa debounce-om
+    fn start_monitor(self: &Rc<Self>) {
+        if let Some(old) = self.monitor.borrow_mut().take() {
+            old.cancel();
+        }
+        let dir = gio::File::for_path(&*self.current_path.borrow());
+        match dir.monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) {
+            Ok(monitor) => {
+                let weak = Rc::downgrade(self);
+                monitor.connect_changed(move |_, _, _, event| {
+                    use gio::FileMonitorEvent as E;
+                    if matches!(
+                        event,
+                        E::Created | E::Deleted | E::Renamed | E::MovedIn | E::MovedOut | E::ChangesDoneHint
+                    ) {
+                        if let Some(b) = weak.upgrade() {
+                            b.schedule_reload();
+                        }
+                    }
+                });
+                *self.monitor.borrow_mut() = Some(monitor);
+            }
+            Err(e) => eprintln!("File monitor setup failed: {}", e),
+        }
+    }
+
+    // ── Selekcija ──────────────────────────────────────────────────────────
+
+    fn entry_at(&self, pos: u32) -> Option<FileEntry> {
+        self.list_store.item(pos).and_downcast::<FileEntry>()
+    }
+
+    fn selected_positions(&self) -> Vec<u32> {
+        (0..self.list_store.n_items()).filter(|&i| self.selection.is_selected(i)).collect()
+    }
+
+    /// Izabrani fajlovi/folderi — ".." se ne računa
+    fn selected_entries(&self) -> Vec<FileEntry> {
+        self.selected_positions()
+            .into_iter()
+            .filter_map(|i| self.entry_at(i))
+            .filter(|e| e.filename() != PARENT_NAME)
+            .collect()
+    }
+
+    fn selected_paths(&self) -> Vec<PathBuf> {
+        self.selected_entries().iter().map(|e| PathBuf::from(e.full_path())).collect()
+    }
+
+    /// Tačno jedna izabrana stavka (uključujući ".." — za Open)
+    fn single_selected(&self) -> Option<FileEntry> {
+        match self.selected_positions().as_slice() {
+            [pos] => self.entry_at(*pos),
+            _ => None,
+        }
+    }
+
+    fn position_of(&self, name: &str) -> Option<u32> {
+        (0..self.list_store.n_items()).find(|&i| self.entry_at(i).is_some_and(|e| e.filename() == name))
+    }
+
+    fn position_of_path(&self, path: &Path) -> Option<u32> {
+        (0..self.list_store.n_items()).find(|&i| self.entry_at(i).is_some_and(|e| Path::new(&e.full_path()) == path))
+    }
+
+    fn select_name(&self, name: &str) {
+        if let Some(pos) = self.position_of(name) {
+            self.list_view.scroll_to(pos, ListScrollFlags::SELECT, None);
+        }
+    }
+
+    /// Izaberi tačno ove stavke (ostale poništi) i prikaži prvu
+    fn select_names(&self, names: &[String]) {
+        let n = self.list_store.n_items();
+        let selected = gtk4::Bitset::new_empty();
+        let mut first = None;
+        for name in names {
+            if let Some(pos) = self.position_of(name) {
+                selected.add(pos);
+                first = Some(first.map_or(pos, |f: u32| f.min(pos)));
+            }
+        }
+        self.selection.set_selection(&selected, &gtk4::Bitset::new_range(0, n));
+        if let Some(pos) = first {
+            self.list_view.scroll_to(pos, ListScrollFlags::NONE, None);
+        }
+    }
+
+    fn list_has_focus(&self) -> bool {
+        self.list_view
+            .root()
+            .and_then(|r| r.focus())
+            .is_some_and(|w| w == *self.list_view.upcast_ref::<gtk4::Widget>() || w.is_ancestor(&self.list_view))
+    }
+
+    /// Ponovo nacrtaj red (npr. "cut" stavka je prigušena)
+    fn rebind_path(&self, path: &Path) {
+        if let Some(pos) = self.position_of_path(path) {
+            self.list_store.items_changed(pos, 1, 1);
+        }
+    }
+
+    // ── Akcije ─────────────────────────────────────────────────────────────
+
+    fn setup_actions(self: &Rc<Self>) {
+        let add = |name: &str, f: fn(&Rc<FileBrowser>)| {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(b) = weak.upgrade() {
+                    f(&b);
+                }
+            });
+            self.actions.add_action(&action);
+        };
+
+        add("open", |b| {
+            if let Some(entry) = b.single_selected() {
+                b.open_entry(&entry);
+            }
+        });
+        add("cut", |b| b.set_clipboard(ClipOp::Cut));
+        add("copy", |b| b.set_clipboard(ClipOp::Copy));
+        add("paste", |b| b.paste());
+        add("rename", |b| b.rename_selected());
+        add("new-folder", |b| b.new_folder());
+        add("copy-path", |b| b.copy_path());
+        add("show-in-files", |b| b.show_in_files());
+        add("trash", |b| b.trash_selected());
+        add("delete", |b| b.delete_selected_permanently());
+        add("go-up", |b| b.go_up());
+        add("escape", |b| {
+            if b.selected_positions().len() > 1 {
+                b.selection.unselect_all();
+            } else {
+                b.go_up();
+            }
+        });
+        add("refresh", |b| b.reload());
+        add("menu", |b| b.popup_menu_for_keyboard());
+
+        self.widget.insert_action_group("fb", Some(&self.actions));
+
+        let weak = Rc::downgrade(self);
+        self.selection.connect_selection_changed(move |_, _, _| {
+            if let Some(b) = weak.upgrade() {
+                b.update_actions();
+            }
+        });
+    }
+
+    /// Grupa akcija `fb.*` — za dugmad van liste (npr. Refresh u zaglavlju)
+    pub fn actions(&self) -> gio::SimpleActionGroup {
+        self.actions.clone()
+    }
+
+    fn set_enabled(&self, name: &str, enabled: bool) {
+        if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(enabled);
+        }
+    }
+
+    fn update_actions(&self) {
+        let count = self.selected_entries().len();
+        let openable = self.single_selected().as_ref().is_some_and(|e| open_label(e).is_some());
+
+        self.set_enabled("open", openable);
+        for name in ["cut", "copy", "trash", "delete"] {
+            self.set_enabled(name, count > 0);
+        }
+        self.set_enabled("rename", count == 1);
+        self.set_enabled("paste", clipboard_has_files(&self.system_clipboard()));
+        self.set_enabled("go-up", self.current_path.borrow().parent().is_some());
+    }
+
+    fn setup_shortcuts(self: &Rc<Self>) {
+        let controller = gtk4::ShortcutController::new();
+        let bindings: &[(&str, &str)] = &[
+            ("<Control>c", "fb.copy"),
+            ("<Control>x", "fb.cut"),
+            ("<Control>v", "fb.paste"),
+            ("F2", "fb.rename"),
+            ("<Control><Shift>n", "fb.new-folder"),
+            ("<Control><Shift>c", "fb.copy-path"),
+            ("Delete|KP_Delete", "fb.trash"),
+            ("<Shift>Delete|<Shift>KP_Delete", "fb.delete"),
+            ("BackSpace|<Alt>Up", "fb.go-up"),
+            ("Escape", "fb.escape"),
+            ("F5|<Control>r", "fb.refresh"),
+            ("Menu|<Shift>F10", "fb.menu"),
+        ];
+        for (trigger, action) in bindings {
+            if let Some(trigger) = gtk4::ShortcutTrigger::parse_string(trigger) {
+                let shortcut = gtk4::Shortcut::new(Some(trigger), Some(gtk4::NamedAction::new(action)));
+                controller.add_shortcut(shortcut);
+            }
+        }
+        self.list_view.add_controller(controller);
+    }
+
+    fn setup_activation(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.list_view.connect_activate(move |_, position| {
+            let Some(b) = weak.upgrade() else { return };
+            if let Some(entry) = b.entry_at(position) {
+                b.open_entry(&entry);
+            }
+        });
+    }
+
+    fn open_entry(self: &Rc<Self>, entry: &FileEntry) {
+        let path = entry.full_path();
+
+        if entry.filename() == PARENT_NAME {
+            self.go_up();
+            return;
+        }
+        if entry.is_directory() {
+            self.navigate(Path::new(&path), None);
+            return;
+        }
+
+        match FileKind::of(&path) {
+            FileKind::Video => {
+                self.app.borrow_mut().load_video_file(path);
+                let stack = self.app.borrow().main_stack.clone();
+                stack.set_visible_child_name("processing");
+            }
+            FileKind::Subtitle => {
+                if !self.has_video() {
+                    self.toast("Load a video first, then add the subtitle");
+                    return;
+                }
+                self.app.borrow_mut().set_srt_file(path);
+                let (stack, embed) = {
+                    let a = self.app.borrow();
+                    (a.main_stack.clone(), a.embed_radio.clone())
+                };
+                stack.set_visible_child_name("processing");
+                embed.set_active(true);
+            }
+            FileKind::Audio => {
+                if !self.has_video() {
+                    self.toast("Load a video first, then add the audio track");
+                    return;
+                }
+                self.app.borrow_mut().set_external_audio_file(path);
+                let (stack, advanced) = {
+                    let a = self.app.borrow();
+                    (a.main_stack.clone(), a.advanced_radio.clone())
+                };
+                stack.set_visible_child_name("processing");
+                advanced.set_active(true);
+            }
+            _ => self.toast(&format!("“{}” can't be opened here", entry.filename())),
+        }
+    }
+
+    fn has_video(&self) -> bool {
+        self.app
+            .try_borrow()
+            .ok()
+            .and_then(|a| a.state.try_borrow().ok().map(|s| s.input_file.as_ref().is_some_and(|f| !f.is_empty())))
+            .unwrap_or(false)
+    }
+
+    // ── Clipboard (sistemski, kompatibilan sa Nautilusom) ─────────────────
+
+    fn system_clipboard(&self) -> gdk::Clipboard {
+        self.list_view.clipboard()
+    }
+
+    fn setup_system_clipboard(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.system_clipboard().connect_changed(move |cb| {
+            let Some(b) = weak.upgrade() else { return };
+            // Neko drugi je preuzeo clipboard — naše "cut" stavke više nisu isečene
+            if !cb.is_local() {
+                b.forget_clip();
+            }
+            b.update_actions();
+        });
+    }
+
+    fn forget_clip(&self) {
+        let old = self.clip.replace(None);
+        for path in old.iter().flat_map(|c| c.paths.iter()) {
+            self.rebind_path(path);
+        }
+    }
+
+    fn set_clipboard(&self, op: ClipOp) {
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+
+        self.forget_clip();
+        if let Err(e) = self.system_clipboard().set_content(Some(&clipboard_provider(&paths, op))) {
+            self.toast(&format!("Couldn't use the clipboard: {}", e));
+            return;
+        }
+        *self.clip.borrow_mut() = Some(Clip { paths: paths.clone(), op });
+        for path in &paths {
+            self.rebind_path(path);
+        }
+        self.update_actions();
+
+        let verb = if op == ClipOp::Copy { "Copied" } else { "Cut" };
+        self.toast_short(&format!("{} {} — paste with Ctrl+V", verb, items_label(&paths)));
+    }
+
+    fn paste(self: &Rc<Self>) {
+        // Naš sadržaj: bez čitanja clipboard-a. Tuđi (Nautilus...): async čitanje.
+        let cb = self.system_clipboard();
+        if cb.is_local() {
+            if let Some(clip) = self.clip.borrow().clone() {
+                self.paste_paths(clip.paths, clip.op);
+                return;
+            }
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let content = read_clipboard_files(&cb).await;
+            let Some(b) = weak.upgrade() else { return };
+            match content {
+                Some((paths, op)) if !paths.is_empty() => b.paste_paths(paths, op),
+                _ => b.toast_short("Nothing to paste"),
+            }
+        });
+    }
+
+    fn paste_paths(self: &Rc<Self>, sources: Vec<PathBuf>, op: ClipOp) {
+        let dest_dir = self.current_path.borrow().clone();
+
+        // Kopiranje velikih videa traje — poruka dok traje, operacija u pozadini
+        let progress = (op == ClipOp::Copy).then(|| {
+            let t = adw::Toast::builder()
+                .title(glib::markup_escape_text(&format!("Copying {}…", items_label(&sources))))
+                .timeout(0)
+                .build();
+            self.toast_overlay.add_toast(t.clone());
+            t
+        });
+
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let dir = dest_dir.clone();
+            let results = gio::spawn_blocking(move || paste_items(&sources, &dir, op))
+                .await
+                .unwrap_or_else(|_| vec![PasteResult::Failed("items".into(), "operation panicked".into())]);
+
+            if let Some(t) = progress {
+                t.dismiss();
+            }
+            let Some(b) = weak.upgrade() else { return };
+
+            let done: Vec<String> = results
+                .iter()
+                .filter_map(|r| if let PasteResult::Done(n) = r { Some(n.clone()) } else { None })
+                .collect();
+            let failed: Vec<(&String, &String)> = results
+                .iter()
+                .filter_map(|r| if let PasteResult::Failed(n, e) = r { Some((n, e)) } else { None })
+                .collect();
+            let skipped: Vec<(&String, &&str)> = results
+                .iter()
+                .filter_map(|r| if let PasteResult::Skipped(n, why) = r { Some((n, why)) } else { None })
+                .collect();
+
+            // Posle premeštanja clipboard je prazan (kao u Nautilusu)
+            if op == ClipOp::Cut && !done.is_empty() {
+                b.forget_clip();
+                let _ = b.system_clipboard().set_content(None::<&gdk::ContentProvider>);
+            }
+
+            if *b.current_path.borrow() == dest_dir {
+                b.reload();
+                if !done.is_empty() {
+                    b.select_names(&done);
+                }
+            }
+            b.update_actions();
+
+            let verb = if op == ClipOp::Copy { "copy" } else { "move" };
+            if let Some((name, err)) = failed.first() {
+                let more = if failed.len() > 1 { format!(" (and {} more)", failed.len() - 1) } else { String::new() };
+                b.toast(&format!("Couldn't {} “{}”: {}{}", verb, name, err, more));
+            } else if done.is_empty() {
+                if let Some((name, why)) = skipped.first() {
+                    b.toast_short(&format!("“{}” {}", name, why));
                 }
             } else {
-                format!("{}", path.display())
-            };
-            breadcrumb_label_clone.set_text(&display);
-            breadcrumb_label_clone.set_tooltip_text(Some(&display));
+                let verb = if op == ClipOp::Copy { "Copied" } else { "Moved" };
+                let what = if done.len() == 1 { format!("“{}”", done[0]) } else { format!("{} items", done.len()) };
+                b.toast_short(&format!("{} {}", verb, what));
+            }
+        });
+    }
+
+    // ── Rename / New Folder ───────────────────────────────────────────────
+
+    fn rename_selected(self: &Rc<Self>) {
+        let entries = self.selected_entries();
+        let [entry] = entries.as_slice() else { return };
+        let old_path = PathBuf::from(entry.full_path());
+        let old_name = entry.filename();
+        let heading = if entry.is_directory() { "Rename Folder" } else { "Rename File" };
+
+        let weak = Rc::downgrade(self);
+        let initial = old_name.clone();
+        self.name_dialog(heading, "Rename", &initial, !entry.is_directory(), Some(initial.clone()), move |new_name| {
+            let Some(b) = weak.upgrade() else { return };
+            let new_path = old_path.with_file_name(&new_name);
+            // fs::rename bi tiho pregazio postojeći fajl — proveri još jednom
+            if new_path.exists() && !same_file_case_change(&old_path, &new_path) {
+                b.toast(&format!("“{}” already exists", new_name));
+                return;
+            }
+            match fs::rename(&old_path, &new_path) {
+                Ok(()) => {
+                    if let Some(c) = b.clip.borrow_mut().as_mut() {
+                        for p in c.paths.iter_mut().filter(|p| **p == old_path) {
+                            *p = new_path.clone();
+                        }
+                    }
+                    b.reload();
+                    b.select_name(&new_name);
+                }
+                Err(e) => b.toast(&format!("Couldn't rename “{}”: {}", old_name, short_io_error(&e))),
+            }
+        });
+    }
+
+    fn new_folder(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.name_dialog("New Folder", "Create", "New Folder", false, None, move |name| {
+            let Some(b) = weak.upgrade() else { return };
+            let path = b.current_path.borrow().join(&name);
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    b.reload();
+                    b.select_name(&name);
+                }
+                Err(e) => b.toast(&format!("Couldn't create “{}”: {}", name, short_io_error(&e))),
+            }
+        });
+    }
+
+    /// Dijalog za unos imena. Dugme je onemogućeno dok ime nije ispravno;
+    /// Enter u polju = potvrda. `current` = postojeće ime (rename) — isto ime
+    /// nije greška, ali nema šta da se uradi.
+    fn name_dialog(
+        &self,
+        heading: &str,
+        ok_label: &str,
+        initial: &str,
+        select_stem: bool,
+        current: Option<String>,
+        on_ok: impl Fn(String) + 'static,
+    ) {
+        let dialog = adw::AlertDialog::new(Some(heading), None);
+
+        let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        let entry = gtk4::Entry::new();
+        entry.set_text(initial);
+        entry.set_activates_default(true);
+        entry.set_width_chars(36);
+        vbox.append(&entry);
+
+        let error_label = Label::new(None);
+        error_label.add_css_class("error");
+        error_label.add_css_class("caption");
+        error_label.set_wrap(true);
+        error_label.set_visible(false);
+        vbox.append(&error_label);
+
+        dialog.set_extra_child(Some(&vbox));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("ok", ok_label);
+        dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("ok"));
+        dialog.set_close_response("cancel");
+
+        let dir = self.current_path.borrow().clone();
+        let validate = {
+            let dialog = dialog.clone();
+            let error_label = error_label.clone();
+            let current = current.clone();
+            move |text: &str| {
+                let (ok, error) = validate_name(text, current.as_deref(), &dir);
+                dialog.set_response_enabled("ok", ok);
+                error_label.set_visible(error.is_some());
+                error_label.set_text(error.unwrap_or(""));
+            }
+        };
+        validate(initial);
+        entry.connect_changed(move |e| validate(&e.text()));
+
+        let entry_for_response = entry.clone();
+        dialog.connect_response(Some("ok"), move |_, _| on_ok(entry_for_response.text().to_string()));
+
+        dialog.present(Some(&self.window));
+
+        // Izaberi ime bez ekstenzije (select_region radi sa KARAKTERIMA, ne bajtovima)
+        let stem_chars = if select_stem {
+            Path::new(initial)
+                .file_stem()
+                .map(|s| s.to_string_lossy().chars().count() as i32)
+                .unwrap_or(-1)
+        } else {
+            -1
+        };
+        glib::idle_add_local_once(move || {
+            entry.grab_focus();
+            entry.select_region(0, stem_chars);
+        });
+    }
+
+    // ── Brisanje ───────────────────────────────────────────────────────────
+
+    fn trash_selected(self: &Rc<Self>) {
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return;
         }
-    };
+        let first_pos = self.selected_positions().first().copied();
+        let weak = Rc::downgrade(self);
 
-    let update_breadcrumb = Rc::new(update_breadcrumb);
+        glib::spawn_future_local(async move {
+            let label = items_label(&paths);
+            let results = gio::spawn_blocking(move || {
+                paths
+                    .iter()
+                    .map(|p| {
+                        gio::File::for_path(p)
+                            .trash(gio::Cancellable::NONE)
+                            .map_err(|e| (display_name(p), e.message().to_string()))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            let Some(b) = weak.upgrade() else { return };
 
-    // Create SignalListItemFactory
+            let errors: Vec<_> = results.into_iter().filter_map(Result::err).collect();
+            b.after_removal(first_pos);
+            match errors.first() {
+                None => b.toast_short(&format!("Moved {} to Trash", label)),
+                Some((name, msg)) => b.toast(&format!(
+                    "Couldn't move “{}” to Trash: {} — Shift+Delete deletes permanently",
+                    name, msg
+                )),
+            }
+        });
+    }
+
+    fn delete_selected_permanently(self: &Rc<Self>) {
+        let entries = self.selected_entries();
+        if entries.is_empty() {
+            return;
+        }
+        let paths: Vec<PathBuf> = entries.iter().map(|e| PathBuf::from(e.full_path())).collect();
+        let has_dir = entries.iter().any(|e| e.is_directory());
+        let first_pos = self.selected_positions().first().copied();
+
+        let body = match (entries.as_slice(), has_dir) {
+            ([e], true) => format!("The folder “{}” and everything in it will be permanently deleted.", e.filename()),
+            ([e], false) => format!("“{}” will be permanently deleted.", e.filename()),
+            (_, true) => format!("{} items, including folders and everything in them, will be permanently deleted.", entries.len()),
+            (_, false) => format!("{} items will be permanently deleted.", entries.len()),
+        };
+        let dialog = adw::AlertDialog::new(Some("Delete Permanently?"), Some(&body));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("delete", "Delete");
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(Some("delete"), move |_, _| {
+            let paths = paths.clone();
+            let weak = weak.clone();
+            glib::spawn_future_local(async move {
+                let label = items_label(&paths);
+                let results = gio::spawn_blocking(move || {
+                    paths
+                        .iter()
+                        .map(|p| {
+                            let r = if fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()) {
+                                fs::remove_dir_all(p)
+                            } else {
+                                fs::remove_file(p)
+                            };
+                            r.map_err(|e| (display_name(p), short_io_error(&e)))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_default();
+                let Some(b) = weak.upgrade() else { return };
+
+                let errors: Vec<_> = results.into_iter().filter_map(Result::err).collect();
+                b.after_removal(first_pos);
+                match errors.first() {
+                    None => b.toast_short(&format!("Deleted {}", label)),
+                    Some((name, msg)) => b.toast(&format!("Couldn't delete “{}”: {}", name, msg)),
+                }
+            });
+        });
+        dialog.present(Some(&self.window));
+    }
+
+    /// Posle brisanja izaberi susednu stavku (lakše brisanje više fajlova tastaturom)
+    fn after_removal(self: &Rc<Self>, old_pos: Option<u32>) {
+        let still_exists = self.clip.borrow().as_ref().is_some_and(|c| c.paths.iter().all(|p| p.exists()));
+        if !still_exists {
+            self.clip.replace(None);
+        }
+        self.reload();
+        let n = self.list_store.n_items();
+        if let (Some(pos), true) = (old_pos, n > 0) {
+            let pos = pos.min(n - 1);
+            // Brisanje je uvek pokrenuto iz liste (taster, meni, dijalog) — fokus
+            // ide na susedni red; inače posle menija/dijaloga ostane na
+            // ScrolledWindow-u (okvir oko vrha liste)
+            self.list_view.scroll_to(pos, ListScrollFlags::SELECT | ListScrollFlags::FOCUS, None);
+        }
+        self.update_actions();
+    }
+
+    // ── Ostalo ─────────────────────────────────────────────────────────────
+
+    fn copy_path(&self) {
+        let mut paths = self.selected_paths();
+        if paths.is_empty() {
+            paths.push(self.current_path.borrow().clone());
+        }
+        let text = paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n");
+        self.system_clipboard().set_text(&text);
+        self.toast_short(if paths.len() == 1 { "Path copied" } else { "Paths copied" });
+    }
+
+    fn show_in_files(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let on_done = move |result: Result<(), glib::Error>| {
+            if let (Err(e), Some(b)) = (result, weak.upgrade()) {
+                b.toast(&format!("Couldn't open the file manager: {}", e.message()));
+            }
+        };
+        match self.selected_paths().first() {
+            // Fajl ili folder: otvori roditelja i označi stavku
+            Some(path) => {
+                let launcher = gtk4::FileLauncher::new(Some(&gio::File::for_path(path)));
+                launcher.open_containing_folder(Some(&self.window), gio::Cancellable::NONE, on_done);
+            }
+            // Ništa izabrano: otvori trenutni folder
+            None => {
+                let launcher = gtk4::FileLauncher::new(Some(&gio::File::for_path(&*self.current_path.borrow())));
+                launcher.launch(Some(&self.window), gio::Cancellable::NONE, on_done);
+            }
+        }
+    }
+
+    // ── Kontekst meni ─────────────────────────────────────────────────────
+
+    fn build_menu(&self) -> gio::Menu {
+        fn item(menu: &gio::Menu, label: &str, action: &str, accel: Option<&str>) {
+            let item = gio::MenuItem::new(Some(label), Some(action));
+            if let Some(accel) = accel {
+                item.set_attribute_value("accel", Some(&accel.to_variant()));
+            }
+            menu.append_item(&item);
+        }
+
+        let menu = gio::Menu::new();
+
+        if let Some(label) = self.single_selected().as_ref().and_then(open_label) {
+            let open = gio::Menu::new();
+            item(&open, label, "fb.open", None);
+            menu.append_section(None, &open);
+        }
+
+        let clipboard = gio::Menu::new();
+        item(&clipboard, "Cut", "fb.cut", Some("<Control>x"));
+        item(&clipboard, "Copy", "fb.copy", Some("<Control>c"));
+        item(&clipboard, "Paste", "fb.paste", Some("<Control>v"));
+        menu.append_section(None, &clipboard);
+
+        let file = gio::Menu::new();
+        item(&file, "Rename…", "fb.rename", Some("F2"));
+        item(&file, "New Folder…", "fb.new-folder", Some("<Control><Shift>n"));
+        menu.append_section(None, &file);
+
+        let misc = gio::Menu::new();
+        item(&misc, "Copy Path", "fb.copy-path", Some("<Control><Shift>c"));
+        item(&misc, "Show in Files", "fb.show-in-files", None);
+        menu.append_section(None, &misc);
+
+        let count = self.selected_entries().len();
+        let delete = gio::Menu::new();
+        let (trash, del) = if count > 1 {
+            (format!("Move {} Items to Trash", count), format!("Delete {} Items Permanently…", count))
+        } else {
+            ("Move to Trash".to_string(), "Delete Permanently…".to_string())
+        };
+        item(&delete, &trash, "fb.trash", Some("Delete"));
+        item(&delete, &del, "fb.delete", Some("<Shift>Delete"));
+        menu.append_section(None, &delete);
+
+        menu
+    }
+
+    /// Otvori kontekst meni na (x, y) u koordinatama ScrolledWindow-a.
+    ///
+    /// Popover se pravi iznova (sadržaj zavisi od selekcije), a `popup()` se
+    /// poziva tek u sledećoj iteraciji petlje: odmah posle pravljenja stavke
+    /// još nemaju CSS stil menija, GTK izmeri premalu visinu (378 umesto 430px),
+    /// popover se kasnije ne povećava i sadržaj se skroluje.
+    fn popup_menu_at(&self, x: f64, y: f64) {
+        self.update_actions();
+        if let Some(old) = self.menu.take() {
+            old.popdown();
+            old.unparent();
+        }
+
+        let menu = PopoverMenu::from_model(Some(&self.build_menu()));
+        menu.set_has_arrow(false);
+        menu.set_halign(gtk4::Align::Start);
+        menu.set_parent(&self.widget);
+        menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        let list_view = self.list_view.clone();
+        let scroll = self.widget.clone();
+        menu.connect_closed(move |m| {
+            // Posle idle-a: akcija iz menija se izvršava posle "closed"
+            let m = m.clone();
+            let list_view = list_view.clone();
+            let scroll = scroll.clone();
+            glib::idle_add_local_once(move || {
+                if m.parent().is_some() && !m.is_visible() {
+                    m.unparent();
+                }
+                // GTK vraća fokus roditelju popover-a (ScrolledWindow) → okvir
+                // oko vrha liste. Vrati ga listi, osim ako je akcija otvorila
+                // dijalog (Rename, Delete…) koji je preuzeo fokus.
+                let focus = list_view.root().and_then(|r| r.focus());
+                if focus.is_none() || focus.as_ref() == Some(scroll.upcast_ref()) {
+                    list_view.grab_focus();
+                }
+            });
+        });
+
+        let weak = menu.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(m) = weak.upgrade() {
+                if m.parent().is_some() {
+                    m.popup();
+                }
+            }
+        });
+        *self.menu.borrow_mut() = Some(menu);
+    }
+
+    fn setup_context_menu(self: &Rc<Self>) {
+        // Gesture reda (factory) prvo izabere kliknuti red i postavi `row_hit`;
+        // ovde se samo otvara meni (ili poništava selekcija za klik u prazno).
+        let gesture = gtk4::GestureClick::new();
+        gesture.set_button(gdk::BUTTON_SECONDARY);
+        let weak = Rc::downgrade(self);
+        gesture.connect_pressed(move |_, n_press, x, y| {
+            let Some(b) = weak.upgrade() else { return };
+            if n_press != 1 {
+                return;
+            }
+            if !b.row_hit.replace(false) {
+                b.selection.unselect_all();
+            }
+            let (x, y) = b.to_scroll_coords(x, y);
+            b.popup_menu_at(x, y);
+        });
+        self.list_view.add_controller(gesture);
+
+        // Long press (touch) = desni klik
+        let long_press = gtk4::GestureLongPress::new();
+        long_press.set_touch_only(true);
+        let weak = Rc::downgrade(self);
+        long_press.connect_pressed(move |_, x, y| {
+            let Some(b) = weak.upgrade() else { return };
+            let (x, y) = b.to_scroll_coords(x, y);
+            b.popup_menu_at(x, y);
+        });
+        self.list_view.add_controller(long_press);
+    }
+
+    fn to_scroll_coords(&self, x: f64, y: f64) -> (f64, f64) {
+        self.list_view
+            .compute_point(&self.widget, &gtk4::graphene::Point::new(x as f32, y as f32))
+            .map(|p| (p.x() as f64, p.y() as f64))
+            .unwrap_or((x, y))
+    }
+
+    /// Menu taster / Shift+F10: meni ispod reda koji ima fokus
+    fn popup_menu_for_keyboard(&self) {
+        let focused_row = self.list_view.root().and_then(|r| r.focus()).and_then(|mut w| loop {
+            match w.parent() {
+                Some(p) if p == *self.list_view.upcast_ref::<gtk4::Widget>() => break Some(w),
+                Some(p) => w = p,
+                None => break None,
+            }
+        });
+        let (x, y) = focused_row
+            .and_then(|row| row.compute_bounds(&self.widget))
+            .map(|r| (r.x() as f64 + 32.0, (r.y() + r.height()) as f64))
+            .unwrap_or((32.0, 32.0));
+        self.popup_menu_at(x, y);
+    }
+
+    // ── Poruke ─────────────────────────────────────────────────────────────
+
+    fn toast(&self, text: &str) {
+        let toast = adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(5).build();
+        self.toast_overlay.add_toast(toast);
+    }
+
+    fn toast_short(&self, text: &str) {
+        let toast = adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(2).build();
+        self.toast_overlay.add_toast(toast);
+    }
+}
+
+// ── Factory ────────────────────────────────────────────────────────────────
+
+fn build_factory(
+    selection: &gtk4::MultiSelection,
+    clip: Rc<RefCell<Option<Clip>>>,
+    row_hit: Rc<Cell<bool>>,
+) -> gtk4::SignalListItemFactory {
     let factory = gtk4::SignalListItemFactory::new();
 
-    factory.connect_setup(|_, list_item| {
-        let list_item = list_item.downcast_ref::<gtk4::ListItem>().unwrap();
+    let selection_setup = selection.clone();
+    factory.connect_setup(move |_, obj| {
+        let list_item = obj.downcast_ref::<gtk4::ListItem>().unwrap();
+
+        // Padding reda je na samom box-u (row ima padding 0), da desni klik
+        // i prevlačenje rade na celoj površini reda
         let hbox = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        hbox.set_margin_start(0);
-        hbox.set_margin_end(0);
-        hbox.set_margin_top(1);
-        hbox.set_margin_bottom(1);
+        hbox.set_margin_top(5);
+        hbox.set_margin_bottom(5);
+        hbox.set_margin_start(10);
+        hbox.set_margin_end(5);
 
         let icon = gtk4::Image::new();
-        icon.set_icon_size(gtk4::IconSize::Normal);
+        icon.add_css_class("accent");
         hbox.append(&icon);
 
         let name_label = Label::new(None);
@@ -261,994 +1147,522 @@ use libadwaita as adw;
 
         let size_label = Label::new(None);
         size_label.add_css_class("dim-label");
+        size_label.add_css_class("numeric");
         size_label.set_width_chars(7);
-        size_label.set_halign(gtk4::Align::End);
+        size_label.set_xalign(1.0);
         hbox.append(&size_label);
 
         list_item.set_child(Some(&hbox));
+
+        // Desni klik: red ispod kursora postaje selekcija — osim ako je već
+        // deo selekcije (onda meni radi nad svim izabranim, kao u Nautilusu)
+        let right_click = gtk4::GestureClick::new();
+        right_click.set_button(gdk::BUTTON_SECONDARY);
+        let weak_item = list_item.downgrade();
+        let sel = selection_setup.clone();
+        let hit = row_hit.clone();
+        right_click.connect_pressed(move |_, _, _, _| {
+            if let Some(item) = weak_item.upgrade() {
+                let pos = item.position();
+                if pos != gtk4::INVALID_LIST_POSITION {
+                    if !sel.is_selected(pos) {
+                        sel.select_item(pos, true);
+                    }
+                    hit.set(true);
+                }
+            }
+        });
+        hbox.add_controller(right_click);
+
+        // Prevlačenje: fajl ispod kursora (glavni prozor prima jedan gio::File),
+        // a ako je deo selekcije, i svi izabrani fajlovi kao FileList (Nautilus...)
+        let drag = gtk4::DragSource::new();
+        drag.set_actions(gdk::DragAction::COPY);
+        drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak_item = list_item.downgrade();
+        let sel = selection_setup.clone();
+        drag.connect_prepare(move |_, _, _| {
+            let item = weak_item.upgrade()?;
+            let entry = item.item().and_downcast::<FileEntry>()?;
+            if entry.is_directory() || entry.full_path().is_empty() {
+                return None;
+            }
+            let pos = item.position();
+            if pos != gtk4::INVALID_LIST_POSITION && !sel.is_selected(pos) {
+                sel.select_item(pos, true);
+            }
+            let file = gio::File::for_path(entry.full_path());
+            let mut files = vec![file.clone()];
+            for i in (0..sel.n_items()).filter(|&i| i != pos && sel.is_selected(i)) {
+                if let Some(e) = sel.item(i).and_downcast::<FileEntry>() {
+                    if e.filename() != PARENT_NAME && !e.is_directory() {
+                        files.push(gio::File::for_path(e.full_path()));
+                    }
+                }
+            }
+            Some(gdk::ContentProvider::new_union(&[
+                gdk::ContentProvider::for_value(&file.to_value()),
+                gdk::ContentProvider::for_value(&gdk::FileList::from_array(&files).to_value()),
+            ]))
+        });
+        hbox.add_controller(drag);
     });
 
-    // Create selection model before connect_bind so it can be used for drag source
-    let selection_model = gtk4::SingleSelection::new(Some(list_store.clone()));
-    selection_model.set_autoselect(false);
-    selection_model.set_can_unselect(true);
+    factory.connect_bind(move |_, obj| {
+        let list_item = obj.downcast_ref::<gtk4::ListItem>().unwrap();
+        let Some(entry) = list_item.item().and_downcast::<FileEntry>() else { return };
+        let Some(hbox) = list_item.child().and_downcast::<gtk4::Box>() else { return };
+        let Some(icon) = hbox.first_child().and_downcast::<gtk4::Image>() else { return };
+        let Some(name_label) = icon.next_sibling().and_downcast::<Label>() else { return };
+        let Some(size_label) = name_label.next_sibling().and_downcast::<Label>() else { return };
 
-    let selection_model_for_bind = selection_model.clone();
-    factory.connect_bind(move |_, list_item| {
-        let list_item = list_item.downcast_ref::<gtk4::ListItem>().unwrap();
-        let entry = list_item.item()
-            .and_downcast::<FileEntry>()
-            .expect("Item must be FileEntry");
-
-        let hbox = list_item.child()
-            .and_downcast::<gtk4::Box>()
-            .expect("Child must be Box");
-
-        let icon = hbox.first_child()
-            .and_downcast::<gtk4::Image>()
-            .expect("First child must be Image");
+        let name = entry.filename();
+        let size = entry.size_info();
         icon.set_icon_name(Some(&entry.icon_name()));
+        name_label.set_text(&name);
+        size_label.set_text(&size);
+        // Folderi i ".." nemaju veličinu — ime zauzima celu širinu
+        size_label.set_visible(!size.is_empty());
 
-        let name_label = icon.next_sibling()
-            .and_downcast::<Label>()
-            .expect("Second child must be Label");
-        name_label.set_text(&entry.filename());
+        // Tooltip se uvek postavlja (red se reciklira — ranije je ".." znao
+        // da nasledi tooltip prethodnog fajla)
+        let tooltip = if name == PARENT_NAME {
+            None
+        } else if entry.is_directory() {
+            Some(name.clone())
+        } else {
+            Some(format!("{}\n\nSize: {}", name, size))
+        };
+        hbox.set_tooltip_text(tooltip.as_deref());
 
-        let size_label = name_label.next_sibling()
-            .and_downcast::<Label>()
-            .expect("Third child must be Label");
-        size_label.set_text(&entry.size_info());
-
-        // da icone budu accen boje
-        icon.add_css_class("accent");
-
-        // Set tooltip on the row widget
-        let filename = entry.filename();
-        let size_info = entry.size_info();
-        if entry.is_directory() {
-            hbox.set_tooltip_text(Some(&filename));
-        } else if !size_info.is_empty() && size_info != "Parent" {
-            hbox.set_tooltip_text(Some(&format!("{}\n\nSize: {}", filename, size_info)));
-        }
-
-        // Per-cell DragSource (Nautilus "anticipate selection" pattern)
-        if !entry.is_directory() && !entry.full_path().is_empty() {
-            let drag_source = DragSource::new();
-            drag_source.set_actions(gdk::DragAction::COPY);
-            drag_source.set_propagation_phase(gtk4::PropagationPhase::Capture);
-
-            let full_path = entry.full_path();
-            let list_item_for_drag = list_item.clone();
-            let sel_model = selection_model_for_bind.clone();
-
-            drag_source.connect_prepare(move |_source, _x, _y| {
-                let position = list_item_for_drag.position();
-                // Anticipate selection — select item on press, before GTK's release handler
-                if !sel_model.is_selected(position) {
-                    sel_model.set_selected(position);
-                }
-                println!("Dragging file: {}", full_path);
-                let file = gio::File::for_path(&full_path);
-                Some(gdk::ContentProvider::for_value(&file.to_value()))
-            });
-
-            drag_source.connect_drag_begin(|_, _| {
-                println!("Drag started from file browser");
-            });
-
-            hbox.add_controller(drag_source);
+        let path = PathBuf::from(entry.full_path());
+        let is_cut = clip
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.op == ClipOp::Cut && c.paths.contains(&path));
+        if is_cut {
+            hbox.add_css_class("dim-label");
+        } else {
+            hbox.remove_css_class("dim-label");
         }
     });
 
-    // Clean up DragSource controllers when items are unbound (recycled)
-    factory.connect_unbind(|_, list_item| {
-        let list_item = list_item.downcast_ref::<gtk4::ListItem>().unwrap();
-        if let Some(hbox) = list_item.child().and_downcast::<gtk4::Box>() {
-            let controllers = hbox.observe_controllers();
-            let mut to_remove = Vec::new();
-            for i in 0..controllers.n_items() {
-                if let Some(obj) = controllers.item(i) {
-                    if obj.downcast_ref::<DragSource>().is_some() {
-                        to_remove.push(obj.downcast::<gtk4::EventController>().unwrap());
-                    }
-                }
-            }
-            for c in to_remove {
-                hbox.remove_controller(&c);
-            }
-        }
-    });
-
-    let list_view = gtk4::ListView::new(Some(selection_model.clone()), Some(factory));
-    list_view.set_show_separators(false);
-    //list_view.add_css_class("navigation-sidebar");
-    list_view.set_margin_start(0);
-    list_view.set_margin_end(0);
-
-    // Kompaktan red — minimalni padding za list view
-        let compact_css = gtk4::CssProvider::new();
-        compact_css.load_from_data(
-            "listview > row {
-            padding-top: 5px;
-            padding-bottom: 5px;
-            padding-left: 10px;
-            padding-right: 5px;
-            min-height: 0; }"
-        );
-        gtk4::style_context_add_provider_for_display(
-            &gdk::Display::default().unwrap(),
-            &compact_css,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-
-    // Load initial directory
-    *current_path.borrow_mut() = initial_path.clone();
-    load_directory(&list_store, &initial_path);
-    update_breadcrumb();
-
-    // File monitor for auto-refresh when files change externally (e.g. Nautilus)
-    let file_monitor: Rc<RefCell<Option<gio::FileMonitor>>> = Rc::new(RefCell::new(None));
-    let debounce_timer: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-
-    let start_monitor = {
-        let file_monitor = file_monitor.clone();
-        let debounce_timer = debounce_timer.clone();
-        let list_store_mon = list_store.clone();
-        let current_path_mon = current_path.clone();
-
-        Rc::new(move || {
-            // Cancel previous monitor
-            if let Some(old_monitor) = file_monitor.borrow_mut().take() {
-                old_monitor.cancel();
-            }
-
-            let path = current_path_mon.borrow().clone();
-            let gio_file = gio::File::for_path(&path);
-
-            match gio_file.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
-                Ok(monitor) => {
-                    let list_store_cb = list_store_mon.clone();
-                    let current_path_cb = current_path_mon.clone();
-                    let debounce = debounce_timer.clone();
-
-                    monitor.connect_changed(move |_, _, _, event| {
-                        match event {
-                            gio::FileMonitorEvent::Created |
-                            gio::FileMonitorEvent::Deleted |
-                            gio::FileMonitorEvent::Renamed |
-                            gio::FileMonitorEvent::MovedIn |
-                            gio::FileMonitorEvent::MovedOut => {
-                                // Debounce: bump version, schedule refresh after 500ms
-                                let version = debounce.get().wrapping_add(1);
-                                debounce.set(version);
-
-                                let list_store_d = list_store_cb.clone();
-                                let current_path_d = current_path_cb.clone();
-                                let debounce_d = debounce.clone();
-
-                                glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-                                    if debounce_d.get() == version {
-                                        let p = current_path_d.borrow().clone();
-                                        load_directory(&list_store_d, &p);
-                                    }
-                                    glib::ControlFlow::Break
-                                });
-                            }
-                            _ => {}
-                        }
-                    });
-
-                    *file_monitor.borrow_mut() = Some(monitor);
-                }
-                Err(e) => {
-                    println!("File monitor setup failed: {}", e);
-                }
-            }
-        })
-    };
-
-    // Start initial monitor
-    start_monitor();
-
-    // Handle double-click / activation
-    let list_store_clone = list_store.clone();
-    let app_clone = app_instance.clone();
-    let current_path_clone = current_path.clone();
-    let update_breadcrumb_clone = update_breadcrumb.clone();
-    let selection_model_for_activate = selection_model.clone();
-    let list_store_for_select = list_store.clone();
-    let start_monitor_activate = start_monitor.clone();
-
-    list_view.connect_activate(move |_list_view, position| {
-        if let Some(item) = list_store_clone.item(position) {
-            if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                let is_dir = entry.is_directory();
-                let path_str = entry.full_path();
-                let file_name = entry.filename();
-
-                if is_dir {
-                    if file_name == ".." {
-                        let current_folder_name = current_path_clone.borrow()
-                            .file_name()
-                            .map(|name| name.to_string_lossy().to_string());
-
-                        load_directory(&list_store_clone, &PathBuf::from(path_str.clone()));
-                        *current_path_clone.borrow_mut() = PathBuf::from(path_str);
-                        update_breadcrumb_clone();
-                        start_monitor_activate();
-
-                        if let Some(folder_name) = current_folder_name {
-                            let sel = selection_model_for_activate.clone();
-                            let ls = list_store_for_select.clone();
-                            gtk4::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-                                select_item_by_name(&sel, &ls, &folder_name);
-                                gtk4::glib::ControlFlow::Break
-                            });
-                        }
-                    } else {
-                        load_directory(&list_store_clone, &PathBuf::from(path_str.clone()));
-                        *current_path_clone.borrow_mut() = PathBuf::from(path_str);
-                        update_breadcrumb_clone();
-                        start_monitor_activate();
-                    }
-                } else {
-                    let path_lower = path_str.to_lowercase();
-
-                    if is_video_file(&path_lower) {
-                        println!("Double-click: Loading video file: {}", path_str);
-                        app_clone.borrow_mut().load_video_file(path_str);
-                        let main_stack = app_clone.borrow().main_stack.clone();
-                        main_stack.set_visible_child_name("processing");
-
-                    } else if is_subtitle_file(&path_lower) {
-                        let has_video = if let Ok(app_ref) = app_clone.try_borrow() {
-                            if let Ok(state_ref) = app_ref.state.try_borrow() {
-                                state_ref.input_file.as_ref().map_or(false, |file| !file.is_empty())
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
-
-                        if has_video {
-                            println!("Double-click: Loading subtitle file: {}", path_str);
-                            app_clone.borrow_mut().set_srt_file(path_str);
-                            let main_stack = app_clone.borrow().main_stack.clone();
-                            main_stack.set_visible_child_name("processing");
-                            let embed_radio = app_clone.borrow().embed_radio.clone();
-                            embed_radio.set_active(true);
-                        } else {
-                            println!("Cannot load subtitle: No video file loaded. Load video first.");
-                        }
-
-                    } else if is_audio_file(&path_lower) {
-                        let has_video = if let Ok(app_ref) = app_clone.try_borrow() {
-                            if let Ok(state_ref) = app_ref.state.try_borrow() {
-                                state_ref.input_file.as_ref().map_or(false, |file| !file.is_empty())
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
-
-                        if has_video {
-                            println!("Double-click: Loading audio file: {}", path_str);
-                            app_clone.borrow_mut().set_external_audio_file(path_str);
-                            let main_stack = app_clone.borrow().main_stack.clone();
-                            main_stack.set_visible_child_name("processing");
-                            let advanced_radio = app_clone.borrow().advanced_radio.clone();
-                            advanced_radio.set_active(true);
-                        } else {
-                            println!("Cannot load audio: No video file loaded. Load video first.");
-                        }
-                    }
-                }
-            }
-        }
-    });
-
-    scroll.set_child(Some(&list_view));
-
-    // Setup context menu on right-click
-    let context_menu = create_file_context_menu();
-    context_menu.set_parent(&scroll);
-
-    setup_file_context_actions(&context_menu, &selection_model, &list_store, current_path.clone(), app_instance.clone());
-
-    let gesture_right_click = gtk4::GestureClick::new();
-    gesture_right_click.set_button(3);
-
-    let context_menu_clone = context_menu.clone();
-    let selection_model_for_right_click = selection_model.clone();
-    gesture_right_click.connect_pressed(move |gesture, n_press, x, y| {
-        if n_press == 1 {
-            let rect = gdk::Rectangle::new(x as i32, y as i32, 1, 1);
-            context_menu_clone.set_pointing_to(Some(&rect));
-
-            // Try to find which row was clicked using pick
-            if let Some(widget) = gesture.widget() {
-                if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) {
-                    // Walk up to find a widget with position data or ListItem
-                    let mut current = Some(picked);
-                    let mut found_position = false;
-                    while let Some(w) = current {
-                        // Try to find position by iterating list store items
-                        // The ListView assigns positions implicitly
-                        if w.type_().name() == "GtkColumnViewRowWidget" || w.type_().name() == "GtkListItemWidget" {
-                            // Found a list item widget - try to determine position
-                            // Use allocation to calculate approximate position
-                            found_position = true;
-                            break;
-                        }
-                        current = w.parent();
-                    }
-
-                    if !found_position {
-                        // Clicked on empty space - unselect
-                        selection_model_for_right_click.set_selected(gtk4::INVALID_LIST_POSITION);
-                        println!("Context menu opened on empty space at ({}, {})", x, y);
-                    }
-                }
-            }
-
-            context_menu_clone.popup();
-        }
-    });
-
-    list_view.add_controller(gesture_right_click);
-
-    // Setup keyboard shortcuts
-    let key_controller = gtk4::EventControllerKey::new();
-    let selection_model_key = selection_model.clone();
-    let list_store_key = list_store.clone();
-    let app_clone_key = app_instance.clone();
-    let current_path_clone_key = current_path.clone();
-    let update_breadcrumb_clone_key = update_breadcrumb.clone();
-    let start_monitor_key = start_monitor.clone();
-
-    key_controller.connect_key_pressed(move |_, key, _code, modifiers| {
-        match (key, modifiers) {
-            // Ctrl+C - Copy
-            (gtk4::gdk::Key::c, gtk4::gdk::ModifierType::CONTROL_MASK) => {
-                let pos = selection_model_key.selected();
-                if let Some(item) = list_store_key.item(pos) {
-                    if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                        let file_path = entry.full_path();
-                        let file_name = entry.filename();
-                        if let Ok(app_ref) = app_clone_key.try_borrow_mut() {
-                            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                                state_ref.clipboard_file_path = Some(file_path.clone());
-                                state_ref.clipboard_operation = ClipboardOperation::Copy;
-                            }
-                        }
-                        println!("Ctrl+C: Copied file: {} ({})", file_name, file_path);
-                    }
-                }
-
-                let provider = gtk4::CssProvider::new();
-                provider.load_from_data(
-                    "
-                    listview:focus {
-                        outline: none;
-                        box-shadow: none;
-                    }
-                ",
-                );
-
-                gtk4::style_context_add_provider_for_display(
-                    &gdk::Display::default().unwrap(),
-                    &provider,
-                    gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-                );
-
-                return glib::Propagation::Stop;
-            },
-
-            // Ctrl+X - Cut
-            (gtk4::gdk::Key::x, gtk4::gdk::ModifierType::CONTROL_MASK) => {
-                let pos = selection_model_key.selected();
-                if let Some(item) = list_store_key.item(pos) {
-                    if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                        let file_path = entry.full_path();
-                        let file_name = entry.filename();
-                        if let Ok(app_ref) = app_clone_key.try_borrow_mut() {
-                            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                                state_ref.clipboard_file_path = Some(file_path.clone());
-                                state_ref.clipboard_operation = ClipboardOperation::Cut;
-                            }
-                        }
-                        println!("Ctrl+X: Cut file: {} ({})", file_name, file_path);
-                    }
-                }
-
-                let provider = gtk4::CssProvider::new();
-                provider.load_from_data(
-                    "
-                    listview:focus {
-                        outline: none;
-                        box-shadow: none;
-                    }
-                ",
-                );
-
-                gtk4::style_context_add_provider_for_display(
-                    &gdk::Display::default().unwrap(),
-                    &provider,
-                    gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-                );
-
-                return glib::Propagation::Stop;
-            },
-
-            // Ctrl+V - Paste
-            (gtk4::gdk::Key::v, gtk4::gdk::ModifierType::CONTROL_MASK) => {
-                let dest_path = current_path_clone_key.borrow();
-                if let Ok(app_ref) = app_clone_key.try_borrow() {
-                    if let Ok(state_ref) = app_ref.state.try_borrow() {
-                        if let Some(source_file) = &state_ref.clipboard_file_path {
-                            if state_ref.clipboard_operation != ClipboardOperation::None {
-                                println!("Pasting: {} to: {:?}", source_file, dest_path);
-                                perform_file_operation(
-                                    source_file,
-                                    &dest_path,
-                                    &state_ref.clipboard_operation,
-                                    list_store_key.clone()
-                                );
-                            }
-                        }
-                    }
-                }
-
-                let provider = gtk4::CssProvider::new();
-                provider.load_from_data(
-                    "
-                    listview:focus {
-                        outline: none;
-                        box-shadow: none;
-                    }
-                ",
-                );
-
-                gtk4::style_context_add_provider_for_display(
-                    &gdk::Display::default().unwrap(),
-                    &provider,
-                    gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-                );
-
-                return glib::Propagation::Stop;
-            },
-
-            // Delete - Delete file
-            (gtk4::gdk::Key::Delete, _) => {
-                let pos = selection_model_key.selected();
-                if let Some(item) = list_store_key.item(pos) {
-                    if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                        let file_path = entry.full_path();
-                        let file_name = entry.filename();
-                        let current_dir = current_path_clone_key.borrow().clone();
-                        show_delete_confirmation(&file_name, &file_path, list_store_key.clone(), &current_dir, app_clone_key.clone());
-                    }
-                }
-                return glib::Propagation::Stop;
-            },
-
-            // Escape - Go up one level
-                (gtk4::gdk::Key::Escape, _) => {
-                    let (parent_path, current_folder_name) = {
-                        let current_dir = current_path_clone_key.borrow();
-                        if let Some(parent_dir) = current_dir.parent() {
-                            if parent_dir != current_dir.as_path() {
-                                let folder_name = current_dir
-                                    .file_name()
-                                    .map(|name| name.to_string_lossy().to_string());
-                                (Some(parent_dir.to_path_buf()), folder_name)
-                            } else {
-                                (None, None)
-                            }
-                        } else {
-                            (None, None)
-                        }
-                    };
-
-                    if let Some(parent_dir) = parent_path {
-                        *current_path_clone_key.borrow_mut() = parent_dir.clone();
-                        load_directory(&list_store_key, &parent_dir);
-                        update_breadcrumb_clone_key();
-                        start_monitor_key();
-
-                        if let Some(folder_name) = current_folder_name {
-                            let sel_clone = selection_model_key.clone();
-                            let ls_clone = list_store_key.clone();
-                            gtk4::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-                                select_item_by_name(&sel_clone, &ls_clone, &folder_name);
-                                gtk4::glib::ControlFlow::Break
-                            });
-                        }
-
-                        println!("Escape: Navigated up to parent directory");
-                    }
-                    return glib::Propagation::Stop;
-                },
-
-            // F2 - Rename
-            (gtk4::gdk::Key::F2, _) => {
-                let pos = selection_model_key.selected();
-                if let Some(item) = list_store_key.item(pos) {
-                    if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                        let file_path = entry.full_path();
-                        let file_name = entry.filename();
-                        let current_dir = current_path_clone_key.borrow().clone();
-                        show_rename_dialog(&file_name, &file_path, list_store_key.clone(), &current_dir, app_clone_key.clone());
-                    }
-                }
-                return glib::Propagation::Stop;
-            },
-
-            _ => glib::Propagation::Proceed,
-        }
-    });
-
-    list_view.add_controller(key_controller);
-
-
-    let update_fn = {
-        let update_breadcrumb_clone = update_breadcrumb.clone();
-        Rc::new(move || {
-            update_breadcrumb_clone();
-        })
-    };
-
-    (scroll, current_path, list_store, update_fn, start_monitor)
+    factory
 }
 
-pub fn load_directory(list_store: &gio::ListStore, path: &Path) {
-    list_store.remove_all();
+// ── Clipboard formati ─────────────────────────────────────────────────────
 
-    println!("Loading directory: {:?}", path);
+/// Sadržaj za sistemski clipboard: GNOME format (copy/cut), GdkFileList,
+/// text/uri-list i putanje kao običan tekst (paste u editor)
+fn clipboard_provider(paths: &[PathBuf], op: ClipOp) -> gdk::ContentProvider {
+    let files: Vec<gio::File> = paths.iter().map(gio::File::for_path).collect();
+    let uris: Vec<String> = files.iter().map(|f| f.uri().to_string()).collect();
+    let gnome = format!("{}\n{}", if op == ClipOp::Cut { "cut" } else { "copy" }, uris.join("\n"));
+    let uri_list: String = uris.iter().map(|u| format!("{}\r\n", u)).collect();
+    let text = paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n");
 
-    // Add parent directory entry if not at root
-    if path.parent().is_some() {
-        list_store.append(&FileEntry::new(
-            "go-up-symbolic",
-            "..",
-            &path.parent().unwrap().to_string_lossy(),
-            "Parent",
-            true,
-        ));
+    gdk::ContentProvider::new_union(&[
+        gdk::ContentProvider::for_bytes(GNOME_COPIED_FILES, &glib::Bytes::from_owned(gnome.into_bytes())),
+        gdk::ContentProvider::for_value(&gdk::FileList::from_array(&files).to_value()),
+        gdk::ContentProvider::for_bytes("text/uri-list", &glib::Bytes::from_owned(uri_list.into_bytes())),
+        gdk::ContentProvider::for_value(&text.to_value()),
+    ])
+}
+
+fn clipboard_has_files(cb: &gdk::Clipboard) -> bool {
+    let formats = cb.formats();
+    formats.contain_mime_type(GNOME_COPIED_FILES)
+        || formats.contain_mime_type("text/uri-list")
+        || formats.contains_type(gdk::FileList::static_type())
+}
+
+/// Pročitaj fajlove iz tuđeg clipboard-a: GNOME format (zna i za Cut), pa FileList
+async fn read_clipboard_files(cb: &gdk::Clipboard) -> Option<(Vec<PathBuf>, ClipOp)> {
+    if cb.formats().contain_mime_type(GNOME_COPIED_FILES) {
+        if let Ok((stream, _)) = cb.read_future(&[GNOME_COPIED_FILES], glib::Priority::DEFAULT).await {
+            let out = gio::MemoryOutputStream::new_resizable();
+            let flags = gio::OutputStreamSpliceFlags::CLOSE_SOURCE | gio::OutputStreamSpliceFlags::CLOSE_TARGET;
+            if out.splice_future(&stream, flags, glib::Priority::DEFAULT).await.is_ok() {
+                let bytes = out.steal_as_bytes();
+                if let Some(parsed) = parse_gnome_copied_files(&String::from_utf8_lossy(&bytes)) {
+                    return Some(parsed);
+                }
+            }
+        }
     }
+    let value = cb
+        .read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT)
+        .await
+        .ok()?;
+    let list = value.get::<gdk::FileList>().ok()?;
+    let paths: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
+    Some((paths, ClipOp::Copy))
+}
 
-    // Read directory
-    if let Ok(entries) = fs::read_dir(path) {
-        let mut dir_entries = Vec::new();
-        let mut file_entries = Vec::new();
+/// "copy|cut\nfile:///…\nfile:///…" (stariji Nautilus ima i red
+/// "x-special/nautilus-clipboard" na početku)
+fn parse_gnome_copied_files(text: &str) -> Option<(Vec<PathBuf>, ClipOp)> {
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && *l != "x-special/nautilus-clipboard");
+    let op = match lines.next()? {
+        "copy" => ClipOp::Copy,
+        "cut" => ClipOp::Cut,
+        _ => return None,
+    };
+    let paths: Vec<PathBuf> = lines.filter_map(|uri| gio::File::for_uri(uri).path()).collect();
+    (!paths.is_empty()).then_some((paths, op))
+}
 
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_string();
-
-            // Skip hidden files
-            if name.starts_with('.') {
-                continue;
+/// Kopiraj / premesti sve izvore u `dest_dir` (u pozadinskom thread-u)
+fn paste_items(sources: &[PathBuf], dest_dir: &Path, op: ClipOp) -> Vec<PasteResult> {
+    sources
+        .iter()
+        .map(|src| {
+            let name = display_name(src);
+            if fs::symlink_metadata(src).is_err() {
+                return PasteResult::Failed(name, "no longer exists".into());
             }
-
-            let metadata = entry.metadata().ok();
-            let is_dir = metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-
-            if is_dir {
-                dir_entries.push((name, path));
-            } else if is_video_or_subtitle(&name) {
-                file_entries.push((name, path, metadata));
+            if op == ClipOp::Cut && src.parent() == Some(dest_dir) {
+                return PasteResult::Skipped(name, "is already in this folder");
             }
+            if src.is_dir() && dest_dir.starts_with(src) {
+                return PasteResult::Failed(name, "can't paste a folder into itself".into());
+            }
+            let dest = unique_destination(&dest_dir.join(src.file_name().unwrap_or_default()));
+            let result = match op {
+                ClipOp::Copy => copy_with_cleanup(src, &dest),
+                ClipOp::Cut => move_path(src, &dest),
+            };
+            match result {
+                Ok(()) => PasteResult::Done(display_name(&dest)),
+                Err(e) => PasteResult::Failed(name, short_io_error(&e)),
+            }
+        })
+        .collect()
+}
+
+/// “ime” za jednu stavku, "N items" za više
+fn items_label(paths: &[PathBuf]) -> String {
+    match paths {
+        [one] => format!("“{}”", display_name(one)),
+        many => format!("{} items", many.len()),
+    }
+}
+
+// ── Pomoćne funkcije ───────────────────────────────────────────────────────
+
+fn same_entry(a: &FileEntry, b: &FileEntry) -> bool {
+    a.filename() == b.filename()
+        && a.size_info() == b.size_info()
+        && a.icon_name() == b.icon_name()
+        && a.is_directory() == b.is_directory()
+}
+
+/// Tekst stavke "Open" u meniju — None kada stavka ne može da se otvori
+fn open_label(entry: &FileEntry) -> Option<&'static str> {
+    if entry.is_directory() {
+        return Some("Open");
+    }
+    match FileKind::of(entry.full_path()) {
+        FileKind::Video => Some("Open Video"),
+        FileKind::Subtitle => Some("Add Subtitle to Video"),
+        FileKind::Audio => Some("Add Audio Track to Video"),
+        _ => None,
+    }
+}
+
+fn read_entries(path: &Path) -> io::Result<Vec<FileEntry>> {
+    let read = fs::read_dir(path)?;
+
+    let mut dirs_found = Vec::new();
+    let mut files = Vec::new();
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
         }
-
-        // Sort directories and files
-        dir_entries.sort_by(|a, b| a.0.cmp(&b.0));
-        file_entries.sort_by(|a, b| a.0.cmp(&b.0));
-
-        println!("Loaded {} directories and {} files", dir_entries.len(), file_entries.len());
-
-        // Add directories first
-        for (name, path) in dir_entries {
-            list_store.append(&FileEntry::new(
-                "folder-symbolic",
-                &name,
-                &path.to_string_lossy(),
-                "Folder",
-                true,
-            ));
+        let full = entry.path();
+        // fs::metadata prati symlink-ove (DirEntry::metadata ne) — link ka
+        // folderu se ranije prikazivao kao fajl i bio sakriven
+        let Ok(meta) = fs::metadata(&full).or_else(|_| entry.metadata()) else { continue };
+        if meta.is_dir() {
+            dirs_found.push((name, full));
+        } else if FileKind::of(&full).is_media() {
+            files.push((name, full, meta.len()));
         }
+    }
+    dirs_found.sort_by(|a, b| natural_cmp(&a.0, &b.0).then_with(|| a.0.cmp(&b.0)));
+    files.sort_by(|a, b| natural_cmp(&a.0, &b.0).then_with(|| a.0.cmp(&b.0)));
 
-        // Add files
-        for (name, path, metadata) in file_entries {
-            let icon = get_file_icon(&name);
-            let size = metadata
-                .map(|m| format_size(m.len()))
-                .unwrap_or_else(|| String::new());
+    let mut items = Vec::with_capacity(dirs_found.len() + files.len() + 1);
+    if let Some(parent) = path.parent() {
+        items.push(FileEntry::new("go-up-symbolic", PARENT_NAME, &parent.to_string_lossy(), "", true));
+    }
+    for (name, full) in dirs_found {
+        items.push(FileEntry::new(folder_icon(&full), &name, &full.to_string_lossy(), "", true));
+    }
+    for (name, full, len) in files {
+        let icon = FileKind::of(&full).icon_name();
+        items.push(FileEntry::new(icon, &name, &full.to_string_lossy(), &format_size(len), false));
+    }
+    Ok(items)
+}
 
-            list_store.append(&FileEntry::new(
-                icon,
-                &name,
-                &path.to_string_lossy(),
-                &size,
-                false,
-            ));
-        }
+fn folder_icon(path: &Path) -> &'static str {
+    let is = |dir: Option<PathBuf>| dir.is_some_and(|d| d == path);
+    if is(dirs::home_dir()) {
+        "user-home-symbolic"
+    } else if is(dirs::video_dir()) {
+        "folder-videos-symbolic"
+    } else if is(dirs::download_dir()) {
+        "folder-download-symbolic"
+    } else if is(dirs::audio_dir()) {
+        "folder-music-symbolic"
     } else {
-        println!("Failed to read directory: {:?}", path);
+        "folder-symbolic"
     }
 }
 
-fn is_video_or_subtitle(filename: &str) -> bool {
-    let lower = filename.to_lowercase();
-
-    // Video formats (containers)
-    let is_video = lower.ends_with(".mkv") || lower.ends_with(".mp4") ||
-        lower.ends_with(".avi") || lower.ends_with(".mov") ||
-        lower.ends_with(".webm") || lower.ends_with(".m4v") ||
-        lower.ends_with(".flv") || lower.ends_with(".wmv") ||
-        lower.ends_with(".mpg") || lower.ends_with(".mpeg") ||
-        lower.ends_with(".m2ts") || lower.ends_with(".ts") ||
-        lower.ends_with(".vob") || lower.ends_with(".ogv");
-
-    // Raw video streams
-    let is_raw_video = lower.ends_with(".h264") || lower.ends_with(".h265") ||
-        lower.ends_with(".hevc") || lower.ends_with(".ivf") ||
-        lower.ends_with(".m4v") || lower.ends_with(".m2v");
-
-    // Audio formats
-    let is_audio = lower.ends_with(".aac") || lower.ends_with(".ac3") ||
-        lower.ends_with(".eac3") || lower.ends_with(".dts") ||
-        lower.ends_with(".mp3") || lower.ends_with(".opus") ||
-        lower.ends_with(".ogg") || lower.ends_with(".flac") ||
-        lower.ends_with(".wav") || lower.ends_with(".m4a") ||
-        lower.ends_with(".wma") || lower.ends_with(".ape") ||
-        lower.ends_with(".truehd");
-
-    // Subtitle formats
-    let is_subtitle = lower.ends_with(".srt") || lower.ends_with(".ass") ||
-        lower.ends_with(".ssa") || lower.ends_with(".sub") ||
-        lower.ends_with(".vtt") || lower.ends_with(".sup") ||
-        lower.ends_with(".idx");
-
-    is_video || is_raw_video || is_audio || is_subtitle
+fn initial_path() -> PathBuf {
+    ConfigManager::load_file_browser_initial_path()
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .or_else(|| dirs::video_dir().filter(|p| p.is_dir()))
+        .or_else(|| dirs::home_dir().filter(|p| p.is_dir()))
+        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
-fn get_file_icon(filename: &str) -> &'static str {
-    let lower = filename.to_lowercase();
-
-    // Video icons
-    if lower.ends_with(".mkv") || lower.ends_with(".mp4") ||
-       lower.ends_with(".avi") || lower.ends_with(".mov") ||
-       lower.ends_with(".webm") || lower.ends_with(".m4v") ||
-       lower.ends_with(".flv") || lower.ends_with(".wmv") ||
-       lower.ends_with(".mpg") || lower.ends_with(".mpeg") ||
-       lower.ends_with(".m2ts") || lower.ends_with(".ts") ||
-       lower.ends_with(".vob") || lower.ends_with(".ogv") ||
-       lower.ends_with(".h264") || lower.ends_with(".h265") ||
-       lower.ends_with(".hevc") || lower.ends_with(".ivf") ||
-       lower.ends_with(".m2v") {
-        "video-x-generic-symbolic"
-    }
-    // Audio icons
-    else if lower.ends_with(".aac") || lower.ends_with(".ac3") ||
-            lower.ends_with(".eac3") || lower.ends_with(".dts") ||
-            lower.ends_with(".mp3") || lower.ends_with(".opus") ||
-            lower.ends_with(".ogg") || lower.ends_with(".flac") ||
-            lower.ends_with(".wav") || lower.ends_with(".m4a") ||
-            lower.ends_with(".wma") || lower.ends_with(".ape") ||
-            lower.ends_with(".truehd") {
-        "audio-x-generic-symbolic"
-    }
-    // Subtitle icons
-    else if lower.ends_with(".srt") || lower.ends_with(".ass") ||
-            lower.ends_with(".ssa") || lower.ends_with(".sub") ||
-            lower.ends_with(".vtt") || lower.ends_with(".sup") ||
-            lower.ends_with(".idx") {
-        "text-x-generic-symbolic"
-    }
-    // Default
-    else {
-        "text-x-generic-symbolic"
-    }
-}
-
-fn format_size(size: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = KB * 1024;
-    const GB: u64 = MB * 1024;
-
-    if size >= GB {
-        format!("{:.1} GB", size as f64 / GB as f64)
-    } else if size >= MB {
-        format!("{:.1} MB", size as f64 / MB as f64)
-    } else if size >= KB {
-        format!("{:.1} KB", size as f64 / KB as f64)
+pub fn format_size(size: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let s = size as f64;
+    if s >= GB {
+        format!("{:.1} GB", s / GB)
+    } else if s >= MB {
+        format!("{:.1} MB", s / MB)
+    } else if s >= KB {
+        format!("{:.1} KB", s / KB)
     } else {
         format!("{} B", size)
     }
 }
 
-    fn get_fallback_initial_path() -> PathBuf {
-        if let Some(videos_dir) = dirs::video_dir() {
-            if videos_dir.exists() {
-                println!("Using Videos folder: {}", videos_dir.display());
-                return videos_dir;
-            }
-        }
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string())
+}
 
-        if let Some(home_dir) = dirs::home_dir() {
-            if home_dir.exists() {
-                println!("Using Home folder: {}", home_dir.display());
-                return home_dir;
-            }
-        }
-
-        println!("Using root folder as last resort");
-        PathBuf::from("/")
-    }
-
-    fn perform_file_operation(
-        source_file: &str,
-        dest_dir: &Path,
-        operation: &ClipboardOperation,
-        list_store: gio::ListStore
-    ) {
-        use std::fs;
-
-        let source_path = Path::new(source_file);
-        if !source_path.exists() {
-            println!("Source file doesn't exist: {}", source_file);
-            return;
-        }
-
-        let file_name = source_path.file_name().unwrap().to_string_lossy();
-        let mut dest_path = dest_dir.join(&*file_name);
-
-        if dest_path.exists() {
-            dest_path = get_unique_filename(&dest_path);
-            println!("File exists, using: {}", dest_path.display());
-        }
-
-        match operation {
-            ClipboardOperation::Copy => {
-                match fs::copy(source_path, &dest_path) {
-                    Ok(_) => {
-                        println!("File copied: {} -> {}", source_file, dest_path.display());
-                        load_directory(&list_store, dest_dir);
-                    },
-                    Err(e) => println!("Copy failed: {}", e)
-                }
-            },
-            ClipboardOperation::Cut => {
-                if source_path.parent() == Some(dest_dir) {
-                    println!("Cannot cut file to same directory");
-                    return;
-                }
-
-                match fs::rename(source_path, &dest_path) {
-                    Ok(_) => {
-                        println!("File moved: {} -> {}", source_file, dest_path.display());
-                        load_directory(&list_store, dest_dir);
-                    },
-                    Err(e) => println!("Move failed: {}", e)
-                }
-            },
-            _ => {}
-        }
-    }
-
-    fn get_unique_filename(original_path: &Path) -> PathBuf {
-        let parent = original_path.parent().unwrap();
-        let file_name = original_path.file_stem().unwrap().to_string_lossy();
-        let extension = original_path.extension()
-            .map(|ext| format!(".{}", ext.to_string_lossy()))
-            .unwrap_or_default();
-
-        let mut counter = 1;
-        loop {
-            let new_name = format!("{} ({}){}", file_name, counter, extension);
-            let new_path = parent.join(new_name);
-
-            if !new_path.exists() {
-                return new_path;
-            }
-            counter += 1;
-        }
-    }
-
-    fn show_delete_confirmation(file_name: &str, file_path: &str, list_store: gio::ListStore, dest_dir: &Path, app_instance: Rc<RefCell<MkvProcessorApp>>) {
-        let window = if let Ok(app_ref) = app_instance.try_borrow() {
-            Some(app_ref.window.clone())
-        } else {
-            None
-        };
-
-    let dialog = adw::AlertDialog::new(Some("Delete File"), None);
-    dialog.set_content_width(400);
-
-    let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-
-    let question_label = gtk4::Label::new(Some("Are you sure you want to delete:"));
-    question_label.set_wrap(true);
-    question_label.set_xalign(0.5);
-    vbox.append(&question_label);
-
-    let file_label = gtk4::Label::new(Some(file_name));
-    file_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-    file_label.set_max_width_chars(47);
-    file_label.set_halign(gtk4::Align::Center);
-    file_label.set_hexpand(true);
-    vbox.append(&file_label);
-
-    dialog.set_extra_child(Some(&vbox));
-
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("delete", "Delete");
-    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
-
-    let file_path_clone = file_path.to_string();
-    let dest_dir_clone = dest_dir.to_path_buf();
-    dialog.connect_response(None, move |_dialog, response| {
-        if response == "delete" {
-            match std::fs::remove_file(&file_path_clone) {
-                Ok(_) => {
-                    println!("File deleted: {}", file_path_clone);
-                    load_directory(&list_store, &dest_dir_clone);
-                }
-                Err(e) => println!("Delete failed: {}", e),
-            }
-        }
-    });
-
-    if let Some(ref win) = window {
-        dialog.present(Some(win));
-    } else {
-        dialog.present(gtk4::Widget::NONE);
+/// io::Error bez "(os error N)" repa
+fn short_io_error(e: &io::Error) -> String {
+    let text = e.to_string();
+    match text.find(" (os error") {
+        Some(i) => text[..i].to_string(),
+        None => text,
     }
 }
 
-    fn show_rename_dialog(current_name: &str, file_path: &str, list_store: gio::ListStore, dest_dir: &Path, app_instance: Rc<RefCell<MkvProcessorApp>>) {
-    let window = if let Ok(app_ref) = app_instance.try_borrow() {
-        Some(app_ref.window.clone())
-    } else {
-        None
+/// (ime ispravno, poruka greške)
+fn validate_name(name: &str, current: Option<&str>, dir: &Path) -> (bool, Option<&'static str>) {
+    if name.is_empty() || Some(name) == current {
+        return (false, None);
+    }
+    if name == "." || name == ".." {
+        return (false, Some("This name is reserved"));
+    }
+    if name.contains('/') || name.contains('\0') {
+        return (false, Some("Names can't contain “/”"));
+    }
+    if name.len() > 255 {
+        return (false, Some("This name is too long"));
+    }
+    let target = dir.join(name);
+    if target.exists() {
+        // Promena samo velikih/malih slova na case-insensitive fajl sistemu
+        let case_change = current.is_some_and(|c| c.to_lowercase() == name.to_lowercase())
+            && same_file_case_change(&dir.join(current.unwrap()), &target);
+        if !case_change {
+            return (false, Some("A file or folder with this name already exists"));
+        }
+    }
+    if name.starts_with('.') {
+        return (true, Some("Names starting with “.” are hidden"));
+    }
+    (true, None)
+}
+
+/// Na case-insensitive FS "a.mkv" → "A.mkv" pokazuje na ISTI fajl
+fn same_file_case_change(old: &Path, new: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(old), fs::metadata(new)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+/// "ime (1).mkv", "ime (2).mkv", ... (folderi: "Folder (1)")
+fn unique_destination(path: &Path) -> PathBuf {
+    if !path.exists() && fs::symlink_metadata(path).is_err() {
+        return path.to_path_buf();
+    }
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    let is_dir = path.is_dir();
+    let name = display_name(path);
+    let (stem, ext) = match (is_dir, name.rfind('.')) {
+        (false, Some(i)) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
+        _ => (name.clone(), String::new()),
     };
+    (1..)
+        .map(|n| parent.join(format!("{} ({}){}", stem, n, ext)))
+        .find(|p| fs::symlink_metadata(p).is_err())
+        .unwrap()
+}
 
-    let current_name = current_name.to_string();
+/// Kopija; ako ne uspe, ukloni nepotpun rezultat
+fn copy_with_cleanup(src: &Path, dst: &Path) -> io::Result<()> {
+    copy_recursive(src, dst).inspect_err(|_| {
+        let _ = if dst.is_dir() { fs::remove_dir_all(dst) } else { fs::remove_file(dst) };
+    })
+}
 
-    let dialog = adw::AlertDialog::new(Some("Rename File"), None);
-    dialog.set_content_width(400);
-
-    let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-
-    let question_label = gtk4::Label::new(Some("Rename file:"));
-    question_label.set_wrap(true);
-    question_label.set_halign(gtk4::Align::Center);
-    question_label.set_hexpand(true);
-    vbox.append(&question_label);
-
-    let file_label = gtk4::Label::new(Some(&current_name));
-    file_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-    file_label.set_max_width_chars(47);
-    file_label.set_halign(gtk4::Align::Center);
-    file_label.set_hexpand(true);
-    vbox.append(&file_label);
-
-    let entry = gtk4::Entry::new();
-    entry.set_text(&current_name);
-    let current_name_clone = current_name.clone();
-    let entry_clone = entry.clone();
-    gtk4::glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
-        if let Some(dot_index) = current_name_clone.rfind('.') {
-            if dot_index > 0 {
-                entry_clone.select_region(0, dot_index as i32);
-            } else {
-                entry_clone.select_region(0, -1);
-            }
-        } else {
-            entry_clone.select_region(0, -1);
+fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        std::os::unix::fs::symlink(fs::read_link(src)?, dst)
+    } else if meta.is_dir() {
+        fs::create_dir(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
         }
-        gtk4::glib::ControlFlow::Break
-    });
-    entry.set_margin_start(12);
-    entry.set_margin_end(12);
-    entry.set_margin_top(8);
-    entry.set_margin_bottom(8);
-
-    vbox.append(&entry);
-
-    dialog.set_extra_child(Some(&vbox));
-
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("rename", "Rename");
-    dialog.set_default_response(Some("rename"));
-
-    let file_path_owned = file_path.to_string();
-    let dest_dir_owned = dest_dir.to_path_buf();
-    let current_name_for_rename = current_name.clone();
-    let entry_for_rename = entry.clone();
-    let list_store_for_rename = list_store.clone();
-
-    let do_rename = Rc::new(move || {
-        let new_name = entry_for_rename.text();
-        if !new_name.is_empty() && new_name != current_name_for_rename {
-            let old_path = std::path::Path::new(&file_path_owned);
-            let new_path = old_path.parent().unwrap().join(&*new_name);
-
-            match std::fs::rename(&file_path_owned, &new_path) {
-                Ok(_) => {
-                    println!("File renamed: {} -> {}", file_path_owned, new_path.display());
-                    load_directory(&list_store_for_rename, &dest_dir_owned);
-                }
-                Err(e) => println!("Rename failed: {}", e),
-            }
-        }
-    });
-
-    let do_rename_response = do_rename.clone();
-    dialog.connect_response(None, move |_dialog, response| {
-        if response == "rename" {
-            do_rename_response();
-        }
-    });
-
-    let do_rename_activate = do_rename.clone();
-    let dialog_clone = dialog.clone();
-    entry.connect_activate(move |_| {
-        do_rename_activate();
-        dialog_clone.force_close();
-    });
-
-    if let Some(ref win) = window {
-        dialog.present(Some(win));
+        Ok(())
     } else {
-        dialog.present(gtk4::Widget::NONE);
+        fs::copy(src, dst).map(|_| ())
     }
 }
 
-fn is_video_file(filename: &str) -> bool {
-    filename.ends_with(".mkv") ||
-    filename.ends_with(".mp4") ||
-    filename.ends_with(".avi") ||
-    filename.ends_with(".mov") ||
-    filename.ends_with(".webm") ||
-    filename.ends_with(".m4v")
-}
-
-fn is_subtitle_file(filename: &str) -> bool {
-    filename.ends_with(".srt") ||
-    filename.ends_with(".ass") ||
-    filename.ends_with(".ssa") ||
-    filename.ends_with(".sub")
-}
-
-fn is_audio_file(filename: &str) -> bool {
-    filename.ends_with(".mp3") ||
-    filename.ends_with(".aac") ||
-    filename.ends_with(".ac3") ||
-    filename.ends_with(".flac") ||
-    filename.ends_with(".wav") ||
-    filename.ends_with(".ogg") ||
-    filename.ends_with(".m4a") ||
-    filename.ends_with(".dts") ||
-    filename.ends_with(".opus") ||
-    filename.ends_with(".eac3")
-}
-
-fn select_item_by_name(selection_model: &gtk4::SingleSelection, list_store: &gio::ListStore, target_name: &str) {
-    let n = list_store.n_items();
-    for i in 0..n {
-        if let Some(item) = list_store.item(i) {
-            if let Some(entry) = item.downcast_ref::<FileEntry>() {
-                if entry.filename() == target_name {
-                    selection_model.set_selected(i);
-                    return;
-                }
+/// Premeštanje; između različitih diskova (EXDEV) = kopija + brisanje izvora
+fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
+    const EXDEV: i32 = 18;
+    match fs::rename(src, dst) {
+        Err(e) if e.raw_os_error() == Some(EXDEV) => {
+            copy_with_cleanup(src, dst)?;
+            if fs::symlink_metadata(src)?.is_dir() {
+                fs::remove_dir_all(src)
+            } else {
+                fs::remove_file(src)
             }
         }
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mkvp-fb-{}-{}", tag, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn unique_names() {
+        let dir = tmp_dir("unique");
+        fs::write(dir.join("a.mkv"), b"x").unwrap();
+        fs::write(dir.join("a (1).mkv"), b"x").unwrap();
+        fs::create_dir(dir.join("Show.S01")).unwrap();
+        assert_eq!(unique_destination(&dir.join("b.mkv")), dir.join("b.mkv"));
+        assert_eq!(unique_destination(&dir.join("a.mkv")), dir.join("a (2).mkv"));
+        assert_eq!(unique_destination(&dir.join("Show.S01")), dir.join("Show.S01 (1)"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn copy_and_move_tree() {
+        let dir = tmp_dir("copy");
+        let src = dir.join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("sub/x.srt"), b"1").unwrap();
+        copy_with_cleanup(&src, &dir.join("copy")).unwrap();
+        assert_eq!(fs::read(dir.join("copy/sub/x.srt")).unwrap(), b"1");
+        move_path(&dir.join("copy"), &dir.join("moved")).unwrap();
+        assert!(!dir.join("copy").exists());
+        assert!(dir.join("moved/sub/x.srt").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn name_validation() {
+        let dir = tmp_dir("validate");
+        fs::write(dir.join("taken.mkv"), b"x").unwrap();
+        assert!(!validate_name("", None, &dir).0);
+        assert!(!validate_name("..", None, &dir).0);
+        assert!(!validate_name("a/b", None, &dir).0);
+        assert!(!validate_name("taken.mkv", Some("other.mkv"), &dir).0);
+        assert!(!validate_name("same.mkv", Some("same.mkv"), &dir).0);
+        assert!(validate_name("new.mkv", Some("old.mkv"), &dir).0);
+        assert!(validate_name("Čarobnjak.mkv", None, &dir).0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn entries_sorted_naturally() {
+        let dir = tmp_dir("entries");
+        for f in ["E10.mkv", "e2.mkv", "notes.txt", ".hidden.mkv", "E1.srt"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        fs::create_dir(dir.join("Zeta")).unwrap();
+        fs::create_dir(dir.join("alpha")).unwrap();
+        let names: Vec<String> = read_entries(&dir).unwrap().iter().map(|e| e.filename()).collect();
+        assert_eq!(names, vec!["..", "alpha", "Zeta", "E1.srt", "e2.mkv", "E10.mkv"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn gnome_clipboard_format() {
+        let (paths, op) = parse_gnome_copied_files("cut\nfile:///tmp/a%20b.mkv\nfile:///tmp/c.srt\n").unwrap();
+        assert_eq!(op, ClipOp::Cut);
+        assert_eq!(paths, vec![PathBuf::from("/tmp/a b.mkv"), PathBuf::from("/tmp/c.srt")]);
+        let (_, op) = parse_gnome_copied_files("x-special/nautilus-clipboard\ncopy\nfile:///x\n").unwrap();
+        assert_eq!(op, ClipOp::Copy);
+        assert!(parse_gnome_copied_files("hello world").is_none());
+        assert!(parse_gnome_copied_files("copy\n").is_none());
+    }
+
+    #[test]
+    fn paste_many() {
+        let dir = tmp_dir("paste");
+        let (src, dst) = (dir.join("src"), dir.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(src.join("a.srt"), b"a").unwrap();
+        fs::write(src.join("b.srt"), b"b").unwrap();
+        fs::write(dst.join("a.srt"), b"old").unwrap();
+        let sources = vec![src.join("a.srt"), src.join("b.srt"), src.join("missing.srt")];
+
+        let r = paste_items(&sources, &dst, ClipOp::Copy);
+        assert!(matches!(&r[0], PasteResult::Done(n) if n == "a (1).srt"));
+        assert!(matches!(&r[1], PasteResult::Done(n) if n == "b.srt"));
+        assert!(matches!(&r[2], PasteResult::Failed(..)));
+        assert_eq!(fs::read(dst.join("a.srt")).unwrap(), b"old");
+
+        let r = paste_items(&sources[..2], &src, ClipOp::Cut);
+        assert!(r.iter().all(|x| matches!(x, PasteResult::Skipped(..))));
+
+        let r = paste_items(&[src.clone()], &src.join("x"), ClipOp::Copy);
+        assert!(matches!(&r[0], PasteResult::Failed(..)));
+
+        let moved = dir.join("moved");
+        fs::create_dir(&moved).unwrap();
+        let r = paste_items(&sources[..2], &moved, ClipOp::Cut);
+        assert_eq!(r.iter().filter(|x| matches!(x, PasteResult::Done(_))).count(), 2);
+        assert!(!src.join("a.srt").exists() && moved.join("b.srt").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 }

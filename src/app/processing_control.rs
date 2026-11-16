@@ -97,8 +97,7 @@ impl MkvProcessorApp {
         let clear_button = self.clear_button_bottom.clone();
         let extract_button = self.extract_button.clone();
         let toast_overlay = self.toast_overlay.clone();
-        let fb_list_store = self.file_browser_list_store.clone();
-        let fb_current_path = self.file_browser_current_path.clone();
+        let file_browser = self.file_browser.clone();
         let started = Instant::now();
         let mut on_finished = on_finished;
 
@@ -142,9 +141,9 @@ impl MkvProcessorApp {
                         cancel_mode.store(false, Ordering::Relaxed);
 
                         if matches!(outcome, JobOutcome::Success { .. }) {
-                            if let (Some(store), Some(path)) = (&fb_list_store, &fb_current_path) {
-                                let path = path.borrow().clone();
-                                crate::sidebar::components::file_browser::load_directory(store, &path);
+                            // Zadržava selekciju i scroll (ranije se lista vraćala na vrh)
+                            if let Some(browser) = &file_browser {
+                                browser.reload();
                             }
                         }
 

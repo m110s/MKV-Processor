@@ -174,6 +174,18 @@ pub fn setup_css() {
              background-color: alpha(@accent_color, 0.12);
          }
 
+         /* Files tab lista — padding je na sadržaju reda (desni klik /
+            prevlačenje rade na celoj površini reda). Samo za .file-browser,
+            ne za sve ListView-e (popup-i ComboRow-a su takođe listview). */
+         listview.file-browser > row {
+             padding: 0;
+             min-height: 0;
+         }
+         /* Izabran red je već istaknut — bez dodatnog okvira fokusa */
+         listview.file-browser > row:selected:focus-visible {
+             outline-color: transparent;
+         }
+
          /* Recent Files Styles */
          .recent-file-row {
              padding: 4px;
@@ -430,7 +442,7 @@ pub fn setup_css() {
 
          ";
 
-    css_provider.load_from_data(css_content);
+    css_provider.load_from_string(css_content);
 
     gtk4::style_context_add_provider_for_display(
         &Display::default().unwrap(),

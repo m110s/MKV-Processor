@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use crate::utils::file_types::FileKind;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecentFile {
     pub path: String,
@@ -32,9 +34,35 @@ impl RecentFile {
         }
     }
     
+    pub fn kind(&self) -> FileKind {
+        FileKind::of(&self.path)
+    }
+
+    /// Sve reči upita moraju da se nađu u imenu ili folderu
     pub fn matches_search(&self, query: &str) -> bool {
-        let query_lower = query.to_lowercase();
-        self.filename.to_lowercase().contains(&query_lower) ||
-        self.folder.to_lowercase().contains(&query_lower)
+        let haystack = format!("{} {}", self.filename, self.folder).to_lowercase();
+        query
+            .to_lowercase()
+            .split_whitespace()
+            .all(|word| haystack.contains(word))
+    }
+
+    /// "Just now", "5 min ago", "3 h ago", "Yesterday", "4 days ago", "Mar 12"
+    pub fn last_used_text(&self) -> String {
+        let local = self.last_used.with_timezone(&chrono::Local);
+        let age = chrono::Local::now().signed_duration_since(local);
+        if age.num_minutes() < 1 {
+            "Just now".to_string()
+        } else if age.num_hours() < 1 {
+            format!("{} min ago", age.num_minutes())
+        } else if age.num_days() < 1 {
+            format!("{} h ago", age.num_hours())
+        } else if age.num_days() < 2 {
+            "Yesterday".to_string()
+        } else if age.num_days() < 7 {
+            format!("{} days ago", age.num_days())
+        } else {
+            local.format("%b %-d, %Y").to_string()
+        }
     }
 }

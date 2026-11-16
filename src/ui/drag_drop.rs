@@ -14,8 +14,7 @@ pub fn setup_main_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, drag
         if let Ok(file) = value.get::<gio::File>() {
             if let Some(path) = file.path() {
                 let path_str = path.to_string_lossy().to_string();
-                let path_lower = path_str.to_lowercase();
-                if path_lower.ends_with(".mkv") || path_lower.ends_with(".mp4") || path_lower.ends_with(".avi") {
+                if crate::utils::file_types::is_video(&path) {
                     println!("🎬 Dropped file: {}", path_str);
                     app_clone_drop.borrow_mut().load_video_file(path_str);
                     return true;
@@ -79,7 +78,7 @@ pub fn setup_srt_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, srt_f
         if let Ok(file) = value.get::<gio::File>() {
             if let Some(path) = file.path() {
                 let path_str = path.to_string_lossy().to_string();
-                if path_str.to_lowercase().ends_with(".srt") {
+                if crate::utils::file_types::is_subtitle(&path) {
                     app_clone_drop.borrow_mut().set_srt_file(path_str);
                     return true;
                 }
@@ -112,12 +111,8 @@ pub fn setup_audio_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, aud
         if let Ok(file) = value.get::<gio::File>() {
             if let Some(path) = file.path() {
                 let path_str = path.to_string_lossy().to_string();
-                let path_lower = path_str.to_lowercase();
-                // Prihvati različite audio formate
-                if path_lower.ends_with(".mp3") || path_lower.ends_with(".aac") || 
-                   path_lower.ends_with(".ac3") || path_lower.ends_with(".flac") ||
-                   path_lower.ends_with(".wav") || path_lower.ends_with(".ogg") ||
-                   path_lower.ends_with(".m4a") {
+                // Isti spisak formata kao Files tab (utils::file_types)
+                if crate::utils::file_types::is_audio(&path) {
                     println!("🎵 Dropped audio file: {}", path_str);
                     app_clone_drop.borrow_mut().set_external_audio_file(path_str);
                     return true;

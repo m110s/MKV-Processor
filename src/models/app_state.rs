@@ -46,8 +46,6 @@ pub struct AppState {
 
     #[allow(dead_code)]
     pub extract_mode: bool,
-    pub clipboard_file_path: Option<String>,
-    pub clipboard_operation: ClipboardOperation,
 }
 
 /// Podešavanja koja utiču na komandu obrade. Osvežavaju se iz Preferences pri
@@ -78,13 +76,6 @@ impl ProcessingOptions {
             fallback_default_audio: s.fallback_default_audio,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum ClipboardOperation {
-    None,
-    Copy,
-    Cut,
 }
 
 impl Default for AppState {
@@ -132,8 +123,6 @@ impl Default for AppState {
 
             options: ProcessingOptions::from_settings(),
             extract_mode: false,
-            clipboard_file_path: None,
-            clipboard_operation: ClipboardOperation::None,
         }
     }
 }
