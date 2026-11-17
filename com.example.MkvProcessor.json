@@ -128,7 +128,7 @@
             "name": "ffmpeg",
             "buildsystem": "simple",
             "build-commands": [
-                "./configure --prefix=/app --enable-gpl --enable-shared --disable-static --enable-libx264 --enable-libx265 --enable-libdav1d --enable-libopus --enable-libmp3lame --disable-doc --disable-ffplay",
+                "./configure --prefix=/app --enable-gpl --enable-shared --disable-static --enable-libx264 --enable-libx265 --enable-libdav1d --enable-libopus --enable-libmp3lame --disable-ffnvcodec --disable-doc --disable-ffplay",
                 "make -j${FLATPAK_BUILDER_N_JOBS}",
                 "make install"
             ],
