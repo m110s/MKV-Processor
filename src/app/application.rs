@@ -141,6 +141,9 @@ impl MkvProcessorApp {
         engine_indicator_label.add_css_class("engine-ffmpeg");
         engine_indicator_label.set_tooltip_text(Some("Current processing engine\nClick Settings to change"));
         engine_indicator_label.set_margin_end(8);
+        // Ista širina za oba naziva (inače se oznaka širi/skuplja na klik)
+        engine_indicator_label.set_width_chars(10);
+        engine_indicator_label.set_xalign(0.5);
 
         // Create Recent files button
         let recent_button = gtk4::MenuButton::new();
