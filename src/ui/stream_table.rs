@@ -562,7 +562,9 @@ impl StreamTable {
                 }
             },
         );
-        self.add_column(title, 50, &factory);
+        // Default uži (manji razmak između radio dugmadi); Forced je poslednja
+        // kolona — 60px da naslov ne pređe kraj linije ispod zaglavlja
+        self.add_column(title, if title == "Forced" { 60 } else { 50 }, &factory);
     }
 
     fn set_exclusive(&self, index: usize, on: bool, get: fn(&Stream) -> bool, set: fn(&mut AppState, usize, bool) -> bool) {

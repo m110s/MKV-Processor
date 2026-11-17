@@ -38,6 +38,11 @@ pub fn setup_css() {
              padding-bottom: 3px;
          }
          /* Naslovi kolona: normalna boja, podebljano (kao stara tabela) */
+         /* Manji razmak oko naslova — naslov Default staje u kolonu od 50px */
+         columnview.stream-table > header > button {
+             padding-left: 2px;
+             padding-right: 2px;
+         }
          columnview.stream-table > header > button,
          columnview.stream-table > header > button label {
              color: @view_fg_color;
