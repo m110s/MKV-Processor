@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Button, Label, ListBox, TextView, Entry, Frame,
-    ProgressBar, ToggleButton,
+    Button, Label, TextView, Entry, Frame,
+    ProgressBar,
     Box as GtkBox, Stack,
 };
 use libadwaita as adw;
@@ -24,11 +24,8 @@ pub struct MkvProcessorApp {
     pub file_label: Label,
     pub title_textview: TextView,
     pub title_edit_button: Button,
-    pub streams_listbox: ListBox,
+    pub streams_table: Rc<crate::ui::stream_table::StreamTable>,
     pub streams_frame: Frame,
-    pub remux_radio: ToggleButton,
-    pub embed_radio: ToggleButton,
-    pub advanced_radio: ToggleButton,
     pub srt_section: GtkBox,
     pub advanced_section: GtkBox,
     pub srt_file_label: Label,
@@ -37,13 +34,11 @@ pub struct MkvProcessorApp {
 
     // External Audio komponente
     pub external_audio_file_label: Label,
-    pub external_audio_file_button: Button,
     pub external_audio_language_combo: adw::ComboRow,
     pub external_audio_volume_combo: adw::ComboRow,
     pub external_audio_quality_combo: adw::ComboRow,
     pub external_audio_format_combo: adw::ComboRow,
     pub external_audio_delay_input: Entry,
-    pub external_audio_file_box: GtkBox,
 
     // Extract komponente
     pub extract_button: Button,
@@ -57,9 +52,7 @@ pub struct MkvProcessorApp {
     pub clear_button_bottom: Button,
     pub cancel_mode: Option<Arc<AtomicBool>>,
     pub toast_overlay: adw::ToastOverlay,
-    pub srt_file_button: Button,
     pub file_section: GtkBox,
-    pub srt_file_box: GtkBox,
     pub recent_button: gtk4::MenuButton,
     pub srt_recent_button: gtk4::MenuButton,
     pub srt_overlap_label: Label,
@@ -170,6 +163,7 @@ impl MkvProcessorApp {
         main_stack.add_named(&drag_drop_page, Some("drag_drop"));
 
         let (processing_page, ui_components) = create_processing_page();
+        ui_components.streams_table.set_state(state.clone());
         main_stack.add_named(&processing_page, Some("processing"));
         main_stack.set_visible_child_name("drag_drop");
 
@@ -188,11 +182,8 @@ impl MkvProcessorApp {
             file_label: ui_components.file_label,
             title_textview: ui_components.title_textview,
             title_edit_button: ui_components.title_edit_button,
-            streams_listbox: ui_components.streams_listbox,
+            streams_table: ui_components.streams_table.clone(),
             streams_frame: ui_components.streams_frame,
-            remux_radio: ui_components.remux_radio,
-            embed_radio: ui_components.embed_radio,
-            advanced_radio: ui_components.advanced_radio,
             srt_section: ui_components.srt_section,
             advanced_section: ui_components.advanced_section,
             srt_file_label: ui_components.srt_file_label,
@@ -201,13 +192,11 @@ impl MkvProcessorApp {
 
             // External Audio komponente
             external_audio_file_label: ui_components.external_audio_file_label,
-            external_audio_file_button: ui_components.external_audio_file_button,
             external_audio_language_combo: ui_components.external_audio_language_combo,
             external_audio_volume_combo: ui_components.external_audio_volume_combo,
             external_audio_quality_combo: ui_components.external_audio_quality_combo,
             external_audio_format_combo: ui_components.external_audio_format_combo,
             external_audio_delay_input: ui_components.external_audio_delay_input,
-            external_audio_file_box: ui_components.external_audio_file_box,
 
             // Extract komponente
             extract_button: ui_components.extract_button,
@@ -221,9 +210,7 @@ impl MkvProcessorApp {
             drag_drop_page,
             cancel_mode: None,
             toast_overlay,
-            srt_file_button: ui_components.srt_file_button,
             file_section: ui_components.file_section,
-            srt_file_box: ui_components.srt_file_box,
             recent_button,
             srt_recent_button: ui_components.srt_recent_button,
             srt_overlap_label: ui_components.srt_overlap_label,

@@ -546,12 +546,8 @@ impl FileBrowser {
                     return;
                 }
                 self.app.borrow_mut().set_srt_file(path);
-                let (stack, embed) = {
-                    let a = self.app.borrow();
-                    (a.main_stack.clone(), a.embed_radio.clone())
-                };
+                let stack = self.app.borrow().main_stack.clone();
                 stack.set_visible_child_name("processing");
-                embed.set_active(true);
             }
             FileKind::Audio => {
                 if !self.has_video() {
@@ -559,12 +555,8 @@ impl FileBrowser {
                     return;
                 }
                 self.app.borrow_mut().set_external_audio_file(path);
-                let (stack, advanced) = {
-                    let a = self.app.borrow();
-                    (a.main_stack.clone(), a.advanced_radio.clone())
-                };
+                let stack = self.app.borrow().main_stack.clone();
                 stack.set_visible_child_name("processing");
-                advanced.set_active(true);
             }
             _ => self.toast(&format!("“{}” can't be opened here", entry.filename())),
         }

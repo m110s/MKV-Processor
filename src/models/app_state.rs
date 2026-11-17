@@ -8,7 +8,7 @@ pub struct AppState {
     pub info_tab_needs_refresh: bool,
     pub streams_display_order: Vec<usize>, // User-defined display order for DnD
     pub video_duration: Option<f64>, // Video duration in seconds for progress calculation
-    pub operation: String,  // "remux" | "embed_srt" | "advanced"
+    pub operation: String,  // "remux" | "embed_srt" | "advanced" — vidi derived_operation()
     pub output_location_mode: String,
     pub custom_output_path: Option<String>,
 
@@ -36,7 +36,6 @@ pub struct AppState {
     pub external_audio_language: String,
     pub external_audio_language_title: String,
     pub external_audio_default: bool,
-    pub external_audio_forced: bool,
     pub external_audio_volume: f32,
     pub external_audio_quality: String,
     pub external_audio_format: String,
@@ -115,7 +114,6 @@ impl Default for AppState {
             external_audio_language_title: crate::catalog::language_name(&audio_language),
             external_audio_language: audio_language,
             external_audio_default: cfg.external_audio_default,
-            external_audio_forced: false,
             external_audio_volume: 1.0,
             external_audio_quality: "copy".to_string(),
             external_audio_format: "copy".to_string(),
@@ -187,9 +185,98 @@ impl AppState {
 
         self.streams_display_order.insert(first_subtitle_pos, vec_index);
         self.selected_external_index = Some(idx);
+        if self.srt_default {
+            self.set_default(idx, true);
+        }
+        if self.srt_forced {
+            self.set_forced(idx, true);
+        }
 
         println!("🆕 Added SRT '{}' (index {}) at display position {}", filename, idx, first_subtitle_pos);
         idx
+    }
+
+    /// Grupa za isključivi Default: audio (i eksterni audio) / titlovi (i eksterni)
+    fn default_group(stream_type: &str) -> Option<&'static str> {
+        match stream_type {
+            "audio" | "audio_external" => Some("audio"),
+            "subtitle" | "srt_external" => Some("subtitle"),
+            _ => None,
+        }
+    }
+
+    /// Default je ISKLJUČIV — najviše jedna audio traka i jedan titl. Uključivanje
+    /// skida Default sa ostalih traka iste grupe. Vraća false ako stream ne postoji.
+    pub fn set_default(&mut self, stream_index: usize, on: bool) -> bool {
+        let Some(group) = self
+            .streams
+            .iter()
+            .find(|s| s.index == stream_index)
+            .and_then(|s| Self::default_group(&s.stream_type))
+        else {
+            return false;
+        };
+        for s in self.streams.iter_mut() {
+            if s.index == stream_index {
+                s.user_default = on;
+            } else if on && Self::default_group(&s.stream_type) == Some(group) {
+                s.user_default = false;
+            }
+        }
+        true
+    }
+
+    /// Forced je ISKLJUČIV i samo za titlove: "forced" titl se prikazuje i kad
+    /// su titlovi isključeni (prevod stranih delova dijaloga) — plejer bira jedan.
+    pub fn set_forced(&mut self, stream_index: usize, on: bool) -> bool {
+        let is_sub = |t: &str| t == "subtitle" || t == "srt_external";
+        if !self.streams.iter().any(|s| s.index == stream_index && is_sub(&s.stream_type)) {
+            return false;
+        }
+        for s in self.streams.iter_mut().filter(|s| is_sub(&s.stream_type)) {
+            if s.index == stream_index {
+                s.user_forced = on;
+            } else if on {
+                s.user_forced = false;
+            }
+        }
+        true
+    }
+
+    /// Posle učitavanja: izvor može imati više "default" traka istog tipa —
+    /// zadrži prvu izabranu (redosled prikaza), ostalima skini Default
+    pub fn normalize_defaults(&mut self) {
+        let order: Vec<usize> = self.streams_display_order.clone();
+        let mut seen: Vec<&'static str> = Vec::new();
+        for pos in order {
+            let Some(s) = self.streams.get_mut(pos) else { continue };
+            let Some(group) = Self::default_group(&s.stream_type) else { continue };
+            if !s.user_default {
+                continue;
+            }
+            if !s.selected || seen.contains(&group) {
+                s.user_default = false;
+            } else {
+                seen.push(group);
+            }
+        }
+        // Forced: samo jedan titl (prvi izabrani). Forced na audio traci iz
+        // izvora se NE dira — po Matroska specifikaciji važi samo za titlove
+        // (plejeri ga ignorišu), a obrada ne menja ono što korisnik nije dirao.
+        let mut forced_seen = false;
+        for pos in self.streams_display_order.clone() {
+            let Some(s) = self.streams.get_mut(pos) else { continue };
+            match s.stream_type.as_str() {
+                "subtitle" | "srt_external" if s.user_forced => {
+                    if !s.selected || forced_seen {
+                        s.user_forced = false;
+                    } else {
+                        forced_seen = true;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Update an external stream's settings by its stream index
@@ -249,7 +336,7 @@ impl AppState {
             &self.external_audio_format,
             self.external_audio_delay,
             self.external_audio_default,
-            self.external_audio_forced,
+            false, // audio nema Forced
         );
 
         self.streams.push(audio_stream);
@@ -267,6 +354,9 @@ impl AppState {
 
         self.streams_display_order.insert(last_audio_pos, vec_index);
         self.selected_external_index = Some(idx);
+        if self.external_audio_default {
+            self.set_default(idx, true);
+        }
 
         println!("🆕 Added external audio '{}' (index {}) at display position {}", filename, idx, last_audio_pos);
         idx
@@ -320,44 +410,29 @@ impl AppState {
             .collect()
     }
 
-    /// Check if any SRT external stream exists
-    pub fn has_srt_external(&self) -> bool {
-        self.streams.iter().any(|s| s.stream_type == "srt_external")
+    /// Režim obrade se ZAKLJUČUJE iz liste stream-ova (nema više dugmadi za
+    /// režim — ranije je režim tiho izbacivao eksterne stream-ove koji su bili
+    /// u listi): eksterni audio → advanced, eksterni titl → embed_srt, inače remux.
+    /// Builder-i (FFmpeg/mkvmerge) i queue i dalje koriste `operation`.
+    pub fn derived_operation(&self) -> &'static str {
+        let has = |t: &str| self.streams.iter().any(|s| s.selected && s.stream_type == t);
+        if has("audio_external") {
+            "advanced"
+        } else if has("srt_external") {
+            "embed_srt"
+        } else {
+            "remux"
+        }
     }
 
-    /// Check if any external audio stream exists
-    pub fn has_external_audio(&self) -> bool {
-        self.streams.iter().any(|s| s.stream_type == "audio_external")
-    }
-
-    /// Get first SRT file path (backward compat for embed_srt mode)
-    pub fn get_first_srt_file(&self) -> Option<&str> {
-        self.streams.iter()
-            .find(|s| s.stream_type == "srt_external" && s.selected)
-            .and_then(|s| s.external_file.as_deref())
-    }
-
-    /// Get first external audio file path (backward compat)
-    pub fn get_first_external_audio_file(&self) -> Option<&str> {
-        self.streams.iter()
-            .find(|s| s.stream_type == "audio_external" && s.selected)
-            .and_then(|s| s.external_file.as_deref())
+    /// Uskladi `operation` sa listom stream-ova
+    pub fn refresh_operation(&mut self) {
+        self.operation = self.derived_operation().to_string();
     }
 
     /// Check if the app state is ready for processing
     pub fn is_ready_for_processing(&self) -> bool {
-        let has_input = self.input_file.is_some();
-        let selected_streams: Vec<_> = self.streams.iter().filter(|s| s.selected).collect();
-        let has_streams = !selected_streams.is_empty();
-
-        match self.operation.as_str() {
-            "embed_srt" => {
-                has_input && has_streams && self.has_srt_external()
-            }
-            _ => {
-                has_input && has_streams
-            }
-        }
+        self.input_file.is_some() && self.streams.iter().any(|s| s.selected)
     }
 
     /// 🎯 Get display name for processing engine
@@ -374,5 +449,59 @@ impl AppState {
         let processing_engine = self.processing_engine.clone(); // Keep processing engine setting
         *self = Self::default();
         self.processing_engine = processing_engine; // Restore processing engine
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operation_follows_stream_list() {
+        let mut st = AppState { options: ProcessingOptions::default(), ..AppState::default() };
+        st.input_file = Some("/x/movie.mkv".into());
+        assert_eq!(st.derived_operation(), "remux");
+
+        let srt = st.add_srt_stream("a.srt", "/x/a.srt");
+        assert_eq!(st.derived_operation(), "embed_srt");
+
+        let audio = st.add_external_audio_stream("a.ac3", "/x/a.ac3", "ac3");
+        assert_eq!(st.derived_operation(), "advanced");
+
+        st.remove_external_stream_by_index(audio);
+        assert_eq!(st.derived_operation(), "embed_srt");
+        st.remove_external_stream_by_index(srt);
+        assert_eq!(st.derived_operation(), "remux");
+    }
+
+    #[test]
+    fn default_is_exclusive_per_group() {
+        let mut st = AppState { options: ProcessingOptions::default(), ..AppState::default() };
+        st.srt_default = true;
+        st.external_audio_default = true;
+        let a = st.add_external_audio_stream("a.ac3", "/x/a.ac3", "ac3");
+        let b = st.add_external_audio_stream("b.ac3", "/x/b.ac3", "ac3");
+        let s = st.add_srt_stream("a.srt", "/x/a.srt");
+        let def = |st: &AppState, i: usize| st.streams.iter().find(|x| x.index == i).unwrap().user_default;
+        // Poslednji dodati audio je default; titl ne utiče na audio
+        assert!(!def(&st, a) && def(&st, b) && def(&st, s));
+        assert!(st.set_default(a, true));
+        assert!(def(&st, a) && !def(&st, b) && def(&st, s));
+        st.set_default(a, false);
+        assert!(!def(&st, a) && !def(&st, b));
+    }
+
+    #[test]
+    fn forced_is_exclusive_and_subtitles_only() {
+        let mut st = AppState { options: ProcessingOptions::default(), ..AppState::default() };
+        st.srt_forced = true;
+        let a = st.add_srt_stream("a.srt", "/x/a.srt");
+        let b = st.add_srt_stream("b.srt", "/x/b.srt");
+        let audio = st.add_external_audio_stream("c.ac3", "/x/c.ac3", "ac3");
+        let forced = |st: &AppState, i: usize| st.streams.iter().find(|x| x.index == i).unwrap().user_forced;
+        assert!(!forced(&st, a) && forced(&st, b) && !forced(&st, audio));
+        assert!(st.set_forced(a, true));
+        assert!(forced(&st, a) && !forced(&st, b));
+        assert!(!st.set_forced(audio, true));
     }
 }

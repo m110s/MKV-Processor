@@ -153,7 +153,7 @@ fn is_tech_tag(w: &str) -> bool {
 
 fn extract_subtitle_paths(entry: &QueueEntry) -> Vec<String> {
     entry.state_snapshot.streams.iter()
-        .filter(|s| s.stream_type == "srt_external")
+        .filter(|s| s.stream_type == "srt_external" && s.selected)
         .filter_map(|s| s.external_file.clone())
         .collect()
 }

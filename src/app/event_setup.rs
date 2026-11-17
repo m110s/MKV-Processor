@@ -12,21 +12,9 @@ use crate::utils::open_file_dialog;
 
 pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     setup_clear_button_handler(app_instance.clone(), app_instance.borrow().clear_button_bottom.clone());
-    setup_radio_button_handlers(app_instance.clone());
+    // Izbor reda u listi stream-ova → panel sa podešavanjima eksternog stream-a
+    setup_stream_selection(app_instance.clone());
 
-    // Register external stream click callback
-    let app_for_select = app_instance.clone();
-    crate::ui::components::set_external_stream_select_callback(move |stream_index| {
-        if let Ok(app_ref) = app_for_select.try_borrow() {
-            app_ref.select_external_stream(stream_index);
-        }
-    });
-    
-    // Setup SRT file button handler
-    setup_srt_file_button_handler(app_instance.clone(), app_instance.borrow().srt_file_button.clone());
-    
-    // NOVO: Setup External Audio handlers
-    setup_external_audio_file_button_handler(app_instance.clone(), app_instance.borrow().external_audio_file_button.clone());
     setup_external_audio_combo_handlers(app_instance.clone());
     setup_external_audio_delay_handler(app_instance.clone(), app_instance.borrow().external_audio_delay_input.clone());
     
@@ -46,76 +34,8 @@ pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     // NOVO: Setup SRT recent files popover
     setup_srt_recent_files_popover(app_instance.clone());
 
-    // Keyboard navigation for streams and queue
-    setup_streams_key_navigation(app_instance.clone());
 }
 
-fn setup_streams_key_navigation(app_instance: Rc<RefCell<MkvProcessorApp>>) {
-    let listbox = app_instance.borrow().streams_listbox.clone();
-    let key_ctrl = gtk4::EventControllerKey::new();
-    let listbox_nav = listbox.clone();
-
-    key_ctrl.connect_key_pressed(move |_, keyval, _, _| {
-        match keyval {
-            gtk4::gdk::Key::Down | gtk4::gdk::Key::KP_Down => {
-                let current = listbox_nav.selected_row()
-                    .map(|r| r.index())
-                    .unwrap_or(-1);
-                let mut idx = if current < 0 { 0 } else { current + 1 };
-                loop {
-                    match listbox_nav.row_at_index(idx) {
-                        None => break,
-                        Some(row) if row.is_selectable() => {
-                            listbox_nav.select_row(Some(&row));
-                            row.grab_focus();
-                            break;
-                        }
-                        _ => idx += 1,
-                    }
-                }
-                glib::Propagation::Stop
-            }
-            gtk4::gdk::Key::Up | gtk4::gdk::Key::KP_Up => {
-                let current = listbox_nav.selected_row()
-                    .map(|r| r.index())
-                    .unwrap_or(-1);
-                if current < 0 {
-                    // Idi na poslednji selektabilni red
-                    let mut last: i32 = -1;
-                    let mut idx: i32 = 0;
-                    while let Some(row) = listbox_nav.row_at_index(idx) {
-                        if row.is_selectable() {
-                            last = idx;
-                        }
-                        idx += 1;
-                    }
-                    if last >= 0 {
-                        if let Some(row) = listbox_nav.row_at_index(last) {
-                            listbox_nav.select_row(Some(&row));
-                            row.grab_focus();
-                        }
-                    }
-                } else {
-                    let mut idx = current - 1;
-                    while idx >= 0 {
-                        if let Some(row) = listbox_nav.row_at_index(idx) {
-                            if row.is_selectable() {
-                                listbox_nav.select_row(Some(&row));
-                                row.grab_focus();
-                                break;
-                            }
-                        }
-                        idx -= 1;
-                    }
-                }
-                glib::Propagation::Stop
-            }
-            _ => glib::Propagation::Proceed,
-        }
-    });
-
-    listbox.add_controller(key_ctrl);
-}
 
 // Title handlers sa TextView
 pub fn setup_title_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
@@ -216,13 +136,24 @@ pub fn setup_all_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     let file_section = app_instance.borrow().file_section.clone();
     setup_file_section_drag_and_drop(app_instance.clone(), file_section);
     
-    // Setup SRT drag & drop
-    let srt_file_box = app_instance.borrow().srt_file_box.clone();
-    setup_srt_drag_and_drop(app_instance.clone(), srt_file_box);
-    
-    // NOVO: Setup External Audio drag & drop
-    let audio_file_box = app_instance.borrow().external_audio_file_box.clone();
-    setup_audio_drag_and_drop(app_instance.clone(), audio_file_box);
+    // Titlovi / audio / novi video: spuštanje bilo gde na listu stream-ova
+    let streams_frame = app_instance.borrow().streams_frame.clone();
+    setup_streams_drop(app_instance.clone(), streams_frame);
+}
+
+/// Tabela stream-ova: izbor reda → panel izabranog eksternog stream-a;
+/// izmena (checkbox, redosled, uklanjanje) → process dugme, režim, paneli
+fn setup_stream_selection(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    let (table, on_changed) = {
+        let app = app_instance.borrow();
+        (app.streams_table.clone(), app.create_streams_update_callback())
+    };
+    table.set_on_changed(on_changed);
+    table.set_on_select(move |index| {
+        if let Ok(app_ref) = app_instance.try_borrow() {
+            app_ref.on_stream_selected(index);
+        }
+    });
 }
 
 pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw::Application) {

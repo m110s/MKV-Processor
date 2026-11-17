@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use crate::app::MkvProcessorApp;
 use crate::ui::catalog_combo;
-use crate::utils::open_file_dialog;
 
 /// Izabrani jezik iz combo-a → (BCP 47 tag, naziv za track title)
 fn selected_language(combo: &adw::ComboRow) -> Option<(String, String)> {
@@ -20,129 +19,6 @@ pub fn setup_clear_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, cl
     let app_clone = app_instance.clone();
     clear_button_bottom.connect_clicked(move |_| {
         app_clone.borrow_mut().clear_file_and_reset(None);
-    });
-}
-
-pub fn setup_radio_button_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
-    let app_clone_remux = app_instance.clone();
-    app_instance.borrow().remux_radio.connect_toggled(move |button| {
-        if button.is_active() {
-            let app_ref = app_clone_remux.borrow();
-
-            // NOVO: Direktan pristup streams_frame
-            app_ref.streams_frame.set_vexpand(true);
-            println!("🔧 REMUX: Stream lista set to vexpand(true)");
-
-            app_ref.embed_radio.set_active(false);
-            app_ref.advanced_radio.set_active(false);
-            app_ref.srt_section.set_visible(false);
-            app_ref.advanced_section.set_visible(false);
-            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.operation = "remux".to_string();
-            }
-            drop(app_ref);
-            if let Ok(app_ref) = app_clone_remux.try_borrow() {
-                app_ref.update_process_button();
-            }
-        }
-    });
-
-    let app_clone_embed = app_instance.clone();
-    app_instance.borrow().embed_radio.connect_toggled(move |button| {
-        if button.is_active() {
-            let app_ref = app_clone_embed.borrow();
-
-            // NOVO: Direktan pristup streams_frame
-            app_ref.streams_frame.set_vexpand(false);
-            app_ref.streams_frame.set_size_request(-1, 340);
-            println!("🔧 SRT: Stream lista set to vexpand(false) + fixed height 340px");
-
-            app_ref.remux_radio.set_active(false);
-            app_ref.advanced_radio.set_active(false);
-            app_ref.srt_section.set_visible(true);
-            app_ref.advanced_section.set_visible(false);
-            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.operation = "embed_srt".to_string();
-            }
-            drop(app_ref);
-            if let Ok(app_ref) = app_clone_embed.try_borrow() {
-                app_ref.update_process_button();
-            }
-        }
-    });
-
-    // Advanced radio handler
-    let app_clone_advanced = app_instance.clone();
-    app_instance.borrow().advanced_radio.connect_toggled(move |button| {
-        if button.is_active() {
-            let app_ref = app_clone_advanced.borrow();
-
-            // NOVO: Direktan pristup streams_frame
-            app_ref.streams_frame.set_vexpand(false);
-            app_ref.streams_frame.set_size_request(-1, 340);
-            println!("🔧 ADVANCED: Stream lista set to vexpand(false) + fixed height 340px");
-
-            app_ref.remux_radio.set_active(false);
-            app_ref.embed_radio.set_active(false);
-            app_ref.srt_section.set_visible(false);
-            app_ref.advanced_section.set_visible(true);
-            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.operation = "advanced".to_string();
-            }
-            drop(app_ref);
-            if let Ok(app_ref) = app_clone_advanced.try_borrow() {
-                app_ref.update_process_button();
-            }
-            println!("🔧 Advanced mode activated");
-        }
-    });
-}
-
-pub fn setup_srt_file_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, srt_file_button: Button) {
-    let app_clone = app_instance.clone();
-    srt_file_button.connect_clicked(move |_| {
-        let window = app_clone.borrow().window.clone();
-        let app_for_callback = app_clone.clone();
-        let initial_folder = app_clone.borrow().state.borrow().input_file.as_ref()
-            .and_then(|f| std::path::Path::new(f).parent().map(|p| p.to_string_lossy().to_string()));
-
-        open_file_dialog(
-            &window,
-            "Choose SRT file",
-            &[("SRT files", &["*.srt"]), ("All files", &["*"])],
-            initial_folder.as_deref(),
-            move |path| {
-                if let Some(p) = path {
-                    app_for_callback.borrow_mut().set_srt_file(p);
-                }
-            },
-        );
-    });
-}
-
-// External audio file button handler
-pub fn setup_external_audio_file_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, audio_file_button: Button) {
-    let app_clone = app_instance.clone();
-    audio_file_button.connect_clicked(move |_| {
-        let window = app_clone.borrow().window.clone();
-        let app_for_callback = app_clone.clone();
-        let initial_folder = app_clone.borrow().state.borrow().input_file.as_ref()
-            .and_then(|f| std::path::Path::new(f).parent().map(|p| p.to_string_lossy().to_string()));
-
-        open_file_dialog(
-            &window,
-            "Choose Audio file",
-            &[
-                ("Audio files", &["*.mp3", "*.aac", "*.ac3", "*.flac", "*.wav", "*.ogg", "*.m4a"]),
-                ("All files", &["*"]),
-            ],
-            initial_folder.as_deref(),
-            move |path| {
-                if let Some(p) = path {
-                    app_for_callback.borrow_mut().set_external_audio_file(p);
-                }
-            },
-        );
     });
 }
 

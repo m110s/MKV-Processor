@@ -60,9 +60,9 @@ pub fn create_recent_files_popover(app_instance: Rc<RefCell<MkvProcessorApp>>) -
 }
 
 pub fn create_srt_recent_files_popover(app_instance: Rc<RefCell<MkvProcessorApp>>) -> Popover {
-    let popover = build_popover(app_instance, &SUBTITLES, 280);
-    popover.set_position(PositionType::Left);
-    popover.set_offset(-160, 0);
+    // Dugme je u zaglavlju liste stream-ova — popover ispod njega
+    let popover = build_popover(app_instance, &SUBTITLES, 320);
+    popover.set_position(PositionType::Bottom);
     popover.add_css_class("srt-recent-files-popover");
     popover
 }

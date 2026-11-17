@@ -8,7 +8,6 @@ use std::process::Command;
 
 use crate::app::MkvProcessorApp;
 use crate::processing::parse_streams_with_duration;
-use crate::ui::populate_streams_list;
 use crate::utils::{get_filename_from_path, parse_mkv_title_from_filename, detect_srt_encoding, EncodingDetectionResult};
 use crate::app::config::ConfigManager;
 use crate::ui::catalog_combo;
@@ -86,10 +85,12 @@ impl MkvProcessorApp {
             }
             // Initialize display order after loading streams
             state.initialize_display_order();
+            state.normalize_defaults();
         }
 
-        let update_callback = self.create_streams_update_callback();
-        populate_streams_list(&self.streams_listbox, streams, self.state.clone(), update_callback);
+        let _ = streams;
+        self.streams_table.clear();
+        self.streams_table.refresh();
         self.update_process_button();
         self.status_label.set_text("Ready for processing");
 
@@ -129,50 +130,9 @@ impl MkvProcessorApp {
         self.clear_button_bottom.set_visible(true);
         self.clear_button_bottom.set_sensitive(true);
 
-        // Operation radios + section visibility
-        match state.operation.as_str() {
-            "embed_srt" => {
-                self.embed_radio.set_active(true);
-                self.srt_section.set_visible(true);
-                self.advanced_section.set_visible(false);
-            }
-            "advanced" => {
-                self.advanced_radio.set_active(true);
-                self.srt_section.set_visible(false);
-                self.advanced_section.set_visible(true);
-            }
-            _ => {
-                self.remux_radio.set_active(true);
-                self.srt_section.set_visible(false);
-                self.advanced_section.set_visible(false);
-            }
-        }
-
-        // SRT label — show first SRT file if any
-        if let Some(srt_file) = state.get_first_srt_file() {
-            let srt_name = get_filename_from_path(srt_file);
-            self.srt_file_label.set_text(&srt_name);
-            self.srt_file_label.set_tooltip_text(Some(&srt_name));
-            self.srt_file_label.remove_css_class("dim-label");
-            self.srt_file_label.add_css_class("file-loaded");
-        } else {
-            self.srt_file_label.set_text("No SRT file selected");
-            self.srt_file_label.set_tooltip_text(None);
-            self.srt_file_label.remove_css_class("file-loaded");
-            self.srt_file_label.add_css_class("dim-label");
-        }
-
-        // External audio label — show first audio file if any
-        if let Some(audio_file) = state.get_first_external_audio_file() {
-            let audio_name = get_filename_from_path(audio_file);
-            self.external_audio_file_label.set_text(&audio_name);
-            self.external_audio_file_label.remove_css_class("dim-label");
-            self.external_audio_file_label.add_css_class("file-loaded");
-        } else {
-            self.external_audio_file_label.set_text("No audio file selected");
-            self.external_audio_file_label.remove_css_class("file-loaded");
-            self.external_audio_file_label.add_css_class("dim-label");
-        }
+        drop(state);
+        self.update_detail_panels();
+        let state = self.state.borrow();
 
         // Title
         self.set_title_in_textview(&state.mkv_title);
@@ -181,8 +141,9 @@ impl MkvProcessorApp {
         let streams = state.streams.clone();
         drop(state);
 
-        let update_callback = self.create_streams_update_callback();
-        populate_streams_list(&self.streams_listbox, streams, self.state.clone(), update_callback);
+        let _ = streams;
+        self.streams_table.clear();
+        self.streams_table.refresh();
         self.update_process_button();
 
         // Engine indicator
@@ -200,10 +161,9 @@ impl MkvProcessorApp {
             state.selected_external_index = None;
         }
 
-        // Reset SRT UI
-        self.srt_file_label.set_text("No SRT file selected");
-        self.srt_file_label.remove_css_class("file-loaded");
-        self.srt_file_label.add_css_class("dim-label");
+        // Paneli eksternih stream-ova
+        self.srt_section.set_visible(false);
+        self.advanced_section.set_visible(false);
 
         // Reset SRT encoding combo to default
         self.encoding_combo.set_selected(0);
@@ -220,12 +180,6 @@ impl MkvProcessorApp {
 
     pub fn set_srt_file(&mut self, file_path: String) {
         let filename = get_filename_from_path(&file_path);
-
-        // Update UI immediately
-        self.srt_file_label.set_text(&format!("SRT: {}", filename));
-        self.srt_file_label.remove_css_class("dim-label");
-        self.srt_file_label.add_css_class("file-loaded");
-        self.srt_file_label.set_tooltip_text(Some(&filename));
 
         // EXTERNAL SRT AUTO-CLEAR: Skini default+forced sa SVIH subtitle-ova
         // (Preferences › Streams › External Subtitles)
@@ -256,6 +210,11 @@ impl MkvProcessorApp {
 
         // Add SRT to stream list (additive — multiple SRT supported)
         self.add_srt_to_stream_list(&filename, &file_path);
+        // Nov titl je izabran — panel prikazuje njegova podešavanja
+        let new_idx = self.state.borrow().selected_external_index;
+        if let Some(idx) = new_idx {
+            self.select_external_stream(idx);
+        }
 
         self.update_process_button();
 
@@ -287,6 +246,7 @@ impl MkvProcessorApp {
 
         // Check for subtitle overlaps
         self.check_srt_overlaps(&file_path);
+        self.update_detail_panels();
 
         println!("✅ SRT file added (additive) with auto-clear of subtitle dispositions");
     }
@@ -355,65 +315,29 @@ impl MkvProcessorApp {
     pub fn create_streams_update_callback(&self) -> impl Fn() + Clone {
         let process_button = self.process_button.clone();
         let state = self.state.clone();
-        let srt_label = self.srt_file_label.clone();
-        let audio_label = self.external_audio_file_label.clone();
+        let panels = self.detail_panels();
 
         move || {
+            if let Ok(mut st) = state.try_borrow_mut() {
+                st.refresh_operation();
+            }
             let state_ref = state.borrow();
             process_button.set_sensitive(state_ref.is_ready_for_processing());
-
-            // Reset external file labels if no external streams exist
-            if !state_ref.has_srt_external() {
-                srt_label.set_text("No SRT file selected");
-                srt_label.remove_css_class("file-loaded");
-                srt_label.add_css_class("dim-label");
-            }
-            if !state_ref.has_external_audio() {
-                audio_label.set_text("No audio file selected");
-                audio_label.remove_css_class("file-loaded");
-                audio_label.add_css_class("dim-label");
-            }
+            // Uklonjen eksterni stream → panel se sakriva
+            panels.refresh(&state_ref);
         }
     }
 
-    /// Refresh stream list UI
+    /// Osveži tabelu stream-ova (ćelije u mestu, selekcija ostaje)
     fn refresh_streams_list_ui(&self) {
-        let state = self.state.borrow();
-        let streams = state.streams.clone();
-        drop(state);
-
-        let update_callback = self.create_streams_update_callback();
-        populate_streams_list(&self.streams_listbox, streams, self.state.clone(), update_callback);
-        println!("🔄 Stream list UI refreshed");
+        self.streams_table.refresh();
     }
 
-    /// Update currently selected external stream in the list UI
+    /// Izmenjena podešavanja izabranog eksternog stream-a (jezik, ...) → prikaz
     pub fn update_selected_external_stream_in_list(&mut self) {
-        let selected_idx = {
-            let state_ref = self.state.borrow();
-            state_ref.selected_external_index
-        };
-
-        if selected_idx.is_none() {
-            return;
-        }
-
-        // Schedule UI refresh for next frame to avoid concurrent borrow
-        let listbox_clone = self.streams_listbox.clone();
-        let state_clone = self.state.clone();
-        let update_callback = self.create_streams_update_callback();
-
-        glib::timeout_add_local(std::time::Duration::from_millis(1), move || {
-            let state_ref = state_clone.borrow();
-            let streams = state_ref.streams.clone();
-            let state_for_populate = state_clone.clone();
-            drop(state_ref);
-
-            populate_streams_list(&listbox_clone, streams, state_for_populate, update_callback.clone());
-            println!("🔄 External stream updated in list (async)");
-
-            glib::ControlFlow::Break
-        });
+        // Posle idle-a: pozivaju ga handleri combo-a dok je state pozajmljen
+        let table = self.streams_table.clone();
+        glib::idle_add_local_once(move || table.refresh());
     }
 
     // External audio file (additive — multiple audio supported)
@@ -421,22 +345,23 @@ impl MkvProcessorApp {
         let filename = get_filename_from_path(&file_path);
         let codec = detect_audio_codec(&file_path);
 
-        self.external_audio_file_label.set_text(&format!("Audio: {}", filename));
-        self.external_audio_file_label.remove_css_class("dim-label");
-        self.external_audio_file_label.add_css_class("file-loaded");
-
         // Add external audio to stream list (additive)
-        {
+        let idx = {
             let mut state = self.state.borrow_mut();
-            state.add_external_audio_stream(&filename, &file_path, &codec);
-        }
+            state.add_external_audio_stream(&filename, &file_path, &codec)
+        };
 
+        self.select_external_stream(idx);
         self.refresh_streams_list_ui();
         self.update_process_button();
+        self.update_detail_panels();
         println!("🎵 External audio file added: {}", filename);
     }
 
     pub fn update_process_button(&self) {
+        if let Ok(mut st) = self.state.try_borrow_mut() {
+            st.refresh_operation();
+        }
         let state = self.state.borrow();
         let should_enable = state.is_ready_for_processing();
         self.process_button.set_sensitive(should_enable);
@@ -491,9 +416,7 @@ impl MkvProcessorApp {
         self.file_label.remove_css_class("file-loaded");
         println!("✅ [6] File label cleared");
 
-        while let Some(child) = self.streams_listbox.first_child() {
-            self.streams_listbox.remove(&child);
-        }
+        self.streams_table.clear();
         println!("✅ [7] Streams listbox cleared");
 
         println!("🔄 [8] Hiding SRT and Advanced sections...");
@@ -550,23 +473,6 @@ impl MkvProcessorApp {
 
         // Reset encoding tooltip when clearing
         self.encoding_combo.set_tooltip_text(Some("Choose subtitle encoding"));
-
-        let remux_radio_clone = self.remux_radio.clone();
-        let embed_radio_clone = self.embed_radio.clone();
-        let advanced_radio_clone = self.advanced_radio.clone();
-
-        glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-            println!("⏰ [15] Setting radio buttons asynchronously...");
-
-            remux_radio_clone.set_active(true);
-            embed_radio_clone.set_active(false);
-            advanced_radio_clone.set_active(false);
-
-            println!("✅ [16] Radio buttons set");
-            glib::ControlFlow::Break
-        });
-
-        println!("🔄 [17] UI reset completed - radio buttons will be set asynchronously");
 
         // 🎯 NOVO: Update engine indicator after reset
         update_engine_indicator_for_app(self);
@@ -631,6 +537,40 @@ impl MkvProcessorApp {
         println!("✅ UI updated successfully");
     }
 
+    /// Red izabran u listi (miš/strelice): eksterni stream → njegov panel,
+    /// obična traka → paneli se skrivaju
+    pub fn on_stream_selected(&self, stream_index: usize) {
+        let (is_external, already) = {
+            let st = self.state.borrow();
+            let ext = st.streams.iter().any(|s| s.index == stream_index && s.is_external());
+            (ext, st.selected_external_index == Some(stream_index))
+        };
+        if is_external {
+            if !already {
+                self.select_external_stream(stream_index);
+            }
+        } else {
+            self.state.borrow_mut().selected_external_index = None;
+        }
+        self.update_detail_panels();
+    }
+
+    pub fn detail_panels(&self) -> DetailPanels {
+        DetailPanels {
+            srt_section: self.srt_section.clone(),
+            audio_section: self.advanced_section.clone(),
+            srt_label: self.srt_file_label.clone(),
+            audio_label: self.external_audio_file_label.clone(),
+        }
+    }
+
+    pub fn update_detail_panels(&self) {
+        let panels = self.detail_panels();
+        if let Ok(st) = self.state.try_borrow() {
+            panels.refresh(&st);
+        }
+    }
+
     /// Select an external stream for editing — populate SRT/Audio section with its settings
     pub fn select_external_stream(&self, stream_index: usize) {
         let mut state = self.state.borrow_mut();
@@ -664,10 +604,7 @@ impl MkvProcessorApp {
                 if let Some(file) = &stream.external_file {
                     let filename = crate::utils::get_filename_from_path(file);
                     drop(state);
-                    self.srt_file_label.set_text(&format!("SRT: {}", filename));
-                    self.srt_file_label.remove_css_class("dim-label");
-                    self.srt_file_label.add_css_class("file-loaded");
-                    self.srt_file_label.set_tooltip_text(Some(&filename));
+                    let _ = filename;
 
                     // Set encoding + language combo (po vrednosti, ne po indeksu)
                     let enc = self.state.borrow().srt_encoding.clone();
@@ -710,9 +647,7 @@ impl MkvProcessorApp {
                     let lang = state.external_audio_language.clone();
                     drop(state);
 
-                    self.external_audio_file_label.set_text(&format!("Audio: {}", filename));
-                    self.external_audio_file_label.remove_css_class("dim-label");
-                    self.external_audio_file_label.add_css_class("file-loaded");
+                    let _ = filename;
 
                     // Set language combo
                     catalog_combo::select_id(&self.external_audio_language_combo, &lang);
@@ -854,4 +789,36 @@ fn detect_audio_codec(file_path: &str) -> String {
         "truehd" => "truehd",
         _ => "unknown",
     }.to_string()
+}
+
+/// Paneli sa podešavanjima izabranog eksternog stream-a (titl / audio).
+/// Vidljiv je najviše jedan — onaj čiji je stream izabran u listi.
+#[derive(Clone)]
+pub struct DetailPanels {
+    srt_section: gtk4::Box,
+    audio_section: gtk4::Box,
+    srt_label: gtk4::Label,
+    audio_label: gtk4::Label,
+}
+
+impl DetailPanels {
+    pub fn refresh(&self, state: &crate::models::AppState) {
+        let selected = state
+            .selected_external_index
+            .and_then(|i| state.streams.iter().find(|s| s.index == i));
+        let kind = selected.map(|s| s.stream_type.as_str());
+        let name = selected
+            .and_then(|s| s.external_file.as_deref())
+            .map(get_filename_from_path)
+            .unwrap_or_default();
+
+        self.srt_section.set_visible(kind == Some("srt_external"));
+        self.audio_section.set_visible(kind == Some("audio_external"));
+        for (label, kind_name, k) in [(&self.srt_label, "Subtitle", "srt_external"), (&self.audio_label, "Audio", "audio_external")] {
+            if kind == Some(k) {
+                label.set_text(&format!("{} · {}", kind_name, name));
+                label.set_tooltip_text(selected.and_then(|s| s.external_file.as_deref()));
+            }
+        }
+    }
 }

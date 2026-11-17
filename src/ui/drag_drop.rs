@@ -1,5 +1,5 @@
 use gtk4::prelude::*;
-use gtk4::{DropTarget, GestureClick, gdk::DragAction, gio, Box as GtkBox};
+use gtk4::{DropTarget, GestureClick, gdk, gdk::DragAction, gio, Box as GtkBox};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -70,119 +70,63 @@ pub fn setup_main_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, drag
     drag_drop_page.add_controller(gesture_click);
 }
 
-pub fn setup_srt_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, srt_file_box: GtkBox) {
-    let drop_target = DropTarget::new(gio::File::static_type(), DragAction::COPY);
-    
-    let app_clone_drop = app_instance.clone();
-    drop_target.connect_drop(move |_, value, _, _| {
-        if let Ok(file) = value.get::<gio::File>() {
-            if let Some(path) = file.path() {
-                let path_str = path.to_string_lossy().to_string();
-                if crate::utils::file_types::is_subtitle(&path) {
-                    app_clone_drop.borrow_mut().set_srt_file(path_str);
-                    return true;
-                }
-            }
-        }
-        false
-    });
-    
-    // Visual feedback
-    let srt_box_clone_enter = srt_file_box.clone();
-    drop_target.connect_enter(move |_, _, _| {
-        srt_box_clone_enter.add_css_class("srt-drop-active");
-        DragAction::COPY
-    });
-    
-    let srt_box_clone_leave = srt_file_box.clone();
-    drop_target.connect_leave(move |_| {
-        srt_box_clone_leave.remove_css_class("srt-drop-active");
-    });
-    
-    srt_file_box.add_controller(drop_target);
-}
+/// Spuštanje fajla na listu stream-ova: titl i audio se dodaju, video se
+/// učitava umesto trenutnog. Vrsta po ekstenziji (utils::file_types).
+pub fn setup_streams_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, target: gtk4::Frame) {
+    use crate::utils::file_types::{FileKind, is_audio, is_subtitle, is_video};
+    let drop_target = DropTarget::new(gdk::FileList::static_type(), DragAction::COPY);
 
-// NOVO: Setup audio drag and drop
-pub fn setup_audio_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, audio_file_box: GtkBox) {
-    let drop_target = DropTarget::new(gio::File::static_type(), DragAction::COPY);
-    
-    let app_clone_drop = app_instance.clone();
+    let app = app_instance.clone();
+    let frame = target.clone();
     drop_target.connect_drop(move |_, value, _, _| {
-        if let Ok(file) = value.get::<gio::File>() {
-            if let Some(path) = file.path() {
-                let path_str = path.to_string_lossy().to_string();
-                // Isti spisak formata kao Files tab (utils::file_types)
-                if crate::utils::file_types::is_audio(&path) {
-                    println!("🎵 Dropped audio file: {}", path_str);
-                    app_clone_drop.borrow_mut().set_external_audio_file(path_str);
-                    return true;
-                }
+        frame.remove_css_class("file-drop-active");
+        let Ok(list) = value.get::<gdk::FileList>() else { return false };
+        let paths: Vec<_> = list.files().iter().filter_map(|f| f.path()).collect();
+        // Video zamenjuje trenutni fajl — samo kad je spušten sam
+        if let [one] = paths.as_slice() {
+            if is_video(one) {
+                app.borrow_mut().load_video_file(one.to_string_lossy().to_string());
+                return true;
             }
         }
-        false
+        let mut added = false;
+        for path in paths.iter().filter(|p| FileKind::of(p) != FileKind::Video) {
+            let p = path.to_string_lossy().to_string();
+            if is_subtitle(path) {
+                app.borrow_mut().set_srt_file(p);
+                added = true;
+            } else if is_audio(path) {
+                app.borrow_mut().set_external_audio_file(p);
+                added = true;
+            }
+        }
+        added
     });
-    
-    // Visual feedback
-    let audio_box_clone_enter = audio_file_box.clone();
+
+    let t = target.clone();
     drop_target.connect_enter(move |_, _, _| {
-        audio_box_clone_enter.add_css_class("srt-drop-active");  // Koristimo istu CSS klasu kao SRT
+        t.add_css_class("file-drop-active");
         DragAction::COPY
     });
-    
-    let audio_box_clone_leave = audio_file_box.clone();
-    drop_target.connect_leave(move |_| {
-        audio_box_clone_leave.remove_css_class("srt-drop-active");
-    });
-    
-    audio_file_box.add_controller(drop_target);
+    let t = target.clone();
+    drop_target.connect_leave(move |_| t.remove_css_class("file-drop-active"));
+    target.add_controller(drop_target);
 }
 
 pub fn setup_file_section_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, file_section: GtkBox) {
     let drop_target = DropTarget::new(gio::File::static_type(), DragAction::COPY);
     
+    // Novi video umesto trenutnog (load_video_file sam resetuje eksterne stream-ove)
     let app_clone_drop = app_instance.clone();
     drop_target.connect_drop(move |_, value, _, _| {
-        if let Ok(file) = value.get::<gio::File>() {
-            if let Some(path) = file.path() {
-                let path_str = path.to_string_lossy().to_string();
-                let path_lower = path_str.to_lowercase();
-                if path_lower.ends_with(".mkv") || path_lower.ends_with(".mp4") {
-                    // Reset SRT file and state before loading new file
-                    {
-                        let app_ref = app_clone_drop.borrow();
-                        let mut state_ref = app_ref.state.borrow_mut();
-                        state_ref.selected_external_index = None;
-                        state_ref.operation = "remux".to_string();
-                    }
-                    
-                    // Reset SRT and Audio UI
-                    let app_ref = app_clone_drop.borrow();
-                    app_ref.srt_file_label.set_text("No SRT file selected");
-                    app_ref.srt_file_label.remove_css_class("file-loaded");
-                    app_ref.srt_file_label.add_css_class("dim-label");
-                    
-                    // NOVO: Reset external audio UI
-                    app_ref.external_audio_file_label.set_text("No audio file selected");
-                    app_ref.external_audio_file_label.remove_css_class("file-loaded");
-                    app_ref.external_audio_file_label.add_css_class("dim-label");
-                    
-                    app_ref.srt_section.set_visible(false);
-                    app_ref.advanced_section.set_visible(false);  // NOVO: Hide advanced section
-                    app_ref.remux_radio.set_active(true);
-                    app_ref.embed_radio.set_active(false);
-                    app_ref.advanced_radio.set_active(false);  // NOVO: Reset advanced radio
-                    drop(app_ref);
-                    
-                    // Load new file
-                    app_clone_drop.borrow_mut().load_video_file(path_str);
-                    
-                    return true;
-                }
-            }
+        let Some(path) = value.get::<gio::File>().ok().and_then(|f| f.path()) else { return false };
+        if !crate::utils::file_types::is_video(&path) {
+            return false;
         }
-        false
+        app_clone_drop.borrow_mut().load_video_file(path.to_string_lossy().to_string());
+        true
     });
-    
+
     // Visual feedback
     let file_section_clone_enter = file_section.clone();
     drop_target.connect_enter(move |_, _, _| {

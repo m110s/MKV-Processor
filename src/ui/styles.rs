@@ -19,88 +19,71 @@ pub fn setup_css() {
              font-size: 1.1em;
          }
 
-         /* Streams tabela - adaptivno */
-         .stream-header {
+         /* Tabela stream-ova (ColumnView, ui/stream_table.rs) */
+         columnview.stream-table {
+             background: transparent;
+         }
+         columnview.stream-table > listview > row > cell {
+             padding-top: 4px;
+             padding-bottom: 4px;
+         }
+         /* Linija ispod naslova kolona — ne ide do samih ivica kartice */
+         columnview.stream-table > header {
+             background-image: linear-gradient(to right,
+                 transparent 1.5%, alpha(@view_fg_color, 0.85) 1.5%,
+                 alpha(@view_fg_color, 0.85) 98.5%, transparent 98.5%);
+             background-size: 100% 1px;
+             background-position: bottom;
+             background-repeat: no-repeat;
+             padding-bottom: 3px;
+         }
+         /* Naslovi kolona: normalna boja, podebljano (kao stara tabela) */
+         columnview.stream-table > header > button,
+         columnview.stream-table > header > button label {
+             color: @view_fg_color;
              font-weight: bold;
-             padding: 8px;
-             border-bottom: 2px solid alpha(currentColor, 0.3);
-             background-color: alpha(currentColor, 0.05);
+             font-size: 1em;
+             opacity: 1;
          }
-         .stream-row {
-             padding: 6px;
+         /* Manji checkbox/radio — u proporciji sa tekstom */
+         columnview.stream-table checkbutton {
+             padding: 0;
+             min-height: 0;
          }
-         .stream-row-even {
-             background-color: alpha(currentColor, 0.03);
+         columnview.stream-table check,
+         columnview.stream-table radio {
+             min-width: 12px;
+             min-height: 12px;
+             padding: 1px;
+             -gtk-icon-size: 12px;
          }
-         .stream-row:hover {
-             background-color: alpha(@accent_color, 0.1);
+         /* Checkbox ostaje kvadrat (na ovoj veličini Adwaita radijus izgleda kao radio) */
+         columnview.stream-table check {
+             border-radius: 4px;
          }
-         .stream-cell {
-             padding: 4px 8px;
-             font-size: 0.9em;
+         /* Linija ispred/iza reda pri prevlačenju (klasa na ćeliji) */
+         columnview.stream-table cell.stream-drop-before {
+             box-shadow: inset 0 2px 0 0 @accent_color;
          }
-         .stream-index {
-             font-weight: bold;
-             min-width: 40px;
+         columnview.stream-table cell.stream-drop-after {
+             box-shadow: inset 0 -2px 0 0 @accent_color;
          }
-         .stream-type {
-             font-weight: 500;
-             min-width: 60px;
-         }
-         .stream-codec {
-             min-width: 100px;
-         }
-         .stream-language {
-             min-width: 80px;
-         }
-         .stream-title {
-             opacity: 0.7;
-             min-width: 120px;
-         }
-
-         /* 🎯 FLAT: Stream Drag & Drop Styles - BEZ animacija pomeranja */
-         .stream-row-container {
+         .stream-drag-icon {
+             padding: 6px 12px;
              border-radius: 6px;
-             margin: 1px 2px;
-             /* UKLONJENO: transition za position/transform animacije */
+             background: @card_bg_color;
+             color: @card_fg_color;
+             box-shadow: 0 1px 4px alpha(black, 0.3);
          }
-
-         .stream-row-container:hover {
-             background-color: alpha(@accent_color, 0.08);
+         /* ✕ za dodate (eksterne) stream-ove */
+         button.stream-remove-btn {
+             min-width: 24px;
+             min-height: 24px;
+             padding: 0;
          }
-
-         /* Dragging state - semi-transparent sa accent border (STATIČNO) */
-         .stream-row-dragging {
-             opacity: 0.6;
-             background-color: alpha(@accent_color, 0.15);
-             border: 2px dashed @accent_color;
-             border-radius: 8px;
-             box-shadow: 0 4px 12px alpha(@accent_color, 0.3);
-             /* UKLONJENO: transform ili position animacije */
-         }
-
-         /* Drop target active - accent top border STATIČNO */
-         .stream-row-drop-target {
-             background-color: alpha(@accent_color, 0.12);
-             border-top: 3px solid @accent_color;
-             border-radius: 6px;
-             box-shadow: 0 -2px 8px alpha(@accent_color, 0.2);
-             /* UKLONJENO: sve animacije */
-         }
-
-         /* External stream remove button — mimics checkbox indicator */
-         .stream-remove-btn {
-             min-width: 20px;
-             min-height: 20px;
-             padding: 0 0 0 1px;
-             border-radius: 6px;
-             background: @accent_bg_color;
-             color: white;
-             font-size: 18px;
-             font-weight: bold;
-         }
-         .stream-remove-btn:hover {
-             background: @destructive_color;
+         button.stream-remove-btn:hover {
+             color: @destructive_color;
+             background: alpha(@destructive_color, 0.12);
          }
 
          /* Drag & Drop oblasti - adaptivno */

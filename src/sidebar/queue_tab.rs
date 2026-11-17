@@ -348,7 +348,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
 
             let filename = get_filename_from_path(state.input_file.as_ref().unwrap());
 
-            let operation_name = match state.operation.as_str() {
+            let operation_name = match state.derived_operation() {
                 "remux" => "Remux",
                 "embed_srt" => "Embed SRT",
                 "advanced" => "Advanced",
@@ -357,8 +357,10 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
             let engine_name = state.get_engine_display_name();
             let operation_label = format!("{} \u{2192} {}", operation_name, engine_name);
 
+            let mut snapshot = state.clone();
+            snapshot.refresh_operation();
             let entry = QueueEntry {
-                state_snapshot: state.clone(),
+                state_snapshot: snapshot,
                 display_name: filename.clone(),
                 operation_label,
                 status: QueueStatus::Pending,
