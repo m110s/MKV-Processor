@@ -562,7 +562,7 @@ impl StreamTable {
                 }
             },
         );
-        self.add_column(title, 60, &factory);
+        self.add_column(title, 50, &factory);
     }
 
     fn set_exclusive(&self, index: usize, on: bool, get: fn(&Stream) -> bool, set: fn(&mut AppState, usize, bool) -> bool) {
