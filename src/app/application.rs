@@ -1,6 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Button, Label, TextView, Entry, Frame,
+    Button, Label, Frame,
     ProgressBar,
     Box as GtkBox, Stack,
 };
@@ -22,8 +22,8 @@ pub struct MkvProcessorApp {
     pub state: Rc<RefCell<AppState>>,
     pub window: adw::ApplicationWindow,
     pub file_label: Label,
-    pub title_textview: TextView,
-    pub title_edit_button: Button,
+    pub title_row: adw::EntryRow,
+    pub title_reset_button: Button,
     pub streams_table: Rc<crate::ui::stream_table::StreamTable>,
     pub streams_frame: Frame,
     pub srt_section: GtkBox,
@@ -38,7 +38,7 @@ pub struct MkvProcessorApp {
     pub external_audio_volume_combo: adw::ComboRow,
     pub external_audio_quality_combo: adw::ComboRow,
     pub external_audio_format_combo: adw::ComboRow,
-    pub external_audio_delay_input: Entry,
+    pub external_audio_delay_input: adw::SpinRow,
 
     // Extract komponente
     pub extract_button: Button,
@@ -180,8 +180,8 @@ impl MkvProcessorApp {
             state,
             window,
             file_label: ui_components.file_label,
-            title_textview: ui_components.title_textview,
-            title_edit_button: ui_components.title_edit_button,
+            title_row: ui_components.title_row,
+            title_reset_button: ui_components.title_reset_button,
             streams_table: ui_components.streams_table.clone(),
             streams_frame: ui_components.streams_frame,
             srt_section: ui_components.srt_section,

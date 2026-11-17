@@ -89,6 +89,9 @@ pub struct StreamTable {
     menu_target: Cell<Option<usize>>,
     actions: gio::SimpleActionGroup,
     autoscroll_speed: Rc<Cell<f64>>,
+    /// Zaključana pozicija skrola dok se panel pojavljuje/nestaje (vidi `reveal`)
+    pinned_scroll: Rc<Cell<Option<f64>>>,
+    pin_version: Rc<Cell<u32>>,
 }
 
 impl StreamTable {
@@ -124,6 +127,8 @@ impl StreamTable {
             menu_target: Cell::new(None),
             actions: gio::SimpleActionGroup::new(),
             autoscroll_speed: Rc::new(Cell::new(0.0)),
+            pinned_scroll: Rc::new(Cell::new(None)),
+            pin_version: Rc::new(Cell::new(0)),
         });
 
         table.build_columns();
@@ -132,7 +137,27 @@ impl StreamTable {
         table.setup_shortcuts();
         table.setup_context_menu();
         table.setup_reorder();
+        table.setup_scroll_pin();
         table
+    }
+
+    /// Dok je pozicija zaključana, svaki pokušaj GTK-a da je promeni (lista se
+    /// skrati/izduži kad se pojavi/nestane panel, pa ListView pomeri skrol da
+    /// zadrži kliknuti red) vraća se ODMAH, u istom frejmu — bez trzaja.
+    fn setup_scroll_pin(&self) {
+        let adj = self.widget.vadjustment();
+        let pin = |pinned: &Rc<Cell<Option<f64>>>| {
+            let pinned = pinned.clone();
+            move |adj: &gtk4::Adjustment| {
+                let Some(v) = pinned.get() else { return };
+                let target = v.min((adj.upper() - adj.page_size()).max(0.0));
+                if (adj.value() - target).abs() > 0.5 {
+                    adj.set_value(target);
+                }
+            }
+        };
+        adj.connect_value_changed(pin(&self.pinned_scroll));
+        adj.connect_changed(pin(&self.pinned_scroll));
     }
 
     pub fn set_state(&self, state: Rc<RefCell<AppState>>) {
@@ -234,14 +259,35 @@ impl StreamTable {
     /// najmanje što treba da red bude vidljiv — ako je već vidljiv, ne dira se.
     /// Redovi su iste visine: pozicija se računa iz adjustment-a (widget reda
     /// van vidljivog dela zadržava staru, netačnu poziciju).
+    ///
+    /// Pozicija skrola se pamti ODMAH: kad se pojavi panel, lista se skrati i GTK
+    /// pomeri skrol da zadrži kliknuti red (pa video nestane sa vrha) — vraćamo je.
+    pub fn reveal(&self, index: usize) {
+        self.reveal_later(index);
+    }
+
     fn reveal_later(&self, index: usize) {
         let Some(pos) = self.position_of(index) else { return };
         let n = self.store.n_items();
         let adj = self.widget.vadjustment();
-        glib::timeout_add_local_once(Duration::from_millis(120), move || {
+
+        // Zaključaj trenutnu poziciju dok se layout ne smiri
+        if self.pinned_scroll.get().is_none() {
+            self.pinned_scroll.set(Some(adj.value()));
+        }
+        let version = self.pin_version.get().wrapping_add(1);
+        self.pin_version.set(version);
+        let (pinned, pin_version) = (self.pinned_scroll.clone(), self.pin_version.clone());
+
+        glib::timeout_add_local_once(Duration::from_millis(150), move || {
+            if pin_version.get() != version {
+                return; // novi izbor u međuvremenu — on otključava
+            }
+            pinned.set(None);
             if n == 0 || adj.upper() <= 0.0 {
                 return;
             }
+            // Pomeri samo ako izabrani red stvarno nije vidljiv
             let row_h = adj.upper() / n as f64;
             let (top, bottom) = (pos as f64 * row_h, (pos + 1) as f64 * row_h);
             if top < adj.value() {
@@ -409,8 +455,14 @@ impl StreamTable {
             |table, cell| {
                 let stack = gtk4::Stack::new();
                 stack.set_halign(gtk4::Align::Center);
+                stack.set_valign(gtk4::Align::Center);
+                // Visina reda (ranije ju je određivalo ✕ dugme od 24px + ivica) — ✕ je
+                // sada veličine checkbox-a, a razmak među redovima ostaje isti
+                stack.set_size_request(28, 28);
 
                 let check = gtk4::CheckButton::new();
+                check.set_halign(gtk4::Align::Center);
+                check.set_valign(gtk4::Align::Center);
                 check.set_tooltip_text(Some("Include in output (Space)"));
                 let weak = Rc::downgrade(table);
                 let cell_weak = cell.downgrade();
@@ -425,6 +477,8 @@ impl StreamTable {
                 remove.add_css_class("flat");
                 remove.add_css_class("circular");
                 remove.add_css_class("stream-remove-btn");
+                remove.set_halign(gtk4::Align::Center);
+                remove.set_valign(gtk4::Align::Center);
                 remove.set_tooltip_text(Some("Remove (Delete)"));
                 let weak = Rc::downgrade(table);
                 let cell_weak = cell.downgrade();

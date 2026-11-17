@@ -1,6 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Button, Frame, Label, ListBox, TextView, Entry,
+    Button, Frame, Label, ListBox,
     Orientation, ProgressBar,
     Align, Box as GtkBox, SelectionMode,
     StringList, SignalListItemFactory, ListItem, StringObject,
@@ -12,8 +12,8 @@ use crate::ui::catalog_combo::{self, CatalogKind};
 
 pub struct UIComponents {
     pub file_label: Label,
-    pub title_textview: TextView,
-    pub title_edit_button: Button,
+    pub title_row: adw::EntryRow,
+    pub title_reset_button: Button,
     pub streams_table: std::rc::Rc<crate::ui::stream_table::StreamTable>,
     pub streams_frame: Frame,
     pub srt_section: GtkBox,
@@ -28,7 +28,7 @@ pub struct UIComponents {
     pub external_audio_volume_combo: adw::ComboRow,
     pub external_audio_quality_combo: adw::ComboRow,
     pub external_audio_format_combo: adw::ComboRow,
-    pub external_audio_delay_input: Entry,
+    pub external_audio_delay_input: adw::SpinRow,
 
     // NOVO: Extract komponente
     pub extract_button: Button,
@@ -64,49 +64,25 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
 
     file_section.append(&file_label);
 
-    // Title section
-    let title_input_box = GtkBox::new(Orientation::Horizontal, 0);
-    title_input_box.add_css_class("title-input-box");
-    title_input_box.add_css_class("view");
-    title_input_box.add_css_class("card");
-    title_input_box.set_margin_start(8);
-    title_input_box.set_margin_end(8);
+    // Naslov MKV fajla: AdwEntryRow (izmena važi odmah); ↺ vraća naslov iz
+    // imena fajla — vidljivo samo kad je naslov ručno menjan
+    let title_row = adw::EntryRow::new();
+    title_row.set_title("Title");
+    let title_reset_button = Button::from_icon_name("edit-undo-symbolic");
+    title_reset_button.add_css_class("flat");
+    title_reset_button.set_valign(Align::Center);
+    title_reset_button.set_tooltip_text(Some("Reset to title from file name"));
+    title_reset_button.set_visible(false);
+    title_row.add_suffix(&title_reset_button);
 
-    let title_prefix_label = Label::new(Some("Title:"));
-    title_prefix_label.add_css_class("title-prefix");
-    title_prefix_label.add_css_class("heading");
-    title_prefix_label.set_margin_start(12);
-    title_prefix_label.set_margin_end(8);
-
-    let title_textview = TextView::new();
-    let title_buffer = title_textview.buffer();
-    title_buffer.set_text("Will be auto-generated from filename");
-
-    title_textview.set_hexpand(true);
-    title_textview.set_editable(false);
-    title_textview.set_cursor_visible(false);
-    title_textview.set_wrap_mode(gtk4::WrapMode::None);
-    title_textview.set_accepts_tab(false);
-    title_textview.set_can_focus(false);
-    title_textview.add_css_class("title-textview");
-    title_textview.set_valign(Align::Center);
-    title_textview.set_justification(gtk4::Justification::Left);
-    title_textview.set_left_margin(16);
-    title_textview.set_right_margin(8);
-    title_textview.set_top_margin(12);
-    title_textview.set_bottom_margin(12);
-
-    let title_edit_button = Button::new();
-    title_edit_button.set_icon_name("edit-symbolic");
-    title_edit_button.add_css_class("flat");
-    title_edit_button.add_css_class("title-edit-button");
-    title_edit_button.set_tooltip_text(Some("Edit title"));
-    title_edit_button.set_size_request(40, 40);
-    title_edit_button.set_margin_end(4);
-
-    title_input_box.append(&title_prefix_label);
-    title_input_box.append(&title_textview);
-    title_input_box.append(&title_edit_button);
+    let title_list = ListBox::new();
+    title_list.set_selection_mode(SelectionMode::None);
+    title_list.add_css_class("boxed-list");
+    // Ista ivica kao GtkFrame oko liste stream-ova (senka je ista, .card)
+    title_list.add_css_class("frame");
+    title_list.set_margin_start(8);
+    title_list.set_margin_end(8);
+    title_list.append(&title_row);
 
     // Streams: zaglavlje (Extract, Recent titlovi, Add ▾) + lista
     let streams_frame = Frame::new(None);
@@ -163,7 +139,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
 
     // Add all to processing page
     processing_page.append(&file_section);
-    processing_page.append(&title_input_box);
+    processing_page.append(&title_list);
     processing_page.append(&streams_frame);
     processing_page.append(&srt_section);
     processing_page.append(&advanced_section);
@@ -173,8 +149,8 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
 
     let ui_components = UIComponents {
         file_label,
-        title_textview,
-        title_edit_button,
+        title_row,
+        title_reset_button,
         streams_table,
         streams_frame,
         srt_section,
@@ -281,7 +257,7 @@ struct AudioComponents {
     external_audio_volume_combo: adw::ComboRow,
     external_audio_quality_combo: adw::ComboRow,
     external_audio_format_combo: adw::ComboRow,
-    external_audio_delay_input: Entry,
+    external_audio_delay_input: adw::SpinRow,
 }
 
 /// Panel izabranog eksternog audija: jezik, delay; konverzija (retko) je sklopljena
@@ -289,24 +265,18 @@ fn create_audio_section() -> (GtkBox, AudioComponents) {
     let list = ListBox::new();
     list.set_selection_mode(SelectionMode::None);
     list.add_css_class("boxed-list");
+    list.add_css_class("frame");
 
     let language_combo = adw::ComboRow::new();
     language_combo.set_title("Language");
-    language_combo.add_css_class("combo-row-wide");
     catalog_combo::setup(&language_combo, CatalogKind::Language);
 
-    let delay_input = Entry::new();
-    delay_input.set_text("0");
-    delay_input.set_width_chars(8);
-    delay_input.set_max_width_chars(8);
-    gtk4::prelude::EditableExt::set_alignment(&delay_input, 1.0);
-    delay_input.set_valign(Align::Center);
-    delay_input.set_input_purpose(gtk4::InputPurpose::Number);
-    let delay_row = adw::ActionRow::new();
-    delay_row.set_title("Delay (ms)");
-    delay_row.set_subtitle("Positive = later, negative = earlier");
-    delay_row.add_suffix(&delay_input);
-    delay_row.set_activatable_widget(Some(&delay_input));
+    let delay_input = adw::SpinRow::with_range(-60_000.0, 60_000.0, 10.0);
+    delay_input.set_title("Delay (ms)");
+    delay_input.set_subtitle("Positive = later, negative = earlier");
+    delay_input.set_value(0.0);
+    delay_input.set_digits(0);
+    let delay_row = delay_input.clone();
 
     let combo = |title: &str, items: &[&str]| {
         let row = adw::ComboRow::new();
@@ -368,20 +338,18 @@ fn create_srt_section() -> (GtkBox, Label, adw::ComboRow, adw::ComboRow, Label) 
     let list = ListBox::new();
     list.set_selection_mode(SelectionMode::None);
     list.add_css_class("boxed-list");
+    list.add_css_class("frame");
 
     let language_combo = adw::ComboRow::new();
     language_combo.set_title("Language");
-    language_combo.add_css_class("combo-row-wide");
     catalog_combo::setup(&language_combo, CatalogKind::Language);
 
     let encoding_combo = adw::ComboRow::new();
     encoding_combo.set_title("Encoding");
-    encoding_combo.add_css_class("combo-row-wide");
     catalog_combo::setup(&encoding_combo, CatalogKind::SubtitleEncoding);
 
     let overlap_row = adw::ActionRow::new();
     overlap_row.set_title("Overlaps");
-    overlap_row.add_css_class("combo-row-wide");
     let overlap_label = Label::new(Some("—"));
     overlap_label.add_css_class("dim-label");
     overlap_row.add_suffix(&overlap_label);

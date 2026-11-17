@@ -442,17 +442,11 @@ impl MkvProcessorApp {
         self.external_audio_volume_combo.set_selected(0);
         self.external_audio_quality_combo.set_selected(0);
         self.external_audio_format_combo.set_selected(0);
-        self.external_audio_delay_input.set_text("0");
+        self.external_audio_delay_input.set_value(0.0);
         println!("✅ [11] All combo boxes and checkboxes reset");
 
         // Reset title fields
-        let buffer = self.title_textview.buffer();
-        buffer.set_text("Will be auto-generated from filename");
-        self.title_textview.set_editable(false);
-        self.title_textview.set_cursor_visible(false);
-        self.title_textview.set_can_focus(false);
-        self.title_edit_button.set_icon_name("edit-symbolic");
-        self.title_edit_button.set_tooltip_text(Some("Edit title"));
+        self.set_title_in_textview("");
         println!("✅ [11.5] Title fields reset");
 
         self.process_button.set_label("Process file");
@@ -483,14 +477,14 @@ impl MkvProcessorApp {
     }
 
     // Helper functions
-    pub fn extract_title_from_textview(&self) -> String {
-        let buffer = self.title_textview.buffer();
-        buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
-    }
-
+    /// Prikaži naslov (programski — state je već postavljen, pa to nije
+    /// ručna izmena); ↺ vidljivo samo za ručno menjan naslov
     pub fn set_title_in_textview(&self, title: &str) {
-        let buffer = self.title_textview.buffer();
-        buffer.set_text(title);
+        if self.title_row.text() != title {
+            set_title_programmatically(&self.title_row, title);
+        }
+        let custom = self.state.try_borrow().map(|s| s.mkv_title_custom).unwrap_or(false);
+        self.title_reset_button.set_visible(custom);
     }
 
     // Encoding detection UI update
@@ -552,6 +546,8 @@ impl MkvProcessorApp {
         } else {
             self.state.borrow_mut().selected_external_index = None;
         }
+        // Panel se pojavljuje/nestaje → visina liste se menja; zadrži skrol
+        self.streams_table.reveal(stream_index);
         self.update_detail_panels();
     }
 
@@ -684,7 +680,7 @@ impl MkvProcessorApp {
                     self.external_audio_format_combo.set_selected(format_idx);
 
                     // Set delay
-                    self.external_audio_delay_input.set_text(&delay.to_string());
+                    self.external_audio_delay_input.set_value(delay as f64);
 
                     println!("🎯 Selected external audio stream {} for editing", stream_index);
                 }
@@ -728,12 +724,12 @@ pub fn update_engine_indicator_for_app(app: &MkvProcessorApp) {
         "Processing engine: MKVMerge (MKVToolNix)\n\
          • Native Matroska muxing, full BCP 47 language tags\n\
          • External audio is muxed as-is (no volume or format conversion)\n\n\
-         Change in Preferences › General"
+         Click to switch to FFmpeg"
     } else {
         "Processing engine: FFmpeg\n\
          • Universal format support\n\
          • External audio volume and format conversion\n\n\
-         Change in Preferences › General"
+         Click to switch to MKVMerge"
     }));
 
     // mkvmerge ne transkoduje — konverzija eksternog audija je samo za FFmpeg
@@ -821,4 +817,20 @@ impl DetailPanels {
             }
         }
     }
+}
+
+thread_local! {
+    static TITLE_PROGRAMMATIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `EntryRow::set_text` emituje "changed" dvaput (brisanje pa upis) — handler
+/// ih ne sme shvatiti kao ručnu izmenu naslova
+pub fn set_title_programmatically(row: &adw::EntryRow, title: &str) {
+    TITLE_PROGRAMMATIC.with(|f| f.set(true));
+    row.set_text(title);
+    TITLE_PROGRAMMATIC.with(|f| f.set(false));
+}
+
+pub fn title_is_programmatic() -> bool {
+    TITLE_PROGRAMMATIC.with(|f| f.get())
 }

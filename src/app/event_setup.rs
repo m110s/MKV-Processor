@@ -15,6 +15,9 @@ pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     // Izbor reda u listi stream-ova → panel sa podešavanjima eksternog stream-a
     setup_stream_selection(app_instance.clone());
 
+    // Klik na oznaku engine-a (gore desno) menja engine
+    setup_engine_toggle(app_instance.clone());
+
     setup_external_audio_combo_handlers(app_instance.clone());
     setup_external_audio_delay_handler(app_instance.clone(), app_instance.borrow().external_audio_delay_input.clone());
     
@@ -37,82 +40,90 @@ pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
 }
 
 
-// Title handlers sa TextView
+/// Naslov MKV fajla: svaka izmena odmah ide u state i označava naslov kao
+/// ručno menjan; ↺ vraća naslov izveden iz imena fajla
 pub fn setup_title_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
-    let title_edit_button = app_instance.borrow().title_edit_button.clone();
-    let title_textview = app_instance.borrow().title_textview.clone();
-    
-    // Edit button handler
-    let app_clone_edit = app_instance.clone();
-    title_edit_button.connect_clicked(move |button| {
-        let app_ref = app_clone_edit.borrow();
-        let textview = &app_ref.title_textview;
-        
-        if textview.is_editable() {
-            // Save mode - završi editovanje
-            textview.set_editable(false);
-            textview.set_cursor_visible(false);
-            textview.set_can_focus(false);
-            button.set_icon_name("edit-symbolic");
-            button.set_tooltip_text(Some("Edit title"));
-            
-            // Sačuvaj title direktno iz textview-a
-            let title_text = app_ref.extract_title_from_textview();
-            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                state_ref.mkv_title = title_text.clone();
-                state_ref.mkv_title_custom = true;
-                println!("💾 Custom title saved: {}", state_ref.mkv_title);
-            }
-        } else {
-            // Edit mode - omogući editovanje
-            textview.set_can_focus(true);
-            textview.set_editable(true);
-            textview.set_cursor_visible(true);
-            textview.grab_focus();
-            
-            // Selektuj ceo tekst
-            let buffer = textview.buffer();
-            let start_iter = buffer.start_iter();
-            let end_iter = buffer.end_iter();
-            buffer.select_range(&start_iter, &end_iter);
-            
-            button.set_icon_name("checkmark-symbolic");
-            button.set_tooltip_text(Some("Save title"));
-            
-            println!("✏️ Title edit mode activated");
+    let (title_row, reset) = {
+        let app = app_instance.borrow();
+        (app.title_row.clone(), app.title_reset_button.clone())
+    };
+
+    let app = app_instance.clone();
+    let reset_for_change = reset.clone();
+    title_row.connect_changed(move |row| {
+        if crate::app::file_operations::title_is_programmatic() {
+            return;
+        }
+        let Ok(app_ref) = app.try_borrow() else { return };
+        // Programsko postavljanje (učitavanje fajla) dolazi dok je state pozajmljen
+        let Ok(mut st) = app_ref.state.try_borrow_mut() else { return };
+        let text = row.text().to_string();
+        if text == st.mkv_title {
+            return;
+        }
+        st.mkv_title = text;
+        st.mkv_title_custom = true;
+        reset_for_change.set_visible(st.input_file.is_some());
+    });
+
+    let app = app_instance.clone();
+    reset.connect_clicked(move |button| {
+        let Ok(app_ref) = app.try_borrow() else { return };
+        let title = {
+            let Ok(mut st) = app_ref.state.try_borrow_mut() else { return };
+            let Some(input) = st.input_file.clone() else { return };
+            let name = crate::utils::get_filename_from_path(&input);
+            st.mkv_title = crate::utils::parse_mkv_title_from_filename(&name);
+            st.mkv_title_custom = false;
+            st.mkv_title.clone()
+        };
+        crate::app::file_operations::set_title_programmatically(&app_ref.title_row, &title);
+        button.set_visible(false);
+        clear_text_focus(&app_ref.window);
+    });
+
+    // Klik bilo gde van polja za unos skida fokus i označavanje teksta
+    // (inače ostaje označeno dok se ne klikne na nešto što prima fokus)
+    let window = app_instance.borrow().window.clone();
+    let click = gtk4::GestureClick::new();
+    click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    click.set_button(0);
+    click.connect_pressed(|gesture, _, x, y| {
+        if let Some(window) = gesture.widget().and_downcast::<adw::ApplicationWindow>() {
+            clear_text_focus_if_outside(&window, x, y);
         }
     });
-    
-    // Buffer text change handler (za real-time update)
-    let app_clone_text = app_instance.clone();
-    let buffer = title_textview.buffer();
-    buffer.connect_changed(move |buffer| {
-        if let Ok(app_ref) = app_clone_text.try_borrow() {
-            if app_ref.title_textview.is_editable() {
-                // Ažuriraj state direktno sa buffer tekstom
-                if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                    let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-                    state_ref.mkv_title = text.to_string();
-                }
-            }
+    window.add_controller(click);
+}
+
+/// Klik na (x, y) u prozoru: ako je fokus u polju za unos, a klik van njega —
+/// skini fokus i označavanje
+pub fn clear_text_focus_if_outside(window: &adw::ApplicationWindow, x: f64, y: f64) {
+    {
+        let Some(focus) = gtk4::prelude::GtkWindowExt::focus(window) else { return };
+        let Some(text) = focus.downcast_ref::<gtk4::Text>().cloned() else { return };
+        // Polje kome tekst pripada (EntryRow/Entry) — klik unutar njega ne dira fokus
+        let field = text
+            .ancestor(adw::EntryRow::static_type())
+            .or_else(|| text.ancestor(gtk4::Entry::static_type()))
+            .or_else(|| text.ancestor(gtk4::SpinButton::static_type()))
+            .unwrap_or_else(|| text.clone().upcast());
+        let inside = window
+            .pick(x, y, gtk4::PickFlags::DEFAULT)
+            .is_some_and(|w| w == field || w.is_ancestor(&field));
+        if !inside {
+            clear_text_focus(window);
         }
-    });
-    
-    // Key press handler za Enter (završi editovanje)
-    let app_clone_key = app_instance.clone();
-    let key_controller = gtk4::EventControllerKey::new();
-    key_controller.connect_key_pressed(move |_, key, _, _| {
-        if key == gtk4::gdk::Key::Return || key == gtk4::gdk::Key::KP_Enter {
-            let app_ref = app_clone_key.borrow();
-            if app_ref.title_textview.is_editable() {
-                // Simuliraj click na edit button da završi editovanje
-                app_ref.title_edit_button.emit_clicked();
-                return glib::Propagation::Stop;
-            }
-        }
-        glib::Propagation::Proceed
-    });
-    title_textview.add_controller(key_controller);
+    }
+}
+
+/// Skini fokus sa polja za unos i poništi označen tekst
+fn clear_text_focus(window: &adw::ApplicationWindow) {
+    if let Some(text) = gtk4::prelude::GtkWindowExt::focus(window).and_downcast::<gtk4::Text>() {
+        let pos = text.position();
+        text.select_region(pos, pos);
+    }
+    gtk4::prelude::GtkWindowExt::set_focus(window, None::<&gtk4::Widget>);
 }
 
 fn setup_recent_files_popover(app_instance: Rc<RefCell<MkvProcessorApp>>) {
@@ -189,15 +200,14 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
     let add_video_action = gio::SimpleAction::new("add-video", None);
     let app_clone_video = app_instance.clone();
     add_video_action.connect_activate(move |_, _| {
+        let video_patterns = crate::utils::file_types::video_patterns();
         let window = app_clone_video.borrow().window.clone();
         let app_for_callback = app_clone_video.clone();
         open_file_dialog(
             &window,
             "Choose video file for processing",
             &[
-                ("Video files", &["*.mkv", "*.mp4"]),
-                ("MKV files", &["*.mkv"]),
-                ("MP4 files", &["*.mp4"]),
+                ("Video files", &video_patterns.iter().map(String::as_str).collect::<Vec<_>>()),
                 ("All files", &["*"]),
             ],
             None,
@@ -281,4 +291,30 @@ pub fn setup_window_size_tracking(app_instance: Rc<RefCell<MkvProcessorApp>>) {
         println!("👋 Window closing - dimensions saved");
         glib::Propagation::Proceed
     });
+}
+
+/// Oznaka engine-a u zaglavlju: klik prebacuje FFmpeg ↔ MKVMerge (isto kao
+/// izbor u Preferences › Processing — snima se i važi odmah)
+fn setup_engine_toggle(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    let label = app_instance.borrow().engine_indicator_label.clone();
+    label.set_cursor_from_name(Some("pointer"));
+    let click = gtk4::GestureClick::new();
+    click.connect_released(move |gesture, _, _, _| {
+        gesture.set_state(gtk4::EventSequenceState::Claimed);
+        let Ok(app) = app_instance.try_borrow() else { return };
+        let current = app.state.borrow().processing_engine.clone();
+        let (next, name) = if current == "mkvmerge" { ("ffmpeg", "FFmpeg") } else { ("mkvmerge", "MKVMerge") };
+        if !ConfigManager::is_engine_available(next) {
+            let toast = adw::Toast::builder()
+                .title(format!("{} is not installed", name))
+                .timeout(3)
+                .build();
+            app.toast_overlay.add_toast(toast);
+            return;
+        }
+        ConfigManager::save_processing_engine(next);
+        app.state.borrow_mut().processing_engine = next.to_string();
+        crate::app::file_operations::update_engine_indicator_for_app(&app);
+    });
+    label.add_controller(click);
 }

@@ -1,5 +1,5 @@
 use gtk4::prelude::*;
-use gtk4::{Button, Entry};
+use gtk4::Button;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
@@ -132,20 +132,17 @@ pub fn setup_external_audio_combo_handlers(app_instance: Rc<RefCell<MkvProcessor
 }
 
 // External audio delay input handler
-pub fn setup_external_audio_delay_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, delay_input: Entry) {
+pub fn setup_external_audio_delay_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, delay_input: adw::SpinRow) {
     let app_clone = app_instance.clone();
-    delay_input.connect_changed(move |entry| {
-        let text = entry.text();
-        if let Ok(delay) = text.parse::<i32>() {
-            if let Ok(app_ref) = app_clone.try_borrow() {
-                if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
-                    state_ref.external_audio_delay = delay;
-                    if let Some(idx) = state_ref.selected_external_index {
-                        state_ref.update_external_stream_settings(
-                            idx, None, None, None, None, None, None, Some(delay),
-                        );
-                    }
-                    println!("⏱️ Audio delay set to: {}ms", delay);
+    delay_input.connect_value_notify(move |row| {
+        let delay = row.value().round() as i32;
+        if let Ok(app_ref) = app_clone.try_borrow() {
+            if let Ok(mut state_ref) = app_ref.state.try_borrow_mut() {
+                state_ref.external_audio_delay = delay;
+                if let Some(idx) = state_ref.selected_external_index {
+                    state_ref.update_external_stream_settings(
+                        idx, None, None, None, None, None, None, Some(delay),
+                    );
                 }
             }
         }

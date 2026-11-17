@@ -76,43 +76,33 @@ pub fn setup_css() {
              box-shadow: 0 1px 4px alpha(black, 0.3);
          }
          /* ✕ za dodate (eksterne) stream-ove */
+         /* Iste mere kao checkbox u koloni (12px + 1px padding + ivica) */
          button.stream-remove-btn {
-             min-width: 24px;
-             min-height: 24px;
+             min-width: 16px;
+             min-height: 16px;
              padding: 0;
+             margin: 0;
+             -gtk-icon-size: 12px;
          }
          button.stream-remove-btn:hover {
              color: @destructive_color;
              background: alpha(@destructive_color, 0.12);
          }
 
-         /* Drag & Drop oblasti - adaptivno */
-         .drop-area {
-             border: 3px dashed alpha(currentColor, 0.3);
+         /* Početna stranica: isprekidan okvir, ističe se dok se prevlači video */
+         .start-page {
+             border: 3px dashed alpha(currentColor, 0.25);
              border-radius: 12px;
-             padding: 40px;
-             background: alpha(currentColor, 0.02);
-             transition: all 0.3s ease;
+             transition: border-color 200ms, background-color 200ms;
          }
-         .drop-area:hover {
+         .start-page:drop(active) {
              border-color: @accent_color;
-             background: alpha(@accent_color, 0.05);
+             background-color: alpha(@accent_color, 0.08);
+             box-shadow: none;
          }
-         .drop-icon { font-size: 48px; }
-         .drop-main-text {
-             font-size: 18px;
-             font-weight: bold;
-             opacity: 0.8;
+         .start-status image {
+             color: @accent_color;
          }
-         .drop-or-text {
-             font-size: 14px;
-             opacity: 0.6;
-         }
-         .drop-desc-text {
-             font-size: 12px;
-             opacity: 0.5;
-         }
-         .browse-button { font-size: 14px; }
 
          /* SRT Drop Area */
          .srt-drop-area {
@@ -227,39 +217,6 @@ pub fn setup_css() {
              background-color: alpha(@accent_color, 0.1);
          }
 
-         /* MKV Title Styles */
-         .title-input-box {
-             background-color: alpha(currentColor, 0.02);
-             border: 1px solid alpha(currentColor, 0.2);
-             border-radius: 8px;
-             padding: 4px 0;
-             min-height: 40px;
-         }
-         .title-prefix {
-             font-weight: bold;
-             color: currentColor;
-         }
-
-         /* MKV Title TextView */
-         .title-textview {
-             background: transparent;
-             border: none;
-             border-radius: 8px;
-             font-family: inherit;
-             font-size: inherit;
-             margin: 2px;
-         }
-         .title-textview:focus {
-             background-color: alpha(@accent_color, 0.15);
-             border: 2px solid @accent_color;
-             border-radius: 12px;
-             margin: 0px;
-         }
-         .title-textview text {
-             background: transparent;
-             color: inherit;
-         }
-
          /* Settings tab ikone - accent boja */
          preferencespage tab image {
              color: @accent_color;
@@ -310,14 +267,7 @@ pub fn setup_css() {
              color: @accent_color;
          }
 
-         /* Title edit button - accent boja */
-         .title-edit-button {
-             color: @accent_color;
-         }
 
-         .title-edit-button:hover {
-             background-color: alpha(@accent_color, 0.1);
-         }
 
          /* Preferences: liste sa redosledom (src/app/prefs_lists.rs) */
          .default-badge {
@@ -348,11 +298,7 @@ pub fn setup_css() {
              box-shadow: inset 0 -2px 0 0 @accent_color;
          }
 
-         /* ComboRow - centered layout with inset padding */
-         .combo-row-wide {
-             padding-left: 50px;
-             padding-right: 60px;
-         }
+
 
          /* Engine Indicator Styles */
          .engine-indicator {
