@@ -80,18 +80,35 @@ pub fn setup_css() {
              color: @card_fg_color;
              box-shadow: 0 1px 4px alpha(black, 0.3);
          }
-         /* ✕ za dodate (eksterne) stream-ove */
-         /* Iste mere kao checkbox u koloni (12px + 1px padding + ivica) */
+         /* ✕ za dodate (eksterne) stream-ove — plavi krug sa belim ✕,
+            iste mere kao checkbox u koloni (12px + 2 × 1px padding = 14px) */
          button.stream-remove-btn {
-             min-width: 16px;
-             min-height: 16px;
+             min-width: 14px;
+             min-height: 14px;
              padding: 0;
              margin: 0;
+             border: none;
+             border-radius: 9999px;
              -gtk-icon-size: 12px;
+             color: @accent_fg_color;
+             background: @accent_bg_color;
+             box-shadow: none;
          }
          button.stream-remove-btn:hover {
-             color: @destructive_color;
-             background: alpha(@destructive_color, 0.12);
+             color: @destructive_fg_color;
+             background: @destructive_bg_color;
+         }
+         button.stream-remove-btn:active {
+             color: @destructive_fg_color;
+             background: shade(@destructive_bg_color, 0.85);
+         }
+
+         /* Add ▾ meni uz listu stream-ova — prostran kao glavni meni */
+         popover.add-stream-menu > contents {
+             min-width: 160px;
+         }
+         popover.add-stream-menu modelbutton {
+             min-height: 38px;
          }
 
          /* Početna stranica: isprekidan okvir, ističe se dok se prevlači video */

@@ -474,7 +474,6 @@ impl StreamTable {
                 });
 
                 let remove = gtk4::Button::from_icon_name("window-close-symbolic");
-                remove.add_css_class("flat");
                 remove.add_css_class("circular");
                 remove.add_css_class("stream-remove-btn");
                 remove.set_halign(gtk4::Align::Center);

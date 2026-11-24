@@ -572,6 +572,8 @@ pub fn show_shortcuts_dialog(app_instance: App) {
 
     dialog.add(section("General", &[
         ("Add Video", "<Control>o"),
+        ("Add Subtitle", "<Control>t"),
+        ("Add Audio Track", "<Control>m"),
         ("Preferences", "<Control>comma"),
         ("Keyboard Shortcuts", "<Control>question"),
     ]));

@@ -211,6 +211,11 @@ fn create_streams_header() -> (GtkBox, Button, gtk4::MenuButton) {
     add_button.set_label("Add");
     add_button.add_css_class("flat");
     add_button.set_menu_model(Some(&add_menu));
+    // Prečice (Ctrl+T / Ctrl+M) se prikazuju same — akcije imaju accel u aplikaciji;
+    // klasa daje meniju istu širinu/razmak kao glavni (hamburger) meni
+    if let Some(popover) = add_button.popover() {
+        popover.add_css_class("add-stream-menu");
+    }
     add_button.set_tooltip_text(Some("Add subtitle or audio track (or drop files on the list)"));
 
     // Recent levo — širok popover ostaje u prozoru

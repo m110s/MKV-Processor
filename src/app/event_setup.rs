@@ -195,6 +195,9 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
     app.set_accels_for_action("app.shortcuts", &["<Control>question"]);
     app.set_accels_for_action("app.settings", &["<Control>comma"]);
     app.set_accels_for_action("app.add-video", &["<Control>o"]);
+    // Ctrl+T (titl) / Ctrl+M (muzika) — ne sudaraju se sa prečicama tekstualnih polja
+    app.set_accels_for_action("app.add-subtitle", &["<Control>t"]);
+    app.set_accels_for_action("app.add-audio", &["<Control>m"]);
 
     // Add Video action
     let add_video_action = gio::SimpleAction::new("add-video", None);
