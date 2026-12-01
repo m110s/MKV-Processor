@@ -16,6 +16,7 @@
 //! | Akcija          | Prečica                                 |
 //! |-----------------|-----------------------------------------|
 //! | Open            | Enter / dupli klik                      |
+//! | Pretraga        | kucanje (kao Nautilus), Esc zatvara     |
 //! | Cut/Copy/Paste  | Ctrl+X / Ctrl+C / Ctrl+V                |
 //! | Select all      | Ctrl+A (ugrađeno u ListView)            |
 //! | Rename          | F2 (samo jedna stavka)                  |
@@ -41,12 +42,15 @@ use std::time::Duration;
 
 use crate::app::{config::ConfigManager, MkvProcessorApp};
 use crate::sidebar::components::FileEntry;
-use crate::utils::file_types::{natural_cmp, FileKind};
+use crate::sidebar::files_tab::BrowserHeader;
+use crate::utils::file_types::{fold, natural_cmp, FileKind};
 
 const PARENT_NAME: &str = "..";
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(300);
 /// Format koji koriste Nautilus i ostali GNOME file manager-i (prvi red copy/cut)
 const GNOME_COPIED_FILES: &str = "x-special/gnome-copied-files";
+/// Pretraga: najviše rezultata (veći broj → "500+ results").
+const SEARCH_MAX: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClipOp {
@@ -92,10 +96,18 @@ pub struct FileBrowser {
     window: adw::ApplicationWindow,
     /// Pozivaju se posle svake promene foldera (npr. isticanje bookmark-a)
     on_navigated: RefCell<Vec<Box<dyn Fn(&Path)>>>,
+    /// Pretraga (kao Nautilus): zaglavlje "path" ↔ "search", polje i broj rezultata.
+    header_stack: gtk4::Stack,
+    search_entry: gtk4::SearchEntry,
+    search_status: Label,
+    /// Upit čiji se rezultati prikazuju (`None` = običan prikaz foldera).
+    search_query: RefCell<Option<String>>,
+    /// Generacija pretrage — stara pretraga (thread) prekida rad, rezultat se odbacuje.
+    search_gen: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl FileBrowser {
-    pub fn new(app: Rc<RefCell<MkvProcessorApp>>, breadcrumb: Label) -> Rc<Self> {
+    pub fn new(app: Rc<RefCell<MkvProcessorApp>>, header: &BrowserHeader) -> Rc<Self> {
         let (toast_overlay, window) = {
             let a = app.borrow();
             (a.toast_overlay.clone(), a.window.clone())
@@ -123,7 +135,7 @@ impl FileBrowser {
             list_store,
             selection,
             list_view,
-            breadcrumb,
+            breadcrumb: header.breadcrumb.clone(),
             menu: RefCell::new(None),
             actions: gio::SimpleActionGroup::new(),
             clip,
@@ -134,6 +146,11 @@ impl FileBrowser {
             toast_overlay,
             window,
             on_navigated: RefCell::new(Vec::new()),
+            header_stack: header.stack.clone(),
+            search_entry: header.search_entry.clone(),
+            search_status: header.search_status.clone(),
+            search_query: RefCell::new(None),
+            search_gen: Default::default(),
         });
 
         browser.setup_actions();
@@ -141,6 +158,7 @@ impl FileBrowser {
         browser.setup_activation();
         browser.setup_context_menu();
         browser.setup_system_clipboard();
+        browser.setup_search();
 
         let start = initial_path();
         browser.navigate(&start, None);
@@ -160,7 +178,8 @@ impl FileBrowser {
             }
         };
 
-        let had_focus = self.list_has_focus();
+        let had_focus = self.list_has_focus() || self.search_entry.has_focus();
+        self.leave_search_mode();
         *self.current_path.borrow_mut() = path.to_path_buf();
         for f in self.on_navigated.borrow().iter() {
             f(path);
@@ -217,6 +236,14 @@ impl FileBrowser {
     /// Ponovo učitaj trenutni folder, zadrži selekciju i poziciju scroll-a.
     /// Ako je folder u međuvremenu obrisan / odmontiran, pređi na prvi postojeći roditelj.
     pub fn reload(self: &Rc<Self>) {
+        // Pretraga u toku: ponovi je (fajl obrisan / preimenovan / dodat).
+        // (Upit se kopira pre `if let` — pozajmica u uslovu bi trajala kroz ceo blok,
+        // a `run_search` upisuje upit: panic "RefCell already borrowed".)
+        let query = self.search_query.borrow().clone();
+        if let Some(q) = query {
+            self.run_search(q);
+            return;
+        }
         let path = self.current_path.borrow().clone();
         let items = match read_entries(&path) {
             Ok(items) => items,
@@ -405,6 +432,215 @@ impl FileBrowser {
         }
     }
 
+    // ── Pretraga (kao Nautilus) ────────────────────────────────────────────
+    //
+    // Kucanje u exploreru otvara polje za pretragu umesto putanje i traži u
+    // trenutnom folderu i svim podfolderima (ime sadrži sve reči upita, bez obzira
+    // na velika slova i dijakritike). Rezultati u istoj listi, sa folderom ispod
+    // imena; sve radnje (dvoklik, prevlačenje, meni) rade kao inače. Esc / prazan
+    // upit / otvaranje foldera → nazad na folder.
+
+    fn setup_search(self: &Rc<Self>) {
+        // Slovo / broj u exploreru (bez Ctrl/Alt) → pretraga. Bubble faza: prečice
+        // liste (Backspace, F2, Delete…) imaju prednost.
+        let keys = gtk4::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(b) = weak.upgrade() else { return glib::Propagation::Proceed };
+            let mods = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK;
+            if state.intersects(mods) {
+                return glib::Propagation::Proceed;
+            }
+            let Some(ch) = key.to_unicode() else { return glib::Propagation::Proceed };
+            if ch.is_control() || (ch == ' ' && !b.searching()) {
+                return glib::Propagation::Proceed;
+            }
+            b.type_into_search(ch);
+            glib::Propagation::Stop
+        });
+        self.widget.add_controller(keys);
+
+        let weak = Rc::downgrade(self);
+        self.search_entry.connect_search_changed(move |_| {
+            if let Some(b) = weak.upgrade() {
+                b.on_search_changed();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.search_entry.connect_stop_search(move |_| {
+            if let Some(b) = weak.upgrade() {
+                b.end_search();
+            }
+        });
+        // Enter / ↓ u polju → prvi rezultat.
+        let weak = Rc::downgrade(self);
+        self.search_entry.connect_activate(move |_| {
+            if let Some(b) = weak.upgrade() {
+                b.focus_first_result();
+            }
+        });
+        let down = gtk4::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        down.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Down {
+                if let Some(b) = weak.upgrade() {
+                    b.focus_first_result();
+                    return glib::Propagation::Stop;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        self.search_entry.add_controller(down);
+    }
+
+    /// Pretraga je otvorena (polje umesto putanje).
+    fn searching(&self) -> bool {
+        self.header_stack.visible_child_name().as_deref() == Some("search")
+    }
+
+    /// Znak otkucan u exploreru: otvori pretragu (ako nije) i dopiši ga.
+    fn type_into_search(&self, ch: char) {
+        if !self.searching() {
+            let folder = display_name(&self.current_path.borrow());
+            self.search_entry.set_placeholder_text(Some(&format!("Search in {folder}")));
+            self.search_entry.set_text("");
+            self.header_stack.set_visible_child_name("search");
+        }
+        let mut t = self.search_entry.text().to_string();
+        t.push(ch);
+        self.search_entry.grab_focus();
+        self.search_entry.set_text(&t);
+        self.search_entry.set_position(-1);
+    }
+
+    fn on_search_changed(self: &Rc<Self>) {
+        if !self.searching() {
+            return;
+        }
+        let q = self.search_entry.text().trim().to_string();
+        if q.is_empty() {
+            // Prazan upit: polje ostaje, prikazuje se folder.
+            self.search_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.search_query.replace(None);
+            self.search_status.set_text("");
+            self.reload();
+        } else {
+            self.run_search(q);
+        }
+    }
+
+    /// Esc: zatvori pretragu, vrati folder, fokus na listu.
+    fn end_search(self: &Rc<Self>) {
+        if !self.searching() {
+            return;
+        }
+        let path = self.current_path.borrow().clone();
+        self.navigate(&path, None);
+        self.list_view.grab_focus();
+    }
+
+    /// Pretraga se zatvara bez učitavanja (navigacija sama učitava folder).
+    fn leave_search_mode(&self) {
+        self.search_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.search_query.replace(None);
+        if self.searching() {
+            // Prvo prebaci zaglavlje — `search-changed` od praznjenja se tada ignoriše.
+            self.header_stack.set_visible_child_name("path");
+            self.search_entry.set_text("");
+            self.search_status.set_text("");
+        }
+    }
+
+    /// Prvi rezultat izabran i fokus na listi (dalje ↑/↓/Enter rade u listi). Samo
+    /// `scroll_to(FOCUS)` NE pomera fokus iz polja za pretragu — fokus je ostajao u
+    /// polju, pa je svaki sledeći ↓ / Enter ponovo birao prvi rezultat.
+    fn focus_first_result(&self) {
+        if self.list_store.n_items() > 0 {
+            self.list_view.scroll_to(0, ListScrollFlags::SELECT | ListScrollFlags::FOCUS, None);
+            self.list_view.grab_focus();
+        }
+    }
+
+    /// Pretraži trenutni folder i podfoldere u pozadini; rezultat zamenjuje listu.
+    fn run_search(self: &Rc<Self>, query: String) {
+        use std::sync::atomic::Ordering;
+        let generation = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.search_query.replace(Some(query.clone()));
+        self.search_status.set_text("Searching…");
+        let root = self.current_path.borrow().clone();
+        let current = self.search_gen.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let alive = || current.load(Ordering::SeqCst) == generation;
+            let _ = tx.send(search_tree(&root, &query, &alive));
+        });
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+            Ok(result) => {
+                if let Some(b) = weak.upgrade() {
+                    if b.search_gen.load(Ordering::SeqCst) == generation {
+                        b.show_results(result);
+                    }
+                }
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(_) => glib::ControlFlow::Break,
+        });
+    }
+
+    fn show_results(&self, (hits, truncated): (Vec<SearchHit>, bool)) {
+        let items: Vec<FileEntry> = hits
+            .iter()
+            .map(|h| {
+                let e = FileEntry::new(
+                    if h.is_dir { folder_icon(&h.path) } else { h.kind.icon_name() },
+                    &h.name,
+                    &h.path.to_string_lossy(),
+                    &h.size.map(format_size).unwrap_or_default(),
+                    h.is_dir,
+                );
+                e.set_location(&h.location);
+                e
+            })
+            .collect();
+        // Isti rezultati (ponovljena pretraga posle promene na disku) → lista se ne
+        // dira: izbor, fokus i skrol ostaju.
+        let same = items.len() as u32 == self.list_store.n_items()
+            && items.iter().enumerate().all(|(i, e)| {
+                self.entry_at(i as u32).is_some_and(|o| {
+                    o.full_path() == e.full_path() && same_entry(&o, e) && o.location() == e.location()
+                })
+            });
+        if !same {
+            // Novi upit → vrh liste; ponovljena pretraga → izbor ostaje na istim fajlovima.
+            let selected: Vec<String> = self.selected_entries().iter().map(|e| e.full_path()).collect();
+            let had_focus = self.list_has_focus();
+            self.set_items(&items);
+            self.selection.unselect_all();
+            let mut first_selected = None;
+            for path in &selected {
+                if let Some(pos) = self.position_of_path(Path::new(path)) {
+                    self.selection.select_item(pos, false);
+                    first_selected.get_or_insert(pos);
+                }
+            }
+            let focus = if had_focus { ListScrollFlags::FOCUS } else { ListScrollFlags::NONE };
+            match first_selected {
+                Some(pos) => self.list_view.scroll_to(pos, focus, None),
+                None if !items.is_empty() => self.list_view.scroll_to(0, focus, None),
+                None => {}
+            }
+        }
+        self.search_status.set_text(&match items.len() {
+            0 => "No results".to_string(),
+            1 => "1 result".to_string(),
+            n if truncated => format!("{n}+ results"),
+            n => format!("{n} results"),
+        });
+        self.update_actions();
+    }
+
     fn list_has_focus(&self) -> bool {
         self.list_view
             .root()
@@ -447,9 +683,22 @@ impl FileBrowser {
         add("show-in-files", |b| b.show_in_files());
         add("trash", |b| b.trash_selected());
         add("delete", |b| b.delete_selected_permanently());
-        add("go-up", |b| b.go_up());
+        add("go-up", |b| {
+            // Pretraga: Backspace u rezultatima briše poslednji znak upita.
+            if b.searching() {
+                let mut t = b.search_entry.text().to_string();
+                t.pop();
+                b.search_entry.grab_focus();
+                b.search_entry.set_text(&t);
+                b.search_entry.set_position(-1);
+            } else {
+                b.go_up();
+            }
+        });
         add("escape", |b| {
-            if b.selected_positions().len() > 1 {
+            if b.searching() {
+                b.end_search();
+            } else if b.selected_positions().len() > 1 {
                 b.selection.unselect_all();
             } else {
                 b.go_up();
@@ -484,7 +733,8 @@ impl FileBrowser {
         }
         self.set_enabled("rename", count == 1);
         self.set_enabled("paste", clipboard_has_files(&self.system_clipboard()));
-        self.set_enabled("go-up", self.current_path.borrow().parent().is_some());
+        // U pretrazi Backspace briše znak upita — radi i u korenu
+        self.set_enabled("go-up", self.current_path.borrow().parent().is_some() || self.searching());
     }
 
     fn setup_shortcuts(self: &Rc<Self>) {
@@ -1162,11 +1412,22 @@ fn build_factory(
         icon.add_css_class("accent");
         hbox.append(&icon);
 
+        // Ime + (rezultat pretrage) folder u kome je stavka
+        let name_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        name_box.set_hexpand(true);
+        name_box.set_valign(gtk4::Align::Center);
         let name_label = Label::new(None);
-        name_label.set_hexpand(true);
         name_label.set_halign(gtk4::Align::Start);
         name_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        hbox.append(&name_label);
+        name_box.append(&name_label);
+        let location_label = Label::new(None);
+        location_label.set_halign(gtk4::Align::Start);
+        location_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+        location_label.add_css_class("dim-label");
+        location_label.add_css_class("caption");
+        location_label.set_visible(false);
+        name_box.append(&location_label);
+        hbox.append(&name_box);
 
         let size_label = Label::new(None);
         size_label.add_css_class("dim-label");
@@ -1237,13 +1498,18 @@ fn build_factory(
         let Some(entry) = list_item.item().and_downcast::<FileEntry>() else { return };
         let Some(hbox) = list_item.child().and_downcast::<gtk4::Box>() else { return };
         let Some(icon) = hbox.first_child().and_downcast::<gtk4::Image>() else { return };
-        let Some(name_label) = icon.next_sibling().and_downcast::<Label>() else { return };
-        let Some(size_label) = name_label.next_sibling().and_downcast::<Label>() else { return };
+        let Some(name_box) = icon.next_sibling().and_downcast::<gtk4::Box>() else { return };
+        let Some(name_label) = name_box.first_child().and_downcast::<Label>() else { return };
+        let Some(location_label) = name_label.next_sibling().and_downcast::<Label>() else { return };
+        let Some(size_label) = name_box.next_sibling().and_downcast::<Label>() else { return };
 
         let name = entry.filename();
         let size = entry.size_info();
         icon.set_icon_name(Some(&entry.icon_name()));
         name_label.set_text(&name);
+        let location = entry.location();
+        location_label.set_text(&location);
+        location_label.set_visible(!location.is_empty());
         size_label.set_text(&size);
         // Folderi i ".." nemaju veličinu — ime zauzima celu širinu
         size_label.set_visible(!size.is_empty());
@@ -1395,6 +1661,77 @@ fn open_label(entry: &FileEntry) -> Option<&'static str> {
         FileKind::Audio => Some("Add Audio Track to Video"),
         _ => None,
     }
+}
+
+
+/// Rezultat pretrage (bez GObject-a — pravi se u pozadinskom thread-u).
+#[derive(Debug, Clone)]
+struct SearchHit {
+    name: String,
+    path: PathBuf,
+    is_dir: bool,
+    kind: FileKind,
+    size: Option<u64>,
+    /// Folder stavke u odnosu na `root` ("Serija › Season 1"); prazno = sam `root`.
+    location: String,
+}
+
+/// Svi folderi i prikazivi fajlovi ispod `root` čije ime sadrži sve reči upita
+/// (bez obzira na velika slova, dijakritike i interpunkciju — "balas novogod").
+/// Skriveni se preskaču, symlink-ovani folderi se ne obilaze. Folderi prvo, pa po
+/// folderu i imenu; najviše `SEARCH_MAX` (drugi element: ima ih još). `alive` =
+/// pretraga još važi (inače prekid).
+fn search_tree(root: &Path, query: &str, alive: &dyn Fn() -> bool) -> (Vec<SearchHit>, bool) {
+    let words: Vec<String> = query.split_whitespace().map(fold).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        return (Vec::new(), false);
+    }
+    let mut hits = Vec::new();
+    let mut truncated = false;
+    let mut stack = vec![root.to_path_buf()];
+    'walk: while let Some(dir) = stack.pop() {
+        if !alive() {
+            return (Vec::new(), false);
+        }
+        let Ok(read) = fs::read_dir(&dir) else { continue };
+        let location = dir
+            .strip_prefix(root)
+            .map(|r| r.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join(" › "))
+            .unwrap_or_default();
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let full = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            let is_dir = ft.is_dir() || (ft.is_symlink() && full.is_dir());
+            let kind = if is_dir { FileKind::Other } else { FileKind::of(&full) };
+            if !is_dir && !kind.is_media() {
+                continue;
+            }
+            if ft.is_dir() {
+                stack.push(full.clone());
+            }
+            let folded = fold(&name);
+            if !words.iter().all(|w| folded.contains(w.as_str())) {
+                continue;
+            }
+            if hits.len() >= SEARCH_MAX {
+                truncated = true;
+                break 'walk;
+            }
+            let size = (!is_dir).then(|| fs::metadata(&full).map(|m| m.len()).unwrap_or(0));
+            hits.push(SearchHit { name, path: full, is_dir, kind, size, location: location.clone() });
+        }
+    }
+    hits.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| natural_cmp(&a.location, &b.location))
+            .then_with(|| natural_cmp(&a.name, &b.name))
+    });
+    (hits, truncated)
 }
 
 fn read_entries(path: &Path) -> io::Result<Vec<FileEntry>> {
@@ -1688,5 +2025,30 @@ mod tests {
         assert_eq!(r.iter().filter(|x| matches!(x, PasteResult::Done(_))).count(), 2);
         assert!(!src.join("a.srt").exists() && moved.join("b.srt").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn search_finds_by_words_in_subfolders() {
+        let root = tmp_dir("search");
+        let season = root.join("Đorđe Balašević").join("1993 Novogodišnji koncert");
+        fs::create_dir_all(season.join("CD1")).unwrap();
+        fs::write(season.join("CD1").join("01 - Kad odem.mkv"), b"x").unwrap();
+        fs::write(season.join("notes.txt"), b"x").unwrap();
+        fs::create_dir_all(root.join(".hidden").join("novogodisnji")).unwrap();
+        let alive = || true;
+        // Folder po rečima bez dijakritika; skriveni se ne vide.
+        let (hits, more) = search_tree(&root, "novogodisnji KONCERT", &alive);
+        assert!(!more);
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].is_dir);
+        assert_eq!(hits[0].location, "Đorđe Balašević");
+        // Fajl duboko ispod; .txt se ne prikazuje.
+        let (hits, _) = search_tree(&root, "kad", &alive);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].location, "Đorđe Balašević › 1993 Novogodišnji koncert › CD1");
+        assert!(search_tree(&root, "notes", &alive).0.is_empty());
+        // Prekinuta pretraga ne vraća ništa.
+        assert!(search_tree(&root, "kad", &|| false).0.is_empty());
+        fs::remove_dir_all(&root).unwrap();
     }
 }

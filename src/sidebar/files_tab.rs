@@ -20,8 +20,8 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     browser_frame.set_margin_end(12);
     browser_frame.set_margin_bottom(6);
 
-    let (browser_header, breadcrumb_label) = create_browser_header();
-    let browser = FileBrowser::new(app_instance.clone(), breadcrumb_label);
+    let header = create_browser_header();
+    let browser = FileBrowser::new(app_instance.clone(), &header);
 
     // Za osvežavanje posle obrade i za rename panel
     {
@@ -32,7 +32,7 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
 
 
     let browser_box = GtkBox::new(Orientation::Vertical, 0);
-    browser_box.append(&browser_header);
+    browser_box.append(&header.stack);
     browser_box.append(&browser.widget);
     browser_frame.set_child(Some(&browser_box));
 
@@ -88,31 +88,64 @@ pub fn create_files_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     main_container
 }
 
-/// Zaglavlje: ikonica + putanja. Refresh dugme nije potrebno — lista se
-/// osvežava sama (file monitor), a F5 i dalje radi.
-fn create_browser_header() -> (GtkBox, Label) {
+/// Zaglavlje explorera (iz Recast-a / Flacsmith-a): "path" (ikonica + putanja) ↔
+/// "search" (polje za pretragu + broj rezultata) — kao Nautilus, kucanje u
+/// exploreru zameni putanju poljem.
+pub struct BrowserHeader {
+    pub stack: gtk4::Stack,
+    pub breadcrumb: Label,
+    pub search_entry: gtk4::SearchEntry,
+    pub search_status: Label,
+}
+
+/// Zaglavlje: ikonica + putanja. Osvežavanje je automatsko (file monitor), F5 i dalje radi.
+fn create_browser_header() -> BrowserHeader {
+    // Ista visina kao zaglavlje Bookmarks kartice (6 + 34 + 6 = 46 px) i kao polje
+    // za pretragu — zaglavlje ne skače kad se pretraga otvori.
     let header_box = GtkBox::new(Orientation::Horizontal, 8);
-    header_box.set_margin_top(8);
-    header_box.set_margin_bottom(8);
-    header_box.set_margin_start(8);
+    header_box.set_margin_top(6);
+    header_box.set_margin_bottom(6);
+    header_box.set_margin_start(10);
     header_box.set_margin_end(8);
+    header_box.set_height_request(34);
 
     let folder_icon = gtk4::Image::from_icon_name("folder-symbolic");
     folder_icon.add_css_class("accent");
-    folder_icon.set_margin_end(4);
 
     let breadcrumb_label = Label::new(Some("Home"));
     breadcrumb_label.set_halign(gtk4::Align::Start);
     breadcrumb_label.set_hexpand(true);
     breadcrumb_label.add_css_class("heading");
-    breadcrumb_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    breadcrumb_label.set_margin_start(4);
-
+    breadcrumb_label.set_ellipsize(gtk4::pango::EllipsizeMode::Start);
 
     header_box.append(&folder_icon);
     header_box.append(&breadcrumb_label);
 
-    (header_box, breadcrumb_label)
+    // Pretraga: isto mesto, ista visina.
+    let search_box = GtkBox::new(Orientation::Horizontal, 8);
+    search_box.set_margin_top(6);
+    search_box.set_margin_bottom(6);
+    search_box.set_margin_start(8);
+    search_box.set_margin_end(8);
+    search_box.set_height_request(34);
+    let search_entry = gtk4::SearchEntry::new();
+    search_entry.set_hexpand(true);
+    search_entry.set_valign(gtk4::Align::Center);
+    let search_status = Label::new(None);
+    search_status.add_css_class("dim-label");
+    search_status.add_css_class("caption");
+    search_status.add_css_class("numeric");
+    search_box.append(&search_entry);
+    search_box.append(&search_status);
+
+    let stack = gtk4::Stack::new();
+    stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
+    stack.set_transition_duration(120);
+    stack.add_named(&header_box, Some("path"));
+    stack.add_named(&search_box, Some("search"));
+    stack.set_visible_child_name("path");
+
+    BrowserHeader { stack, breadcrumb: breadcrumb_label, search_entry, search_status }
 }
 
 fn create_bookmarks_header_with_button() -> (GtkBox, Button) {

@@ -16,6 +16,8 @@ mod imp {
         pub full_path: RefCell<String>,
         pub size_info: RefCell<String>,
         pub is_directory: RefCell<bool>,
+        /// Rezultat pretrage: folder stavke u odnosu na folder pretrage ("Serija › Season 1")
+        pub location: RefCell<String>,
     }
 
     #[glib::object_subclass]
@@ -48,4 +50,6 @@ impl FileEntry {
     pub fn full_path(&self) -> String { self.imp().full_path.borrow().clone() }
     pub fn size_info(&self) -> String { self.imp().size_info.borrow().clone() }
     pub fn is_directory(&self) -> bool { *self.imp().is_directory.borrow() }
+    pub fn location(&self) -> String { self.imp().location.borrow().clone() }
+    pub fn set_location(&self, location: &str) { *self.imp().location.borrow_mut() = location.to_string(); }
 }

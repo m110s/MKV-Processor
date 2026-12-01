@@ -90,6 +90,32 @@ pub fn is_audio(path: impl AsRef<Path>) -> bool {
 
 /// Prirodno poređenje imena: bez obzira na velika/mala slova, a brojevi se
 /// porede kao brojevi ("Episode 2" < "Episode 10").
+/// Za pretragu: mala slova, bez dijakritika i interpunkcije ("Đorđe – Čarobnjak" → "dordecarobnjak").
+/// Kopija iz Recast-a / Flacsmith-a.
+pub fn fold(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars().flat_map(|c| c.to_lowercase()) {
+        let mapped = match ch {
+            'č' | 'ć' | 'ç' => 'c',
+            'š' => 's',
+            'ž' => 'z',
+            'đ' => 'd',
+            'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ý' => 'y',
+            'ñ' => 'n',
+            c => c,
+        };
+        if mapped.is_alphanumeric() {
+            out.push(mapped);
+        }
+    }
+    out
+}
+
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
 
@@ -151,6 +177,8 @@ mod tests {
 
     #[test]
     fn natural_order() {
+        assert_eq!(fold("Đorđe – Čarobnjak"), "dordecarobnjak");
+        assert_eq!(fold("The.Rings"), "therings");
         assert_eq!(natural_cmp("Episode 2", "Episode 10"), Ordering::Less);
         assert_eq!(natural_cmp("s01e09", "S01E10"), Ordering::Less);
         assert_eq!(natural_cmp("abc", "ABD"), Ordering::Less);
