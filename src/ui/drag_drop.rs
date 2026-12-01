@@ -5,11 +5,23 @@ use std::rc::Rc;
 
 use crate::app::MkvProcessorApp;
 
-/// Početna stranica: spušten video se učitava. Isticanje okvira radi CSS
-/// (`.start-page:drop(active)`); otvaranje dijaloga je dugme "Open Video…".
+/// Početna stranica: spušten video se učitava. Dok se prevlači, zona dobija
+/// `.drop-active` (pulsira, kao u Recast-u) i naslov "Release to Open the Video";
+/// otvaranje dijaloga je dugme "Open Video…".
 pub fn setup_main_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, drag_drop_page: GtkBox) {
     let drop_target = DropTarget::new(gio::File::static_type(), DragAction::COPY);
+
+    let zone = drag_drop_page.clone();
+    drop_target.connect_enter(move |_, _, _| {
+        set_drop_highlight(&zone, true);
+        DragAction::COPY
+    });
+    let zone = drag_drop_page.clone();
+    drop_target.connect_leave(move |_| set_drop_highlight(&zone, false));
+
+    let zone = drag_drop_page.clone();
     drop_target.connect_drop(move |_, value, _, _| {
+        set_drop_highlight(&zone, false);
         let Some(path) = value.get::<gio::File>().ok().and_then(|f| f.path()) else { return false };
         if !crate::utils::file_types::is_video(&path) {
             return false;
@@ -18,6 +30,34 @@ pub fn setup_main_drag_and_drop(app_instance: Rc<RefCell<MkvProcessorApp>>, drag
         true
     });
     drag_drop_page.add_controller(drop_target);
+}
+
+/// Isticanje zone dok se prevlači + naslov (`.drop-title` labela u zoni).
+fn set_drop_highlight(zone: &GtkBox, on: bool) {
+    if on {
+        zone.add_css_class("drop-active");
+    } else {
+        zone.remove_css_class("drop-active");
+    }
+    if let Some(title) = find_drop_title(zone.upcast_ref()) {
+        title.set_label(if on { "Release to Open the Video" } else { "Drop a Video Here" });
+    }
+}
+
+fn find_drop_title(widget: &gtk4::Widget) -> Option<gtk4::Label> {
+    let mut child = widget.first_child();
+    while let Some(w) = child {
+        if w.has_css_class("drop-title") {
+            if let Ok(label) = w.clone().downcast::<gtk4::Label>() {
+                return Some(label);
+            }
+        }
+        if let Some(found) = find_drop_title(&w) {
+            return Some(found);
+        }
+        child = w.next_sibling();
+    }
+    None
 }
 
 /// Spuštanje fajla na listu stream-ova: titl i audio se dodaju, video se

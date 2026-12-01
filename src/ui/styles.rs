@@ -111,19 +111,32 @@ pub fn setup_css() {
              min-height: 38px;
          }
 
-         /* Početna stranica: isprekidan okvir, ističe se dok se prevlači video */
-         .start-page {
-             border: 3px dashed alpha(currentColor, 0.25);
+         /* Početna stranica — zona za prevlačenje kao u Recast-u (i Flacsmith-u):
+          * isprekidan okvir 3 px, akcentna boja na hover, a dok se prevlači
+          * jača pozadina koja pulsira. */
+         .dnd-area {
+             border: 3px dashed alpha(@borders, 0.5);
              border-radius: 12px;
-             transition: border-color 200ms, background-color 200ms;
+             background-color: transparent;
+             padding: 36px 24px;
+             transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
          }
-         .start-page:drop(active) {
-             border-color: @accent_color;
-             background-color: alpha(@accent_color, 0.08);
+         .dnd-area:hover {
+             border-color: @accent_bg_color;
+             background-color: alpha(@accent_bg_color, 0.08);
+         }
+         .dnd-area.drop-active {
+             border-color: @accent_bg_color;
+             background-color: alpha(@accent_bg_color, 0.15);
+             animation: drop-pulse 1.5s ease-in-out infinite;
+         }
+         /* Adwaita-in okvir za :drop(active) se ne crta preko zone */
+         .dnd-area:drop(active) {
              box-shadow: none;
          }
-         .start-status image {
-             color: @accent_color;
+         @keyframes drop-pulse {
+             0%, 100% { background-color: alpha(@accent_bg_color, 0.15); }
+             50% { background-color: alpha(@accent_bg_color, 0.25); }
          }
 
          /* SRT Drop Area */

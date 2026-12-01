@@ -162,8 +162,8 @@ impl MkvProcessorApp {
         main_stack.set_transition_type(gtk4::StackTransitionType::SlideLeftRight);
         main_stack.set_transition_duration(300);
 
-        let drag_drop_page = create_drag_drop_page();
-        main_stack.add_named(&drag_drop_page, Some("drag_drop"));
+        let (drag_drop_scroll, drag_drop_page) = create_drag_drop_page();
+        main_stack.add_named(&drag_drop_scroll, Some("drag_drop"));
 
         let (processing_page, ui_components) = create_processing_page();
         ui_components.streams_table.set_state(state.clone());
