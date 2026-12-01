@@ -139,6 +139,13 @@ pub fn setup_css() {
              50% { background-color: alpha(@accent_bg_color, 0.25); }
          }
 
+         /* Panel trake: menjana vrednost (jezik / naslov / kodna strana) u accent boji */
+         row.changed-row .title,
+         row.changed-row .subtitle {
+             color: @accent_color;
+             opacity: 1;
+         }
+
          /* SRT Drop Area */
          .srt-drop-area {
              border: 3px dashed alpha(currentColor, 0.3);

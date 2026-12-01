@@ -19,6 +19,7 @@ pub fn setup_all_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     setup_engine_toggle(app_instance.clone());
 
     setup_external_audio_combo_handlers(app_instance.clone());
+    setup_external_title_handlers(app_instance.clone());
     setup_external_audio_delay_handler(app_instance.clone(), app_instance.borrow().external_audio_delay_input.clone());
     
     // NOVO: Setup Extract button handler
@@ -321,3 +322,4 @@ fn setup_engine_toggle(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     });
     label.add_controller(click);
 }
+

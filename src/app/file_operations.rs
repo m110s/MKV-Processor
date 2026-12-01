@@ -90,6 +90,7 @@ impl MkvProcessorApp {
 
         let _ = streams;
         self.streams_table.clear();
+        self.track_panel.hide();
         self.streams_table.refresh();
         self.update_process_button();
         self.status_label.set_text("Ready for processing");
@@ -143,6 +144,7 @@ impl MkvProcessorApp {
 
         let _ = streams;
         self.streams_table.clear();
+        self.track_panel.hide();
         self.streams_table.refresh();
         self.update_process_button();
 
@@ -417,6 +419,7 @@ impl MkvProcessorApp {
         println!("✅ [6] File label cleared");
 
         self.streams_table.clear();
+        self.track_panel.hide();
         println!("✅ [7] Streams listbox cleared");
 
         println!("🔄 [8] Hiding SRT and Advanced sections...");
@@ -540,15 +543,37 @@ impl MkvProcessorApp {
             (ext, st.selected_external_index == Some(stream_index))
         };
         if is_external {
+            self.track_panel.hide();
             if !already {
                 self.select_external_stream(stream_index);
             }
         } else {
             self.state.borrow_mut().selected_external_index = None;
+            // Ugrađena traka: jezik, naslov (i kodna strana titla) u panelu ispod
+            self.track_panel.show(stream_index);
         }
         // Panel se pojavljuje/nestaje → visina liste se menja; zadrži skrol
         self.streams_table.reveal(stream_index);
         self.update_detail_panels();
+    }
+
+    /// Red "Title" panela izabrane eksterne trake: ručni naslov ili naziv jezika
+    /// (prati promenu jezika dok naslov nije ručno menjan)
+    pub fn sync_external_title(&self) {
+        let Ok(st) = self.state.try_borrow() else { return };
+        let Some(stream) = st
+            .selected_external_index
+            .and_then(|i| st.streams.iter().find(|s| s.index == i))
+        else {
+            return;
+        };
+        let (row, reset) = match stream.stream_type.as_str() {
+            "srt_external" => (&self.srt_title_row, &self.srt_title_reset),
+            "audio_external" => (&self.external_audio_title_row, &self.external_audio_title_reset),
+            _ => return,
+        };
+        crate::ui::track_panel::set_text_quietly(row, &stream.output_title());
+        reset.set_visible(stream.user_title.is_some());
     }
 
     pub fn detail_panels(&self) -> DetailPanels {
@@ -569,6 +594,8 @@ impl MkvProcessorApp {
 
     /// Select an external stream for editing — populate SRT/Audio section with its settings
     pub fn select_external_stream(&self, stream_index: usize) {
+        // Panel ugrađene trake se ne prikazuje uz panel eksterne (npr. posle Add)
+        self.track_panel.hide();
         let mut state = self.state.borrow_mut();
 
         // Find the stream
@@ -608,6 +635,7 @@ impl MkvProcessorApp {
 
                     let lang = self.state.borrow().srt_language.clone();
                     catalog_combo::select_id(&self.language_combo, &lang);
+                    self.sync_external_title();
 
                     println!("🎯 Selected SRT stream {} for editing", stream_index);
                 }
@@ -647,6 +675,7 @@ impl MkvProcessorApp {
 
                     // Set language combo
                     catalog_combo::select_id(&self.external_audio_language_combo, &lang);
+                    self.sync_external_title();
 
                     // Set volume combo
                     let vol_idx = match vol {

@@ -31,6 +31,11 @@ pub struct MkvProcessorApp {
     pub srt_file_label: Label,
     pub encoding_combo: adw::ComboRow,
     pub language_combo: adw::ComboRow,
+    pub srt_title_row: adw::EntryRow,
+    pub srt_title_reset: Button,
+    pub external_audio_title_row: adw::EntryRow,
+    pub external_audio_title_reset: Button,
+    pub track_panel: Rc<crate::ui::track_panel::TrackPanel>,
 
     // External Audio komponente
     pub external_audio_file_label: Label,
@@ -167,6 +172,15 @@ impl MkvProcessorApp {
 
         let (processing_page, ui_components) = create_processing_page();
         ui_components.streams_table.set_state(state.clone());
+        ui_components.track_panel.set_state(state.clone());
+        {
+            // Izmena u panelu trake → tabela (jezik / naslov) se osveži posle idle-a
+            let table = ui_components.streams_table.clone();
+            ui_components.track_panel.set_on_changed(move || {
+                let table = table.clone();
+                gtk4::glib::idle_add_local_once(move || table.refresh());
+            });
+        }
         main_stack.add_named(&processing_page, Some("processing"));
         main_stack.set_visible_child_name("drag_drop");
 
@@ -192,6 +206,11 @@ impl MkvProcessorApp {
             srt_file_label: ui_components.srt_file_label,
             encoding_combo: ui_components.encoding_combo,
             language_combo: ui_components.language_combo,
+            srt_title_row: ui_components.srt_title_row,
+            srt_title_reset: ui_components.srt_title_reset,
+            external_audio_title_row: ui_components.external_audio_title_row,
+            external_audio_title_reset: ui_components.external_audio_title_reset,
+            track_panel: ui_components.track_panel.clone(),
 
             // External Audio komponente
             external_audio_file_label: ui_components.external_audio_file_label,

@@ -86,6 +86,24 @@ fn flag(id: impl std::fmt::Display, on: bool) -> String {
     format!("{}:{}", id, if on { 1 } else { 0 })
 }
 
+/// Izmene iz panela traka za ugrađenu traku: jezik (BCP 47 — mkvmerge ga prima),
+/// naslov (osim videa — on ide uz brisanje naslova) i kodna strana tekstualnog titla.
+fn track_edits(id: u64, stream: &Stream) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(tag) = stream.user_language.as_deref() {
+        args.extend(["--language".into(), format!("{}:{}", id, tag)]);
+    }
+    if stream.stream_type != "video" {
+        if let Some(title) = stream.user_title.as_deref() {
+            args.extend(["--track-name".into(), format!("{}:{}", id, title)]);
+        }
+    }
+    if let (true, Some(cs)) = (stream.is_text_subtitle(), stream.user_charset.as_deref()) {
+        args.extend(["--sub-charset".into(), format!("{}:{}", id, cs)]);
+    }
+    args
+}
+
 pub(crate) fn build_with_identity(
     state: &AppState,
     input_file: &str,
@@ -137,10 +155,13 @@ pub(crate) fn build_with_identity(
             "video" => {
                 let id = track_id(state, stream, identity)?;
                 video_ids.push(id);
-                // Naziv video trake se briše — isto kao FFmpeg (`title=`)
-                if state.options.clear_video_track_name {
+                // Naziv video trake: ručni iz panela, inače se briše (Preferences) — isto kao FFmpeg
+                if let Some(title) = stream.user_title.as_deref() {
+                    flags.extend(["--track-name".into(), format!("{}:{}", id, title)]);
+                } else if state.options.clear_video_track_name {
                     flags.extend(["--track-name".into(), format!("{}:", id)]);
                 }
+                flags.extend(track_edits(id, stream));
                 track_order.push((0, id));
             }
             "audio" => {
@@ -150,6 +171,7 @@ pub(crate) fn build_with_identity(
                     "--default-track-flag".into(), flag(id, audio_default(stream)),
                     "--forced-display-flag".into(), flag(id, stream.user_forced),
                 ]);
+                flags.extend(track_edits(id, stream));
                 track_order.push((0, id));
             }
             "subtitle" => {
@@ -159,6 +181,7 @@ pub(crate) fn build_with_identity(
                     "--default-track-flag".into(), flag(id, stream.user_default),
                     "--forced-display-flag".into(), flag(id, stream.user_forced),
                 ]);
+                flags.extend(track_edits(id, stream));
                 track_order.push((0, id));
             }
             "srt_external" | "audio_external" if external_allowed(stream) => {
@@ -204,7 +227,8 @@ pub(crate) fn build_with_identity(
     for stream in &external_files {
         let file = stream.external_file.as_deref().ok_or("External stream has no file path")?;
         let lang = stream.external_language.as_deref().unwrap_or("und");
-        let name = stream.external_language_title.as_deref().unwrap_or("");
+        // Naslov: ručni iz panela, inače naziv jezika ("Serbian")
+        let name = stream.user_title.as_deref().or(stream.external_language_title.as_deref()).unwrap_or("");
         args.extend(["--language".into(), format!("0:{}", lang), "--track-name".into(), format!("0:{}", name)]);
 
         match stream.stream_type.as_str() {

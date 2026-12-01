@@ -1,37 +1,96 @@
 // ffmpeg.rs — gradnja FFmpeg komande. Pokretanje: processing::job + runner.
 
-use crate::models::AppState;
+use crate::models::{AppState, Stream};
 
-/// (mkvpropedit selektor, BCP 47 tag) za eksterne stream-ove čiji tag ne može
-/// da se izrazi kao ISO 639-2. Brojanje prati redosled mapiranja u build_ffmpeg_args
-/// (display order, selected && mappable) — mkvpropedit broji trake po tipu od 1.
-pub(crate) fn bcp47_track_edits(state: &AppState) -> Vec<(String, String)> {
-    // Remux ne mapira eksterne stream-ove
-    if state.operation == "remux" {
-        return Vec::new();
-    }
-    let mut edits = Vec::new();
-    let (mut audio_no, mut sub_no) = (0, 0);
+/// Izlazne media trake po redosledu mapiranja: (stream, 'v' / 'a' / 's', redni broj
+/// u tipu od 0). Isto pravilo kao grane u build_ffmpeg_args: remux bez eksternih,
+/// embed_srt + eksterni SRT, advanced + eksterni SRT i audio (display order,
+/// selected && mappable).
+pub(crate) fn output_tracks(state: &AppState) -> Vec<(&Stream, char, usize)> {
+    let op = state.operation.as_str();
+    let (mut v, mut a, mut s) = (0, 0, 0);
+    let mut out = Vec::new();
     for stream in state.get_streams_in_display_order() {
         if !stream.selected || !stream.is_mappable() {
             continue;
         }
-        let selector = match stream.stream_type.as_str() {
-            "audio" | "audio_external" => { audio_no += 1; format!("track:a{}", audio_no) }
-            "subtitle" | "srt_external" => { sub_no += 1; format!("track:s{}", sub_no) }
+        let kind = match stream.stream_type.as_str() {
+            "video" => 'v',
+            "audio" => 'a',
+            "subtitle" => 's',
+            "srt_external" if op != "remux" => 's',
+            "audio_external" if op == "advanced" => 'a',
             _ => continue,
         };
-        if !stream.is_external() {
-            continue;
-        }
-        if let Some(tag) = stream.external_language.as_deref() {
-            let roundtrip = crate::catalog::normalize_language(&crate::catalog::legacy_code(tag));
-            if roundtrip.as_deref() != Some(tag) {
-                edits.push((selector, tag.to_string()));
-            }
+        let n = match kind {
+            'v' => &mut v,
+            'a' => &mut a,
+            _ => &mut s,
+        };
+        out.push((stream, kind, *n));
+        *n += 1;
+    }
+    out
+}
+
+/// Jezik koji se UPISUJE (BCP 47): eksterna traka uvek svoj, ugrađena samo kad je menjan
+fn written_language(stream: &Stream) -> Option<&str> {
+    if stream.is_external() {
+        stream.external_language.as_deref()
+    } else {
+        stream.user_language.as_deref()
+    }
+}
+
+/// (mkvpropedit selektor, BCP 47 tag) za trake čiji tag ne može da se izrazi kao
+/// ISO 639-2 (FFmpeg piše samo legacy kod). mkvpropedit broji trake po tipu od 1.
+pub(crate) fn bcp47_track_edits(state: &AppState) -> Vec<(String, String)> {
+    let mut edits = Vec::new();
+    for (stream, kind, n) in output_tracks(state) {
+        let Some(tag) = written_language(stream) else { continue };
+        let roundtrip = crate::catalog::normalize_language(&crate::catalog::legacy_code(tag));
+        if roundtrip.as_deref() != Some(tag) {
+            edits.push((format!("track:{}{}", kind, n + 1), tag.to_string()));
         }
     }
     edits
+}
+
+/// Izmene iz panela traka: jezik i naslov ugrađenih traka, naslov eksternih, a za
+/// tekstualni titl sa ispravljenom kodnom stranom ponovno kodiranje (UTF-8).
+/// Dodaje se POSLE svih grana — `-metadata` za isti ključ važi poslednji, pa ovo
+/// pobeđuje i brisanje naslova videa i naziv jezika eksterne trake; isto `-c:s:N`.
+pub(crate) fn track_edit_args(state: &AppState) -> Vec<String> {
+    let mut args = Vec::new();
+    for (stream, kind, n) in output_tracks(state) {
+        let spec = format!("-metadata:s:{}:{}", kind, n);
+        if !stream.is_external() {
+            if let Some(tag) = stream.user_language.as_deref() {
+                args.extend([spec.clone(), format!("language={}", crate::catalog::legacy_code(tag))]);
+            }
+        }
+        if let Some(title) = stream.user_title.as_deref() {
+            args.extend([spec.clone(), format!("title={}", title)]);
+        }
+        if stream.user_charset.is_some() && stream.is_text_subtitle() {
+            let codec = if matches!(stream.codec.as_str(), "ass" | "ssa") { "ass" } else { "srt" };
+            args.extend([format!("-c:s:{}", n), codec.to_string()]);
+        }
+    }
+    args
+}
+
+/// Ulazne opcije izvornog fajla: kodna strana ugrađenih tekstualnih titlova
+/// (`-sub_charenc:s:K`, K = redni broj titla u izvoru). Ide ISPRED `-i izvor`.
+fn source_input_args(state: &AppState) -> Vec<String> {
+    let mut args = Vec::new();
+    let subtitles = state.streams.iter().filter(|s| s.stream_type == "subtitle");
+    for (k, stream) in subtitles.enumerate() {
+        if let (true, true, Some(cs)) = (stream.selected, stream.is_text_subtitle(), stream.user_charset.as_deref()) {
+            args.extend([format!("-sub_charenc:s:{}", k), cs.to_string()]);
+        }
+    }
+    args
 }
 
 /// 🎯 BUILD FFMPEG ARGS - čista funkcija, bez I/O operacija
@@ -65,6 +124,7 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
             ]);
         }
         let video_input_idx = srt_streams.len(); // Video file is after all SRT inputs
+        args.extend(source_input_args(state));
         args.push("-i".to_string());
         args.push(input_file.to_string());
         
@@ -330,6 +390,7 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
     } else if state.operation == "advanced" {
         // ADVANCED mode - handles multiple external audio AND SRT
         // Input 0: video file
+        args.extend(source_input_args(state));
         args.push("-i".to_string());
         args.push(input_file.to_string());
 
@@ -619,6 +680,7 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
 
     } else {
         // REMUX mode - also use display order
+        args.extend(source_input_args(state));
         args.push("-i".to_string());
         args.push(input_file.to_string());
         
@@ -819,6 +881,9 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
         }
     }
     
+    // Izmene iz panela traka (jezik, naslov, kodna strana titla) — posle svih grana
+    args.extend(track_edit_args(state));
+
     // Attachment-i i chapters — isto za sve režime; izvorni fajl je posle SRT
     // ulaza u embed_srt režimu
     let source_input = if state.operation == "embed_srt" {
@@ -866,4 +931,163 @@ fn attachment_and_chapter_args(state: &AppState, input: usize, explicit_metadata
         args.extend(["-map_chapters".to_string(), source]);
     }
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    fn stream(index: usize, kind: &str, codec: &str, lang: &str, title: &str) -> Stream {
+        let mut s = Stream::new(index, kind.into(), codec.into(), Some(lang.into()), Some(title.into()), false, false);
+        s.selected = true;
+        s
+    }
+
+    /// Izvor: video, audio eng "Main", audio ger, SRT eng u cp1250 (bajtovi kakvi jesu) + eksterni SRT
+    fn state_with_edits(dir: &Path) -> AppState {
+        let mut st = AppState::default();
+        st.options = Default::default();
+        st.options.clear_video_track_name = true;
+        st.streams = vec![
+            stream(0, "video", "h264", "und", "Rip by X"),
+            stream(1, "audio", "aac", "eng", "Main"),
+            stream(2, "audio", "aac", "ger", "No title"),
+            stream(3, "subtitle", "subrip", "eng", "Old title"),
+        ];
+        st.initialize_display_order();
+        st.streams[0].user_title = Some("Feature".into());
+        st.streams[1].user_language = Some("sr-Latn".into());
+        st.streams[1].user_title = Some("Srpski".into());
+        st.streams[3].user_language = Some("sr".into());
+        st.streams[3].user_title = Some("Srpski titl".into());
+        st.streams[3].user_charset = Some("cp1250".into());
+        st.srt_language = "en".into();
+        st.srt_language_title = "English".into();
+        let ext = dir.join("ext.srt").to_string_lossy().to_string();
+        let idx = st.add_srt_stream("ext.srt", &ext);
+        st.streams.iter_mut().find(|s| s.index == idx).unwrap().user_title = Some("Custom SRT".into());
+        st.refresh_operation();
+        st
+    }
+
+    #[test]
+    fn edits_are_written_after_everything_else() {
+        let st = state_with_edits(Path::new("/tmp"));
+        let a = build_ffmpeg_args(&st, "in.mkv", "out.mkv").unwrap().join(" ");
+        assert!(a.contains("-sub_charenc:s:0 cp1250 -i in.mkv"), "{a}");
+        let tail = &a[a.find("-metadata:s:v:0 title=Feature").expect(&a)..];
+        assert!(tail.contains("-metadata:s:a:0 language=srp -metadata:s:a:0 title=Srpski"), "{a}");
+        // Eksterni SRT ide ispred ugrađenog titla: s:0 eksterni, s:1 ugrađeni
+        assert!(tail.contains("-metadata:s:s:0 title=Custom SRT"), "{a}");
+        assert!(tail.contains("-metadata:s:s:1 language=srp -metadata:s:s:1 title=Srpski titl -c:s:1 srt"), "{a}");
+        let edits = bcp47_track_edits(&st);
+        assert!(edits.contains(&("track:a1".to_string(), "sr-Latn".to_string())), "{edits:?}");
+    }
+
+    fn run(cmd: &str, args: &[&str]) {
+        let out = Command::new(cmd).args(args).output().unwrap();
+        assert!(out.status.success(), "{cmd} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn probe(file: &Path) -> serde_json::Value {
+        let out = Command::new("ffprobe")
+            .args(["-v", "error", "-show_streams", "-of", "json"])
+            .arg(file)
+            .output()
+            .unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn subtitle_text(file: &Path, n: usize) -> String {
+        let out = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(file)
+            .args(["-map", &format!("0:s:{n}"), "-f", "srt", "-"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    fn make_source(dir: &Path) -> PathBuf {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        let srt = "1\n00:00:01,000 --> 00:00:03,000\nČaša šećera đak\n\n";
+        // cp1250 bez dodatnog crate-a: samo slova iz teksta
+        let cp: Vec<u8> = srt
+            .chars()
+            .map(|c| match c {
+                'Č' => 0xC8,
+                'š' => 0x9A,
+                'ć' => 0xE6,
+                'đ' => 0xF0,
+                c => c as u8,
+            })
+            .collect();
+        std::fs::write(dir.join("cp1250.srt"), &cp).unwrap();
+        std::fs::write(dir.join("ext.srt"), "1\n00:00:02,000 --> 00:00:04,000\nExternal\n\n").unwrap();
+        let src = dir.join("src.mkv");
+        run("ffmpeg", &[
+            "-v", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=5",
+            "-f", "lavfi", "-i", "sine=duration=5",
+            "-i", dir.join("cp1250.srt").to_str().unwrap(),
+            "-map", "0", "-map", "1", "-map", "1", "-map", "2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-c:s", "copy",
+            "-metadata:s:v:0", "title=Rip by X",
+            "-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=Main",
+            "-metadata:s:a:1", "language=ger",
+            "-metadata:s:s:0", "language=eng", "-metadata:s:s:0", "title=Old title",
+            src.to_str().unwrap(),
+        ]);
+        src
+    }
+
+    fn check_output(out: &Path) {
+        let j = probe(out);
+        let streams = j["streams"].as_array().unwrap();
+        let tag = |i: usize, k: &str| streams[i]["tags"][k].as_str().unwrap_or("").to_string();
+        assert_eq!(tag(0, "title"), "Feature");
+        assert_eq!(tag(1, "title"), "Srpski");
+        assert_eq!(tag(2, "language"), "ger", "nedirnuta traka ostaje");
+        // Eksterni SRT je u listi ispred ugrađenog titla
+        assert_eq!(tag(3, "title"), "Custom SRT");
+        assert_eq!(tag(4, "title"), "Srpski titl");
+        assert_eq!(tag(4, "language"), "srp");
+        assert!(subtitle_text(out, 0).contains("External"));
+        assert!(subtitle_text(out, 1).contains("Čaša šećera đak"), "{}", subtitle_text(out, 1));
+    }
+
+    /// Pravi ffmpeg / mkvmerge na sintetičkom fajlu: cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn edits_end_to_end() {
+        let dir = std::env::temp_dir().join(format!("mkvp-edits-{}", std::process::id()));
+        let src = make_source(&dir);
+        let st = state_with_edits(&dir);
+        let src_s = src.to_string_lossy().to_string();
+
+        // FFmpeg + mkvpropedit (BCP 47)
+        let out = dir.join("ff.mkv");
+        let args = build_ffmpeg_args(&st, &src_s, out.to_str().unwrap()).unwrap();
+        let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        run("ffmpeg", &refs);
+        check_output(&out);
+        for (sel, tag) in bcp47_track_edits(&st) {
+            run("mkvpropedit", &[out.to_str().unwrap(), "--edit", &sel, "--set", &format!("language={tag}")]);
+        }
+        let mk = Command::new("mkvmerge").arg("-J").arg(&out).output().unwrap();
+        let mk: serde_json::Value = serde_json::from_slice(&mk.stdout).unwrap();
+        assert_eq!(mk["tracks"][1]["properties"]["language_ietf"], "sr-Latn");
+
+        // MKVMerge
+        let out = dir.join("mm.mkv");
+        let args = crate::processing::mkvmerge::build_mkvmerge_args(&st, &src_s, out.to_str().unwrap()).unwrap();
+        let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let status = Command::new("mkvmerge").args(&refs).status().unwrap();
+        assert!(status.code().unwrap_or(2) < 2, "mkvmerge {refs:?}");
+        check_output(&out);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

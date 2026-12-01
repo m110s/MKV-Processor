@@ -21,6 +21,13 @@ pub struct UIComponents {
     pub srt_file_label: Label,
     pub encoding_combo: adw::ComboRow,
     pub language_combo: adw::ComboRow,
+    /// Naslov eksternog titla / audija (podrazumevano naziv jezika)
+    pub srt_title_row: adw::EntryRow,
+    pub srt_title_reset: Button,
+    pub external_audio_title_row: adw::EntryRow,
+    pub external_audio_title_reset: Button,
+    /// Panel izabrane UGRAĐENE trake (jezik, naslov, kodna strana titla)
+    pub track_panel: std::rc::Rc<crate::ui::track_panel::TrackPanel>,
 
     // NOVO: External Audio komponente
     pub external_audio_file_label: Label,
@@ -105,8 +112,10 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
 
     // Paneli sa podešavanjima IZABRANOG eksternog stream-a (vidljivi samo kad
     // je titl odnosno audio izabran u listi — vidi update_detail_panels)
-    let (srt_section, srt_file_label, encoding_combo, language_combo, srt_overlap_label) = create_srt_section();
+    let (srt_section, srt_file_label, encoding_combo, language_combo, srt_overlap_label, (srt_title_row, srt_title_reset)) =
+        create_srt_section();
     let (advanced_section, advanced_components) = create_audio_section();
+    let track_panel = crate::ui::track_panel::TrackPanel::new();
 
     // Progress and status
     let progress_bar = ProgressBar::new();
@@ -143,6 +152,7 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     processing_page.append(&streams_frame);
     processing_page.append(&srt_section);
     processing_page.append(&advanced_section);
+    processing_page.append(&track_panel.widget);
     processing_page.append(&progress_bar);
     processing_page.append(&status_label);
     processing_page.append(&bottom_buttons_box);
@@ -158,6 +168,11 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
         srt_file_label,
         encoding_combo,
         language_combo,
+        srt_title_row,
+        srt_title_reset,
+        external_audio_title_row: advanced_components.title_row,
+        external_audio_title_reset: advanced_components.title_reset,
+        track_panel,
 
         // Advanced komponente
         external_audio_file_label: advanced_components.external_audio_file_label,
@@ -263,6 +278,8 @@ struct AudioComponents {
     external_audio_quality_combo: adw::ComboRow,
     external_audio_format_combo: adw::ComboRow,
     external_audio_delay_input: adw::SpinRow,
+    title_row: adw::EntryRow,
+    title_reset: Button,
 }
 
 /// Panel izabranog eksternog audija: jezik, delay; konverzija (retko) je sklopljena
@@ -321,7 +338,9 @@ fn create_audio_section() -> (GtkBox, AudioComponents) {
         c.connect_selected_notify(move |_| update_summary());
     }
 
+    let (title_row, title_reset) = crate::ui::track_panel::title_row("Back to the language name");
     list.append(&language_combo);
+    list.append(&title_row);
     list.append(&delay_row);
     list.append(&conversion);
 
@@ -335,11 +354,15 @@ fn create_audio_section() -> (GtkBox, AudioComponents) {
         external_audio_quality_combo: quality_combo,
         external_audio_format_combo: format_combo,
         external_audio_delay_input: delay_input,
+        title_row,
+        title_reset,
     })
 }
 
 /// Panel izabranog eksternog titla: jezik, encoding, provera preklapanja
-fn create_srt_section() -> (GtkBox, Label, adw::ComboRow, adw::ComboRow, Label) {
+type TitleRow = (adw::EntryRow, Button);
+
+fn create_srt_section() -> (GtkBox, Label, adw::ComboRow, adw::ComboRow, Label, TitleRow) {
     let list = ListBox::new();
     list.set_selection_mode(SelectionMode::None);
     list.add_css_class("boxed-list");
@@ -359,14 +382,16 @@ fn create_srt_section() -> (GtkBox, Label, adw::ComboRow, adw::ComboRow, Label) 
     overlap_label.add_css_class("dim-label");
     overlap_row.add_suffix(&overlap_label);
 
+    let (title_row, title_reset) = crate::ui::track_panel::title_row("Back to the language name");
     list.append(&language_combo);
+    list.append(&title_row);
     list.append(&encoding_combo);
     list.append(&overlap_row);
 
     let (header, file_label) = panel_header("media-view-subtitles-symbolic");
     let section = panel(&header, &list);
 
-    (section, file_label, encoding_combo, language_combo, overlap_label)
+    (section, file_label, encoding_combo, language_combo, overlap_label, (title_row, title_reset))
 }
 
 /// Sets custom factories on a ComboRow so both popup and selected value show full text.

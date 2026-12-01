@@ -314,21 +314,33 @@ impl StreamTable {
         // Sve kolone se šire ravnomerno (simetrično, kao stara tabela);
         // osnovna širina je minimum, Title ima nešto veću
         self.add_select_column();
-        self.add_label_column("Index", 50, |s| s.index.to_string(), |_| None);
-        self.add_label_column("Type", 70, |s| format_stream_type(&s.stream_type).to_string(), |_| None);
-        self.add_label_column("Codec", 80, |s| s.codec.clone(), |s| Some(s.codec.clone()));
+        self.add_label_column("Index", 50, |s| s.index.to_string(), |_| None, |_| false);
+        self.add_label_column("Type", 70, |s| format_stream_type(&s.stream_type).to_string(), |_| None, |_| false);
+        self.add_label_column("Codec", 80, |s| s.codec.clone(), |s| Some(s.codec.clone()), |_| false);
+        // Jezik i naslov koje će traka imati u IZLAZU (izmene iz panela su u accent boji)
         self.add_label_column(
             "Language",
             80,
-            |s| format_language(s.language.as_deref().unwrap_or("und")),
-            |s| s.language.clone(),
+            |s| format_language(&s.output_language()),
+            |s| match &s.user_language {
+                Some(tag) => Some(format!("{} — changed, the file has {}", tag, s.language.as_deref().unwrap_or("und"))),
+                None => s.language.clone(),
+            },
+            |s| s.user_language.is_some(),
         );
         self.add_label_column(
             "Title",
             120,
-            // "No title" je zamena iz parsera (streams.rs) — prikazuje se kao "—"
-            |s| s.title.clone().filter(|t| t != "No title").unwrap_or_default(),
-            |s| s.external_file.clone().or_else(|| s.title.clone()),
+            |s| s.output_title(),
+            |s| {
+                let title = s.output_title();
+                match (&s.external_file, s.user_title.is_some() && !s.is_external()) {
+                    (Some(file), _) => Some(if title.is_empty() { file.clone() } else { format!("{}\n{}", title, file) }),
+                    (None, true) => Some(format!("{} — changed, the file has “{}”", title, s.source_title())),
+                    (None, false) => (!title.is_empty()).then_some(title),
+                }
+            },
+            |s| s.user_title.is_some(),
         );
         self.add_radio_column(
             "Default",
@@ -423,6 +435,7 @@ impl StreamTable {
         width: i32,
         text: fn(&Stream) -> String,
         tooltip: fn(&Stream) -> Option<String>,
+        edited: fn(&Stream) -> bool,
     ) {
         let factory = self.factory(
             move |_, _| {
@@ -442,6 +455,12 @@ impl StreamTable {
                     label.remove_css_class("dim-label");
                 }
                 label.set_tooltip_text(tooltip(s).as_deref());
+                // Ručno menjano u panelu trake
+                if edited(s) {
+                    label.add_css_class("accent");
+                } else {
+                    label.remove_css_class("accent");
+                }
                 // Isključene trake su prigušene
                 label.set_opacity(if s.selected { 1.0 } else { 0.55 });
             },

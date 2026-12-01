@@ -28,6 +28,15 @@ pub struct Stream {
     pub external_quality: Option<String>,     // Audio quality (e.g. "320k", "copy")
     pub external_format: Option<String>,      // Audio format (e.g. "aac", "copy")
     pub external_delay: Option<i32>,          // Audio delay in ms
+
+    // Izmene trake u panelu ispod tabele (None = bez izmene). Za ugrađene trake
+    // jezik i naslov važe umesto onih iz izvora; za eksterne naslov važi umesto
+    // naziva jezika (jezik eksterne trake je `external_language`).
+    pub user_language: Option<String>,        // BCP 47 tag
+    pub user_title: Option<String>,           // Some("") = bez naslova
+    /// Ugrađen tekstualni titl: kodna strana kojom je stvarno pisan (npr. "cp1250")
+    /// — pri obradi se pretvara u UTF-8. None = kopira se kakav jeste.
+    pub user_charset: Option<String>,
 }
 
 impl Stream {
@@ -68,6 +77,9 @@ impl Stream {
             external_quality: None,
             external_format: None,
             external_delay: None,
+            user_language: None,
+            user_title: None,
+            user_charset: None,
         }
     }
 
@@ -114,6 +126,9 @@ impl Stream {
             external_quality: None,
             external_format: None,
             external_delay: None,
+            user_language: None,
+            user_title: None,
+            user_charset: None,
         }
     }
     /// Create external audio stream with per-stream settings
@@ -157,12 +172,52 @@ impl Stream {
             external_quality: Some(quality.to_string()),
             external_format: Some(format.to_string()),
             external_delay: Some(delay),
+            user_language: None,
+            user_title: None,
+            user_charset: None,
         }
     }
 
     /// Returns true if this is an external stream (SRT or audio)
     pub fn is_external(&self) -> bool {
         matches!(self.stream_type.as_str(), "srt_external" | "audio_external")
+    }
+
+    /// Ugrađena traka čiji se jezik / naslov mogu menjati u panelu
+    pub fn is_editable_track(&self) -> bool {
+        matches!(self.stream_type.as_str(), "video" | "audio" | "subtitle")
+    }
+
+    /// Ugrađen tekstualni titl (SRT / ASS) — samo njemu može da se ispravi kodna strana
+    pub fn is_text_subtitle(&self) -> bool {
+        self.stream_type == "subtitle" && matches!(self.codec.as_str(), "subrip" | "srt" | "ass" | "ssa")
+    }
+
+    /// Jezik iz izvora kao BCP 47 tag iz kataloga ("eng" → "en"); "und" kad ga nema
+    pub fn source_language_tag(&self) -> String {
+        let code = self.language.as_deref().filter(|l| !l.is_empty() && *l != "Unknown").unwrap_or("und");
+        crate::catalog::normalize_language(code).unwrap_or_else(|| code.to_string())
+    }
+
+    /// Jezik koji će traka imati u izlazu (za prikaz)
+    pub fn output_language(&self) -> String {
+        if self.is_external() {
+            return self.external_language.clone().or_else(|| self.language.clone()).unwrap_or_else(|| "und".into());
+        }
+        self.user_language.clone().or_else(|| self.language.clone()).unwrap_or_else(|| "und".into())
+    }
+
+    /// Naslov iz izvora ("No title" je zamena iz parsera); za eksternu traku naziv jezika
+    pub fn source_title(&self) -> String {
+        if self.is_external() {
+            return self.external_language_title.clone().unwrap_or_default();
+        }
+        self.title.clone().filter(|t| t != "No title").unwrap_or_default()
+    }
+
+    /// Naslov koji će traka imati u izlazu (bez brisanja naslova videa iz Preferences)
+    pub fn output_title(&self) -> String {
+        self.user_title.clone().unwrap_or_else(|| self.source_title())
     }
 }
 

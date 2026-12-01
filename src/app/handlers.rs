@@ -47,6 +47,10 @@ pub fn setup_external_audio_combo_handlers(app_instance: Rc<RefCell<MkvProcessor
                 println!("🌍 Selected external audio language: {} ({})", language_title, language_code);
             }
         }
+        // Naslov prati jezik dok nije ručno menjan
+        if let Ok(app_ref) = app_clone_lang.try_borrow() {
+            app_ref.sync_external_title();
+        }
 
         // Update stream in list
         if let Ok(mut app_ref) = app_clone_lang.try_borrow_mut() {
@@ -161,6 +165,56 @@ pub fn setup_extract_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
     });
 }
 
+/// Naslov eksternog titla / audija: jednak nazivu jezika = bez izmene (prati jezik),
+/// inače ručni (`Stream.user_title`); ↶ vraća naziv jezika
+pub fn setup_external_title_handlers(app_instance: Rc<RefCell<MkvProcessorApp>>) {
+    let rows = {
+        let app = app_instance.borrow();
+        [
+            (app.srt_title_row.clone(), app.srt_title_reset.clone(), "srt_external"),
+            (app.external_audio_title_row.clone(), app.external_audio_title_reset.clone(), "audio_external"),
+        ]
+    };
+    for (row, reset, kind) in rows {
+        let app_c = app_instance.clone();
+        let rst = reset.clone();
+        row.connect_changed(move |row| {
+            if crate::ui::track_panel::is_quiet() {
+                return;
+            }
+            let text = row.text().to_string();
+            let Ok(app_ref) = app_c.try_borrow() else { return };
+            let changed = {
+                let Ok(mut st) = app_ref.state.try_borrow_mut() else { return };
+                let Some(idx) = st.selected_external_index else { return };
+                let Some(s) = st.streams.iter_mut().find(|s| s.index == idx && s.stream_type == kind) else { return };
+                let new = (text != s.source_title()).then_some(text);
+                rst.set_visible(new.is_some());
+                let changed = s.user_title != new;
+                s.user_title = new;
+                changed
+            };
+            if changed {
+                let table = app_ref.streams_table.clone();
+                gtk4::glib::idle_add_local_once(move || table.refresh());
+            }
+        });
+        let app_c = app_instance.clone();
+        let row_c = row.clone();
+        reset.connect_clicked(move |_| {
+            let title = app_c.try_borrow().ok().and_then(|a| {
+                let st = a.state.try_borrow().ok()?;
+                let idx = st.selected_external_index?;
+                st.streams.iter().find(|s| s.index == idx).map(|s| s.source_title())
+            });
+            if let Some(title) = title {
+                // Kroz handler: upiše None i sakrije ↶
+                row_c.set_text(&title);
+            }
+        });
+    }
+}
+
 // Encoding combo handler — updates selected external SRT stream
 pub fn setup_encoding_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, encoding_combo: adw::ComboRow) {
     let app_clone = app_instance.clone();
@@ -218,6 +272,10 @@ pub fn setup_language_combo_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
                 }
                 println!("🌍 Selected subtitle language: {} ({})", language_title, language_code);
             }
+        }
+        // Naslov prati jezik dok nije ručno menjan
+        if let Ok(app_ref) = app_clone.try_borrow() {
+            app_ref.sync_external_title();
         }
 
         let app_clone_for_update = app_clone.clone();
