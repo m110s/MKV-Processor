@@ -5,7 +5,6 @@ pub struct AppState {
     pub input_file: Option<String>,
     pub input_format: String,
     pub streams: Vec<Stream>,
-    pub info_tab_needs_refresh: bool,
     pub streams_display_order: Vec<usize>, // User-defined display order for DnD
     pub video_duration: Option<f64>, // Video duration in seconds for progress calculation
     pub operation: String,  // "remux" | "embed_srt" | "advanced" — vidi derived_operation()
@@ -88,7 +87,6 @@ impl Default for AppState {
             input_file: None,
             input_format: "mkv".to_string(),
             streams: Vec::new(),
-            info_tab_needs_refresh: false,
             streams_display_order: Vec::new(),
             video_duration: None,
             operation: "remux".to_string(),
