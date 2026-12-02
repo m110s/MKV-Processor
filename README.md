@@ -9,6 +9,8 @@
 MKV Processor remuxes video files without re-encoding: pick the tracks to keep, add external subtitles
 and audio, set languages, titles and the default and forced flags — with FFmpeg or MKVToolNix.
 
+![An external subtitle added to a movie: the track table, its language, title, detected encoding and overlap check](data/screenshots/main.png)
+
 ## Features
 
 - **Track table** — every video, audio and subtitle track with its codec, language and title;
@@ -22,6 +24,23 @@ and audio, set languages, titles and the default and forced flags — with FFmpe
   warns about missing subtitles, subtitle names that don't match the video and missing episodes.
 - **Automatic selection** — tracks are kept by your preferred audio and subtitle languages.
 - **Files sidebar** with bookmarks and recent files.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="data/screenshots/info.png" alt="Info tab and an audio track"><br><sub><b>Info</b> — every track of the file; the selected track's language and title below the table.</sub></td>
+    <td width="50%"><img src="data/screenshots/queue.png" alt="Queue"><br><sub><b>Queue</b> — files with their settings, processed in one go.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/quality-check.png" alt="Queue quality check"><br><sub><b>Queue Quality Check</b> — missing subtitles and mismatched names before the queue starts.</sub></td>
+    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — flags for added tracks and automatic selection by language.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/main-dark.png" alt="Main window in the dark style"><br><sub><b>Dark style</b> — the track table.</sub></td>
+    <td width="50%"><img src="data/screenshots/queue-dark.png" alt="Queue in the dark style"><br><sub><b>Dark style</b> — the queue.</sub></td>
+  </tr>
+</table>
 
 ## Install (Flatpak)
 
@@ -57,6 +76,12 @@ Install: `./install.sh` — for the current user into `~/.local`, or system-wide
 A personal project, **vibe-coded with [Claude](https://claude.ai)**.
 
 Developed and tested on Arch Linux. It works for the author's everyday use; expect rough edges elsewhere.
+
+## Credits
+
+The videos in the screenshots are Blender Foundation open movies, licensed under CC BY 3.0:
+*Tears of Steel* (mango.blender.org), *Sintel* (durian.blender.org) and *Big Buck Bunny* (peach.blender.org),
+with their community subtitles.
 
 ## License
 

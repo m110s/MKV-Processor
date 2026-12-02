@@ -19,6 +19,20 @@
       <li>Queue with a quality check: missing subtitles, mismatched names, missing episodes</li>
     </ul>
   </description>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/m110s/MKV-Processor/master/data/screenshots/main.png</image>
+      <caption>Tracks of a movie with an added external subtitle</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/MKV-Processor/master/data/screenshots/queue.png</image>
+      <caption>The queue</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/MKV-Processor/master/data/screenshots/quality-check.png</image>
+      <caption>Queue quality check</caption>
+    </screenshot>
+  </screenshots>
   <launchable type="desktop-id">io.github.m110s.MkvProcessor.desktop</launchable>
   <url type="homepage">https://github.com/m110s/MKV-Processor</url>
   <url type="bugtracker">https://github.com/m110s/MKV-Processor/issues</url>
