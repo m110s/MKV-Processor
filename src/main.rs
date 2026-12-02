@@ -18,7 +18,7 @@ fn main() -> libadwaita::glib::ExitCode {
     adw::init().expect("Adwaita initialization failed");
 
     let app = adw::Application::builder()
-        .application_id("com.example.MkvProcessor")
+        .application_id("io.github.m110s.MkvProcessor")
         .build();
 
     app.connect_activate(|app| {

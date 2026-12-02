@@ -2,6 +2,9 @@
 name = "mkv-processor"
 version = "1.0.0"
 edition = "2021"
+description = "Remux MKV and MP4 files: pick tracks, add subtitles and audio, fix languages and titles (GTK4 / libadwaita)"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/m110s/MKV-Processor"
 
 [dependencies]
 gtk4 = { version = "0.11", features = ["v4_22"] }

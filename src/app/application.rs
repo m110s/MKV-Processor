@@ -106,7 +106,7 @@ impl MkvProcessorApp {
             .title("MKV Processor")
             .default_width(window_width)
             .default_height(window_height.max(850))
-            .icon_name("com.example.MkvProcessor")
+            .icon_name("io.github.m110s.MkvProcessor")
             .build();
 
         let header_bar = adw::HeaderBar::new();

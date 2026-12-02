@@ -33,7 +33,7 @@ pub fn show_about_dialog(app_instance: App) {
         .license_type(gtk4::License::MitX11)
         .comments("Remux, embed subtitles and add external audio to MKV and MP4 files with FFmpeg or MKVToolNix")
         .developers(vec!["Milos".to_string(), "Claude.ai".to_string()])
-        .application_icon("com.example.MkvProcessor")
+        .application_icon("io.github.m110s.MkvProcessor")
         .build();
 
     about_dialog.present(Some(&window));

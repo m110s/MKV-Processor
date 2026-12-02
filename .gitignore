@@ -1,1 +1,19 @@
 /target
+# Flatpak build (lokalno)
+/builddir
+/build-dir
+/repo
+/.flatpak-builder
+/flatpak/builddir
+/flatpak/repo
+/flatpak/.flatpak-builder
+*.flatpak
+*.log
+# lokalne radne beleške i fajlovi (ne idu na GitHub)
+/CLAUDE.md
+/.claude
+/FLATPAK-README.md
+/fix-icon.sh
+/fix-exact-window-class.sh
+/komade za flatpak build.txt
+/icons/

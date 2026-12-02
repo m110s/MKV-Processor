@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.m110s.MkvProcessor</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>MKV Processor</name>
+  <summary>Remux MKV and MP4 files, add subtitles and audio tracks</summary>
+  <description>
+    <p>
+      MKV Processor remuxes MKV and MP4 files without re-encoding: pick the tracks to keep,
+      add external subtitles and audio, set languages, titles and the default and forced
+      flags, with FFmpeg or MKVToolNix.
+    </p>
+    <ul>
+      <li>Track table with language, title, default and forced flags and the track order</li>
+      <li>External subtitles (SRT, ASS) with character encoding detection and fixing, external audio</li>
+      <li>Two engines: FFmpeg and MKVToolNix (mkvmerge); attachments and chapters are kept</li>
+      <li>Track extraction</li>
+      <li>Queue with a quality check: missing subtitles, mismatched names, missing episodes</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.m110s.MkvProcessor.desktop</launchable>
+  <url type="homepage">https://github.com/m110s/MKV-Processor</url>
+  <url type="bugtracker">https://github.com/m110s/MKV-Processor/issues</url>
+  <provides>
+    <binary>mkv-processor</binary>
+  </provides>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-02">
+      <description>
+        <p>First public release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

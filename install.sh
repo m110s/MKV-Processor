@@ -12,7 +12,7 @@ NC='\033[0m' # No Color
 
 # App info
 APP_NAME="mkv-processor"
-APP_ID="com.example.MkvProcessor"
+APP_ID="io.github.m110s.MkvProcessor"
 BINARY_NAME="mkv-processor"
 
 echo -e "${BLUE}Installing MKV Processor...${NC}"

@@ -12,7 +12,7 @@ NC='\033[0m' # No Color
 
 # App info
 APP_NAME="mkv-processor"
-APP_ID="com.example.MkvProcessor"
+APP_ID="io.github.m110s.MkvProcessor"
 BINARY_NAME="mkv-processor"
 
 echo -e "${BLUE}🚀 Installing MKV Processor...${NC}"
@@ -76,8 +76,8 @@ echo -e "${BLUE}🎨 Installing icons...${NC}"
 
 # Traži ikonicu u project direktorijumu
 ICON_FILE=""
-if [ -f "com.example.MkvProcessor.svg" ]; then
-    ICON_FILE="com.example.MkvProcessor.svg"
+if [ -f "io.github.m110s.MkvProcessor.svg" ]; then
+    ICON_FILE="io.github.m110s.MkvProcessor.svg"
 elif [ -f "mkv-processor.svg" ]; then
     ICON_FILE="mkv-processor.svg"
 elif [ -f "icons/mkv-processor.svg" ]; then
