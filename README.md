@@ -69,7 +69,7 @@ sudo pacman -S --needed rust gtk4 libadwaita ffmpeg mkvtoolnix-cli
 
 Run without installing: `cargo run --release` · tests: `cargo test`
 
-Install: `./install.sh` — for the current user into `~/.local`, or system-wide with `sudo ./install.sh` (remove: `./uninstall.sh`)
+Install system-wide into `/usr/local`: `./install.sh` (asks for sudo itself) · for the current user into `~/.local`: `./install.sh --user` · remove: the same command with `--uninstall`
 
 ## Status
 
