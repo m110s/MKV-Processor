@@ -30,7 +30,7 @@ pub fn show_about_dialog(app_instance: App) {
         .application_name("MKV Processor")
         .version(env!("CARGO_PKG_VERSION"))
         .copyright("© 2024–2026")
-        .license_type(gtk4::License::MitX11)
+        .license_type(gtk4::License::Gpl30)
         .comments("Remux, embed subtitles and add external audio to MKV and MP4 files with FFmpeg or MKVToolNix")
         .developers(vec!["Milos".to_string(), "Claude.ai".to_string()])
         .application_icon("io.github.m110s.MkvProcessor")
