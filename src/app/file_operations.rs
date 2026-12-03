@@ -495,16 +495,17 @@ impl MkvProcessorApp {
         println!("🎯 Updating UI with detection result: {} ({})",
                  detection_result.encoding, detection_result.method);
 
-        // Show toast message
+        // Show toast message (pun naziv: "Windows-1250 (Central European)")
+        let label = crate::catalog::encoding_label(&detection_result.encoding);
         let message = match detection_result.confidence {
-            c if c > 0.8 => format!("Auto-detected encoding: {}", detection_result.encoding),
-            c if c > 0.5 => format!("Detected encoding: {} (medium confidence)", detection_result.encoding),
-            _ => format!("Using fallback encoding: {}", detection_result.encoding),
+            c if c > 0.8 => format!("Subtitle encoding: {}", label),
+            c if c > 0.5 => format!("Subtitle encoding: {} (probably)", label),
+            _ => format!("Subtitle encoding not recognized — using {}", label),
         };
 
         let toast = adw::Toast::builder()
             .title(&message)
-            .timeout(1)
+            .timeout(3)
             .build();
 
         self.toast_overlay.add_toast(toast);
@@ -523,7 +524,7 @@ impl MkvProcessorApp {
         // Set detailed tooltip
         let tooltip_text = format!(
             "Encoding: {}\nDetection method: {}\nConfidence: {:.0}%\nAlgorithms used: {}\nClick to change manually",
-            detection_result.encoding,
+            label,
             detection_result.method,
             detection_result.confidence * 100.0,
             detection_result.algorithms_used.join(", ")

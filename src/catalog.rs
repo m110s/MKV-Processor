@@ -178,6 +178,9 @@ pub static ENCODINGS: &[Encoding] = &[
     Encoding { id: "utf-16", label: "UTF-16 (with BOM)", aliases: &["utf16"] },
     Encoding { id: "utf-16le", label: "UTF-16 LE", aliases: &["utf16le"] },
     Encoding { id: "utf-16be", label: "UTF-16 BE", aliases: &["utf16be"] },
+    // FFmpeg ne otvara UTF-32 SRT (ni sa -sub_charenc); mkvmerge radi
+    Encoding { id: "utf-32le", label: "UTF-32 LE (MKVMerge only)", aliases: &["utf32le"] },
+    Encoding { id: "utf-32be", label: "UTF-32 BE (MKVMerge only)", aliases: &["utf32be"] },
     Encoding { id: "cp1250", label: "Windows-1250 (Central European)", aliases: &["windows-1250", "win1250", "x-cp1250"] },
     Encoding { id: "cp1251", label: "Windows-1251 (Cyrillic)", aliases: &["windows-1251", "win1251", "x-cp1251"] },
     Encoding { id: "cp1252", label: "Windows-1252 (Western)", aliases: &["windows-1252", "win1252"] },
