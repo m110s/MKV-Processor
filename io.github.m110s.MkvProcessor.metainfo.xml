@@ -45,6 +45,15 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.2" date="2026-12-03">
+      <description>
+        <ul>
+          <li>Subtitle encoding detection rewritten: the whole file is checked (not only the first 2 KB), Serbian Latin and Cyrillic in Windows-1250, ISO-8859-2, Windows-1251 and ISO-8859-5 are told apart reliably, including all-caps text</li>
+          <li>Western (Windows-1252) subtitles keep their curly quotes, Turkish (Windows-1254) is recognized, UTF-16 without a byte order mark and UTF-32 are detected</li>
+          <li>The detected encoding is shown with its full name</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-03">
       <description>
         <ul>

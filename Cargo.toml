@@ -1,6 +1,6 @@
 [package]
 name = "mkv-processor"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 description = "Remux MKV and MP4 files: pick tracks, add subtitles and audio, fix languages and titles (GTK4 / libadwaita)"
 license = "GPL-3.0-or-later"
