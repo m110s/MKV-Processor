@@ -1,9 +1,11 @@
 // Queue Quality Check
 //
-// Two opt-in checks run before queue processing starts:
-//   1. Name match — does the video stem equal the attached subtitle stem?
-//      (99% of the time subtitle is prepared with same filename, just different extension)
-//   2. Series continuity — group entries by detected show, check episode coverage
+// Opt-in checks run before queue processing starts:
+//   1. Subtitle presence — does every entry have an added (external) subtitle?
+//   2. Name match — does each added subtitle carry its video's file name?
+//      ("Movie.srt" and "Movie.sr.srt" / "Movie.sr-Latn.forced.srt" match "Movie.mkv")
+//      Only entries that have a subtitle are compared; the report says how many.
+//   3. Series continuity — group entries by detected show, check episode coverage
 //      (gaps, missing E01, last episode in sequence). Episode patterns mirror the
 //      gsubtitler rename panel: S##E##, NxN, numeric SE (101→S01E01), Part N, leading-num.
 
@@ -45,6 +47,12 @@ pub struct SeriesGroupReport {
 
 #[derive(Debug, Clone, Default)]
 pub struct QcReport {
+    /// Queue entries that were checked (entries with a video).
+    pub entries_total: usize,
+    /// Entries with no added subtitle (counted whatever checks are enabled).
+    pub entries_without_subtitle: usize,
+    /// Added subtitle files compared against their video name.
+    pub subtitles_compared: usize,
     pub name_mismatches: Vec<NameMismatch>,
     pub series_groups: Vec<SeriesGroupReport>,
     /// Queue entries that produced no detectable episode pattern (skipped from continuity check).
@@ -73,15 +81,18 @@ struct EpisodeMatch {
 
 fn parse_episode(stem: &str) -> Option<EpisodeMatch> {
     // Pattern 1: S01E01 / s01e01 / 01x01
-    let re_se = Regex::new(r"(?i)(?:[sS](\d{1,2})[eE](\d{1,2})|(\d{1,2})[xX](\d{1,2}))").unwrap();
+    // NxN only between non-digits — "1920x1080" is a resolution, not S20E10.
+    let re_se = Regex::new(r"(?i)(?:s(\d{1,2})e(\d{1,3})|(?:^|[^0-9])(\d{1,2})x(\d{1,3})(?:[^0-9]|$))").unwrap();
     if let Some(caps) = re_se.captures(stem) {
         let (s, e) = if caps.get(1).is_some() {
             (caps[1].parse().unwrap_or(0u32), caps[2].parse().unwrap_or(0u32))
         } else {
             (caps[3].parse().unwrap_or(0u32), caps[4].parse().unwrap_or(0u32))
         };
-        let m = caps.get(0).unwrap();
-        let show = normalize_show(&stem[..m.start()]);
+        // Show name = everything before the season number (group 1 or 3).
+        let num_start = caps.get(1).or_else(|| caps.get(3)).unwrap().start();
+        let show_end = if caps.get(1).is_some() { num_start - 1 } else { num_start };
+        let show = normalize_show(&stem[..show_end]);
         return Some(EpisodeMatch { season: Some(s), episode: e, show_key: show });
     }
 
@@ -112,7 +123,7 @@ fn parse_episode(stem: &str) -> Option<EpisodeMatch> {
     }
 
     // Pattern 4: "Part 1", "part_2", "part-3"
-    let re_part = Regex::new(r"(?i)part[-_.\s]?(\d+)").unwrap();
+    let re_part = Regex::new(r"(?i)\bpart[-_.\s]?(\d+)").unwrap();
     if let Some(caps) = re_part.captures(stem) {
         let n: u32 = caps[1].parse().unwrap_or(0);
         if (1..=999).contains(&n) {
@@ -151,6 +162,7 @@ fn is_tech_tag(w: &str) -> bool {
 
 // ── Per-entry check helpers ────────────────────────────────────────────────
 
+/// Added subtitle files that go into the output (external, checked in the list).
 fn extract_subtitle_paths(entry: &QueueEntry) -> Vec<String> {
     entry.state_snapshot.streams.iter()
         .filter(|s| s.stream_type == "srt_external" && s.selected)
@@ -163,6 +175,38 @@ fn stem_of(path: &str) -> String {
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default()
+}
+
+/// One dot-separated suffix players accept after the video name:
+/// a language tag (`sr`, `srp`, `sr-Latn`, `pt-BR`) or a flag (`forced`, `sdh`, …).
+fn is_subtitle_tag(seg: &str) -> bool {
+    let lower = seg.to_ascii_lowercase();
+    if matches!(lower.as_str(), "forced" | "sdh" | "cc" | "hi" | "default" | "full" | "signs") {
+        return true;
+    }
+    let mut parts = lower.split('-');
+    let primary = parts.next().unwrap_or("");
+    if !(2..=3).contains(&primary.len()) || !primary.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    parts.all(|p| (2..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// Subtitle stem belongs to the video: same name (ignoring case), optionally
+/// followed by up to two tags — `Movie.sr`, `Movie.sr-Latn.forced`.
+fn subtitle_matches_video(sub_stem: &str, video_stem: &str) -> bool {
+    let sub = sub_stem.to_lowercase();
+    let video = video_stem.to_lowercase();
+    if sub == video {
+        return true;
+    }
+    match sub.strip_prefix(&video).and_then(|rest| rest.strip_prefix('.')) {
+        Some(rest) => {
+            let segs: Vec<&str> = rest.split('.').collect();
+            segs.len() <= 2 && segs.iter().all(|s| is_subtitle_tag(s))
+        }
+        None => false,
+    }
 }
 
 // ── Public entry point ────────────────────────────────────────────────────
@@ -186,12 +230,24 @@ pub fn run_checks(entries: &[QueueEntry], settings: &QcSettings) -> QcReport {
             Some(EntryInfo { video_stem, subtitle_stems })
         })
         .collect();
+    report.entries_total = infos.len();
+    report.entries_without_subtitle = infos.iter().filter(|i| i.subtitle_stems.is_empty()).count();
 
-    // ── Check 1: name match ───────────────────────────────────────────────
+    // ── Check 1: subtitle presence ───────────────────────────────────────
+    if settings.check_subtitle_present {
+        for info in &infos {
+            if info.subtitle_stems.is_empty() {
+                report.missing_subtitles.push(info.video_stem.clone());
+            }
+        }
+    }
+
+    // ── Check 2: name match (only entries that have a subtitle) ─────────
     if settings.check_name_match {
         for info in &infos {
             for sub_stem in &info.subtitle_stems {
-                if sub_stem != &info.video_stem {
+                report.subtitles_compared += 1;
+                if !subtitle_matches_video(sub_stem, &info.video_stem) {
                     report.name_mismatches.push(NameMismatch {
                         video_stem: info.video_stem.clone(),
                         subtitle_stem: sub_stem.clone(),
@@ -201,16 +257,7 @@ pub fn run_checks(entries: &[QueueEntry], settings: &QcSettings) -> QcReport {
         }
     }
 
-    // ── Check 3: subtitle presence ───────────────────────────────────────
-    if settings.check_subtitle_present {
-        for info in &infos {
-            if info.subtitle_stems.is_empty() {
-                report.missing_subtitles.push(info.video_stem.clone());
-            }
-        }
-    }
-
-    // ── Check 2: series continuity ────────────────────────────────────────
+    // ── Check 3: series continuity ────────────────────────────────────────
     if settings.check_series_continuity {
         // group_key → (display_show_name, season, Vec<episode>)
         let mut groups: BTreeMap<String, (String, Option<u32>, Vec<u32>)> = BTreeMap::new();
@@ -239,26 +286,14 @@ pub fn run_checks(entries: &[QueueEntry], settings: &QcSettings) -> QcReport {
             }
             episodes.sort_unstable();
             episodes.dedup();
-            let last = *episodes.last().unwrap();
-            let starts_from_one = episodes.first() == Some(&1);
-            let mut missing: Vec<u32> = Vec::new();
             let first = *episodes.first().unwrap();
-            for n in first..=last {
-                if !episodes.contains(&n) {
-                    missing.push(n);
-                }
-            }
-            // Also report missing E01 if sequence starts from 2+
-            if !starts_from_one {
-                for n in 1..first {
-                    missing.insert((n - 1) as usize, n);
-                }
-            }
+            let last = *episodes.last().unwrap();
+            let starts_from_one = first <= 1;
+            // Every episode from E01 (or E00 if present) to the last one that isn't in the queue.
+            let missing: Vec<u32> = (1..=last).filter(|n| !episodes.contains(n)).collect();
 
-            // Pretty show name: replace underscores/dots with spaces, title-case-ish
-            let display = pretty_show(&show_name);
             report.series_groups.push(SeriesGroupReport {
-                show_name: display,
+                show_name: pretty_show(&show_name),
                 season,
                 episodes_present: episodes,
                 missing_episodes: missing,
@@ -294,42 +329,77 @@ pub fn load_settings() -> QcSettings {
 }
 
 
-// ── Summary text (Pango markup for AlertDialog body) ─────────────────────
+// ── Summary text (Pango markup for the dialog body) ───────────────────────
 //
 // Icon legend:
 //   ✓ green  — check passed
-//   ✗ red    — definite error (name mismatch)
+//   ✗ red    — definite problem (missing subtitle, name mismatch)
 //   ⚠ orange — potential issue (missing episodes, doesn't start from E01)
 
 const OK_ICON: &str = "<span foreground=\"#26a269\" weight=\"bold\">✓</span>";
 const ERR_ICON: &str = "<span foreground=\"#c01c28\" weight=\"bold\">✗</span>";
 const WARN_ICON: &str = "<span foreground=\"#e66100\" weight=\"bold\">⚠</span>";
+/// Nothing to check — neither good nor bad.
+const NONE_ICON: &str = "<span weight=\"bold\" alpha=\"55%\">–</span>";
+
+const LIST_LIMIT: usize = 8;
 
 fn h2(text: &str) -> String {
     format!("<span size=\"large\" weight=\"bold\">{}</span>", text)
 }
 
+fn dim(text: &str) -> String {
+    format!("<span alpha=\"60%\">{}</span>", text)
+}
+
+/// "1 entry" / "3 entries"
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", n, if n == 1 { one } else { many })
+}
+
+fn push_list(out: &mut String, items: impl ExactSizeIterator<Item = String>) {
+    let total = items.len();
+    for item in items.take(LIST_LIMIT) {
+        out.push_str(&item);
+    }
+    if total > LIST_LIMIT {
+        out.push_str(&format!("  … and {} more\n", total - LIST_LIMIT));
+    }
+}
+
 pub fn format_summary(report: &QcReport, settings: &QcSettings) -> String {
-    // Body uses default size; subheadings bump up one step via h2().
     let mut out = String::new();
+    let total = report.entries_total;
+
+    if total == 0 {
+        return format!("{} The queue has no entries to check.", NONE_ICON);
+    }
 
     if settings.check_subtitle_present {
         out.push_str(&h2("Subtitle presence check"));
         out.push('\n');
-        if report.missing_subtitles.is_empty() {
-            out.push_str(&format!("{} All entries have a subtitle attached.\n", OK_ICON));
+        let missing = report.missing_subtitles.len();
+        if missing == 0 {
+            let text = if total == 1 {
+                "The entry has a subtitle added.".to_string()
+            } else {
+                format!("All {} entries have a subtitle added.", total)
+            };
+            out.push_str(&format!("{} {}\n", OK_ICON, text));
         } else {
-            out.push_str(&format!(
-                "{} {} entry(ies) without subtitle:\n",
-                ERR_ICON,
-                report.missing_subtitles.len(),
-            ));
-            for stem in report.missing_subtitles.iter().take(8) {
-                out.push_str(&format!("  • <tt>{}</tt>\n", escape_pango(stem)));
-            }
-            if report.missing_subtitles.len() > 8 {
-                out.push_str(&format!("  … and {} more\n", report.missing_subtitles.len() - 8));
-            }
+            let text = if missing == total {
+                if total == 1 {
+                    "No subtitle added to the entry:".to_string()
+                } else {
+                    format!("No subtitle added to any of the {} entries:", total)
+                }
+            } else {
+                format!("{} of {} entries {} no subtitle added:", missing, total,
+                    if missing == 1 { "has" } else { "have" })
+            };
+            out.push_str(&format!("{} {}\n", ERR_ICON, text));
+            push_list(&mut out, report.missing_subtitles.iter()
+                .map(|stem| format!("  • <tt>{}</tt>\n", escape_pango(stem))));
         }
         out.push('\n');
     }
@@ -337,24 +407,51 @@ pub fn format_summary(report: &QcReport, settings: &QcSettings) -> String {
     if settings.check_name_match {
         out.push_str(&h2("Name match check"));
         out.push('\n');
-        if report.name_mismatches.is_empty() {
-            out.push_str(&format!("{} All subtitles match their video filenames.\n", OK_ICON));
+        let compared = report.subtitles_compared;
+        let bad = report.name_mismatches.len();
+        if compared == 0 {
+            out.push_str(&format!("{} No subtitles added — nothing to compare.\n", NONE_ICON));
+        } else if bad == 0 {
+            let text = if compared == 1 {
+                "The added subtitle matches its video file name.".to_string()
+            } else {
+                format!("All {} added subtitles match their video file names.", compared)
+            };
+            out.push_str(&format!("{} {}\n", OK_ICON, text));
         } else {
-            out.push_str(&format!(
-                "{} {} mismatch(es):\n",
-                ERR_ICON,
-                report.name_mismatches.len(),
-            ));
-            for m in report.name_mismatches.iter().take(8) {
-                out.push_str(&format!(
-                    "  • <tt>{}</tt>\n     ↳ <tt>{}</tt>\n",
-                    escape_pango(&m.video_stem),
-                    escape_pango(&m.subtitle_stem),
-                ));
+            let text = if bad == compared {
+                if compared == 1 {
+                    "The added subtitle doesn't match its video file name:".to_string()
+                } else {
+                    format!("None of the {} added subtitles match their video file names:", compared)
+                }
+            } else {
+                format!("{} of {} added subtitles {}:", bad, compared, if bad == 1 {
+                    "doesn't match its video file name"
+                } else {
+                    "don't match their video file names"
+                })
+            };
+            out.push_str(&format!("{} {}\n", ERR_ICON, text));
+            push_list(&mut out, report.name_mismatches.iter().map(|m| format!(
+                "  • <tt>{}</tt>\n     ↳ <tt>{}</tt>\n",
+                escape_pango(&m.video_stem),
+                escape_pango(&m.subtitle_stem),
+            )));
+            let good = compared - bad;
+            if good > 0 {
+                out.push_str(&format!("{} {} match.\n", OK_ICON, count(good, "subtitle", "subtitles")));
             }
-            if report.name_mismatches.len() > 8 {
-                out.push_str(&format!("  … and {} more\n", report.name_mismatches.len() - 8));
-            }
+        }
+        // Entries without a subtitle are not part of this check — say so, so the
+        // result isn't read as covering the whole queue.
+        let without = report.entries_without_subtitle;
+        if compared > 0 && without > 0 {
+            out.push_str(&dim(&format!(
+                "{} without a subtitle not compared.",
+                count(without, "entry", "entries"),
+            )));
+            out.push('\n');
         }
         out.push('\n');
     }
@@ -363,7 +460,7 @@ pub fn format_summary(report: &QcReport, settings: &QcSettings) -> String {
         out.push_str(&h2("Series continuity check"));
         out.push('\n');
         if report.series_groups.is_empty() {
-            out.push_str("No series detected in queue.\n");
+            out.push_str(&format!("{} No series detected in the queue.\n", NONE_ICON));
         } else {
             for g in &report.series_groups {
                 let title = match g.season {
@@ -372,14 +469,10 @@ pub fn format_summary(report: &QcReport, settings: &QcSettings) -> String {
                 };
                 let group_clean = g.starts_from_one && g.missing_episodes.is_empty();
                 let bullet_icon = if group_clean { OK_ICON } else { WARN_ICON };
+                out.push_str(&format!("{} <b>{}</b>\n", bullet_icon, escape_pango(&title)));
                 out.push_str(&format!(
-                    "{} <b>{}</b>\n",
-                    bullet_icon,
-                    escape_pango(&title),
-                ));
-                out.push_str(&format!(
-                    "    Episodes present: {} (last: E{:02})\n",
-                    g.episodes_present.len(),
+                    "    {} (last: E{:02})\n",
+                    count(g.episodes_present.len(), "episode", "episodes"),
                     g.last_episode,
                 ));
                 if !g.starts_from_one {
@@ -401,10 +494,11 @@ pub fn format_summary(report: &QcReport, settings: &QcSettings) -> String {
             }
         }
         if !report.unrecognized_entries.is_empty() {
-            out.push_str(&format!(
-                "\n{} entry(ies) without recognizable episode pattern (excluded from check).\n",
-                report.unrecognized_entries.len(),
-            ));
+            out.push_str(&dim(&format!(
+                "{} without a recognizable episode number (not checked).",
+                count(report.unrecognized_entries.len(), "entry", "entries"),
+            )));
+            out.push('\n');
         }
     }
 
@@ -413,4 +507,117 @@ pub fn format_summary(report: &QcReport, settings: &QcSettings) -> String {
 
 fn escape_pango(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{AppState, QueueStatus, Stream};
+
+    fn entry(video: &str, subs: &[&str]) -> QueueEntry {
+        let mut state = AppState::default();
+        state.input_file = Some(format!("/v/{}", video));
+        for (i, sub) in subs.iter().enumerate() {
+            state.streams.push(Stream::new_srt_external(
+                200 + i, sub, &format!("/v/{}", sub), "sr", "Serbian", "utf-8", true, true,
+            ));
+        }
+        QueueEntry {
+            state_snapshot: state,
+            display_name: video.to_string(),
+            operation_label: String::new(),
+            status: QueueStatus::Pending,
+            error_message: None,
+            processing_time: None,
+            processing_duration_secs: None,
+        }
+    }
+
+    const BOTH: QcSettings = QcSettings {
+        check_name_match: true,
+        check_series_continuity: false,
+        check_subtitle_present: true,
+    };
+
+    #[test]
+    fn name_match_counts_only_added_subtitles() {
+        // Screenshot case: 1 of 3 entries has a (matching) subtitle.
+        let entries = vec![
+            entry("Tears.of.Steel.mkv", &["Tears.of.Steel.srt"]),
+            entry("Sintel.mkv", &[]),
+            entry("Big.Buck.Bunny.mkv", &[]),
+        ];
+        let r = run_checks(&entries, &BOTH);
+        assert_eq!(r.missing_subtitles.len(), 2);
+        assert_eq!(r.subtitles_compared, 1);
+        assert!(r.name_mismatches.is_empty());
+        let text = format_summary(&r, &BOTH);
+        assert!(text.contains("2 of 3 entries have no subtitle added:"), "{text}");
+        assert!(text.contains("The added subtitle matches its video file name."), "{text}");
+        assert!(text.contains("2 entries without a subtitle not compared."), "{text}");
+        assert!(!text.contains("All subtitles match"), "{text}");
+    }
+
+    #[test]
+    fn no_subtitles_at_all() {
+        let entries = vec![entry("A.mkv", &[]), entry("B.mkv", &[])];
+        let r = run_checks(&entries, &BOTH);
+        let text = format_summary(&r, &BOTH);
+        assert!(text.contains("No subtitle added to any of the 2 entries"), "{text}");
+        assert!(text.contains("No subtitles added — nothing to compare."), "{text}");
+        assert!(!text.contains('✓'), "{text}");
+        assert!(r.has_warnings());
+    }
+
+    #[test]
+    fn mismatches_are_counted() {
+        let entries = vec![
+            entry("A.mkv", &["A.srt"]),
+            entry("B.mkv", &["Other.srt"]),
+            entry("C.mkv", &["C.sr-Latn.forced.srt"]),
+        ];
+        let r = run_checks(&entries, &BOTH);
+        assert_eq!(r.subtitles_compared, 3);
+        assert_eq!(r.name_mismatches.len(), 1);
+        let text = format_summary(&r, &BOTH);
+        assert!(text.contains("All 3 entries have a subtitle added."), "{text}");
+        assert!(text.contains("1 of 3 added subtitles doesn't match its video file name:"), "{text}");
+        assert!(text.contains("2 subtitles match."), "{text}");
+    }
+
+    #[test]
+    fn subtitle_name_rules() {
+        assert!(subtitle_matches_video("Movie.2012", "Movie.2012"));
+        assert!(subtitle_matches_video("movie.2012", "Movie.2012"));
+        assert!(subtitle_matches_video("Movie.2012.sr", "Movie.2012"));
+        assert!(subtitle_matches_video("Movie.2012.srp", "Movie.2012"));
+        assert!(subtitle_matches_video("Movie.2012.pt-BR.forced", "Movie.2012"));
+        assert!(!subtitle_matches_video("Movie.2012.1080p", "Movie.2012"));
+        assert!(!subtitle_matches_video("Movie.2013", "Movie.2012"));
+        assert!(!subtitle_matches_video("Movie", "Movie.2012"));
+    }
+
+    #[test]
+    fn episode_parsing() {
+        let e = parse_episode("Show.Name.S01E05.1080p").unwrap();
+        assert_eq!((e.season, e.episode, e.show_key.as_str()), (Some(1), 5, "show name"));
+        let e = parse_episode("Show 2x07").unwrap();
+        assert_eq!((e.season, e.episode), (Some(2), 7));
+        // Resolution is not an episode number.
+        assert!(parse_episode("Movie.2012.1920x1080").is_none());
+        assert!(parse_episode("Counterpart 2").is_none());
+    }
+
+    #[test]
+    fn series_gaps() {
+        let s = QcSettings { check_series_continuity: true, ..Default::default() };
+        let entries = vec![
+            entry("Show.S01E02.mkv", &[]),
+            entry("Show.S01E05.mkv", &[]),
+        ];
+        let r = run_checks(&entries, &s);
+        assert_eq!(r.series_groups.len(), 1);
+        assert_eq!(r.series_groups[0].missing_episodes, vec![1, 3, 4]);
+        assert!(!r.series_groups[0].starts_from_one);
+    }
 }

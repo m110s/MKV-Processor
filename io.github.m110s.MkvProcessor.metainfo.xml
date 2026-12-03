@@ -45,6 +45,15 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.1" date="2026-12-03">
+      <description>
+        <ul>
+          <li>Queue quality check: the name match result counts only the subtitles that were actually added and says how many entries were not compared; a subtitle with a language suffix (Movie.sr.srt) now matches its video</li>
+          <li>Series check: resolutions such as 1920x1080 are no longer read as episode numbers</li>
+          <li>Info tab redesigned: file card, track counts, source details and per-track audio and subtitle lists</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-02">
       <description>
         <p>First public release.</p>
