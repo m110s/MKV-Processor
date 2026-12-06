@@ -9,6 +9,78 @@ use crate::app::MkvProcessorApp;
 use crate::models::{QueueEntry, QueueStatus};
 use crate::utils::get_filename_from_path;
 
+/// Queue for other parts of the app (Apply to Folder): entries, refresh, processing flag
+struct QueueHandle {
+    container: GtkBox,
+    entries: Rc<RefCell<Vec<QueueEntry>>>,
+    refresh: Rc<dyn Fn()>,
+    processing: Rc<Cell<bool>>,
+}
+
+thread_local! {
+    static QUEUE: RefCell<Option<QueueHandle>> = const { RefCell::new(None) };
+}
+
+/// Input files of the entries waiting in the queue (not done ones)
+pub fn queued_inputs() -> Vec<String> {
+    QUEUE.with(|q| {
+        q.borrow()
+            .as_ref()
+            .map(|h| {
+                h.entries
+                    .borrow()
+                    .iter()
+                    .filter(|e| e.status != QueueStatus::Completed)
+                    .filter_map(|e| e.state_snapshot.input_file.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+
+pub fn is_processing() -> bool {
+    QUEUE.with(|q| q.borrow().as_ref().map(|h| h.processing.get()).unwrap_or(false))
+}
+
+/// Adds the states as new entries and shows the Queue tab. Returns how many were added.
+pub fn add_states(states: Vec<crate::models::AppState>) -> usize {
+    let handle = QUEUE.with(|q| q.borrow().as_ref().map(|h| (h.container.clone(), h.entries.clone(), h.refresh.clone(), h.processing.get())));
+    let Some((container, entries, refresh, processing)) = handle else { return 0 };
+    if processing {
+        return 0;
+    }
+    let n = states.len();
+    entries.borrow_mut().extend(states.iter().map(make_entry));
+    refresh();
+    if let Some(stack) = container.ancestor(adw::ViewStack::static_type()).and_downcast::<adw::ViewStack>() {
+        stack.set_visible_child(&container);
+    }
+    n
+}
+
+/// Queue entry from a state snapshot (label "Embed SRT → FFmpeg")
+fn make_entry(state: &crate::models::AppState) -> QueueEntry {
+    let mut snapshot = state.clone();
+    snapshot.refresh_operation();
+    let operation_name = match snapshot.derived_operation() {
+        "remux" => "Remux",
+        "embed_srt" => "Embed SRT",
+        "advanced" => "Advanced",
+        _ => "Unknown",
+    };
+    let operation_label = format!("{} \u{2192} {}", operation_name, snapshot.get_engine_display_name());
+    QueueEntry {
+        display_name: get_filename_from_path(snapshot.input_file.as_deref().unwrap_or("")),
+        state_snapshot: snapshot,
+        operation_label,
+        status: QueueStatus::Pending,
+        error_message: None,
+        processing_time: None,
+        processing_duration_secs: None,
+    }
+}
+
 pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     let container = GtkBox::new(Orientation::Vertical, 0);
     container.set_margin_start(12);
@@ -251,6 +323,15 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         refresh_fn
     };
 
+    QUEUE.with(|q| {
+        *q.borrow_mut() = Some(QueueHandle {
+            container: container.clone(),
+            entries: queue_entries.clone(),
+            refresh: refresh_queue_list.clone(),
+            processing: queue_processing.clone(),
+        })
+    });
+
     // === Click/select on queue row → restore snapshot to main UI (preview) ===
     {
         let app_instance = app_instance.clone();
@@ -347,27 +428,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
             }
 
             let filename = get_filename_from_path(state.input_file.as_ref().unwrap());
-
-            let operation_name = match state.derived_operation() {
-                "remux" => "Remux",
-                "embed_srt" => "Embed SRT",
-                "advanced" => "Advanced",
-                _ => "Unknown",
-            };
-            let engine_name = state.get_engine_display_name();
-            let operation_label = format!("{} \u{2192} {}", operation_name, engine_name);
-
-            let mut snapshot = state.clone();
-            snapshot.refresh_operation();
-            let entry = QueueEntry {
-                state_snapshot: snapshot,
-                display_name: filename.clone(),
-                operation_label,
-                status: QueueStatus::Pending,
-                error_message: None,
-                processing_time: None,
-                processing_duration_secs: None,
-            };
+            let entry = make_entry(&state);
 
             drop(state);
 

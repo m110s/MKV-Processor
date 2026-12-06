@@ -6,6 +6,7 @@ mod catalog;
 mod catalog_iso639_3;
 mod models;
 mod processing;
+mod apply_folder;
 mod queue_qc;
 mod settings;
 mod sidebar;

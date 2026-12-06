@@ -308,6 +308,24 @@ impl MkvProcessorApp {
 
             // Dodaj u novi main HeaderBar
             main_header_bar.pack_start(&recent_button);
+
+            // „Batch…“ (Apply to Folder) — kratka labela, objašnjenje u tooltip-u; vidljivo samo dok je video učitan (stranica "processing")
+            let apply_button = Button::builder()
+                .label("Batch…")
+                .action_name("app.apply-to-folder")
+                .tooltip_text("Apply to Folder (Ctrl+Shift+A)\nUse this video's setup — tracks, flags, added subtitles — on the other videos in its folder and add them to the queue")
+                .css_classes(["flat"])
+                .visible(false)
+                .build();
+            main_header_bar.pack_start(&apply_button);
+            {
+                let main_stack = app_clone.borrow().main_stack.clone();
+                let sync = move |stack: &Stack| {
+                    apply_button.set_visible(stack.visible_child_name().as_deref() == Some("processing"));
+                };
+                sync(&main_stack);
+                main_stack.connect_visible_child_name_notify(sync);
+            }
             main_header_bar.pack_end(&engine_indicator_label);
             let main_toolbar_view = adw::ToolbarView::new();
             main_toolbar_view.add_top_bar(&main_header_bar);

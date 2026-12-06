@@ -22,6 +22,9 @@ and audio, set languages, titles and the default and forced flags — with FFmpe
 - **Extract** tracks to separate files.
 - **Queue** — add files with their settings and process them in one go; an optional quality check
   warns about missing subtitles, subtitle names that don't match the video and missing episodes.
+- **Batch** — set up one episode, then apply the same setup to the other videos in its folder (and
+  subfolders) and add them to the queue; each video gets its own matching subtitle, found by name
+  or by season and episode.
 - **Automatic selection** — tracks are kept by your preferred audio and subtitle languages.
 - **Files sidebar** with bookmarks and recent files.
 

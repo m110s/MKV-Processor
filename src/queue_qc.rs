@@ -72,14 +72,14 @@ impl QcReport {
 // ── Episode pattern parsing (mirrors gsubtitler rename) ────────────────────
 
 #[derive(Debug, Clone)]
-struct EpisodeMatch {
-    season: Option<u32>,
-    episode: u32,
+pub(crate) struct EpisodeMatch {
+    pub season: Option<u32>,
+    pub episode: u32,
     /// Show stem with the matched portion removed and normalized.
-    show_key: String,
+    pub show_key: String,
 }
 
-fn parse_episode(stem: &str) -> Option<EpisodeMatch> {
+pub(crate) fn parse_episode(stem: &str) -> Option<EpisodeMatch> {
     // Pattern 1: S01E01 / s01e01 / 01x01
     // NxN only between non-digits — "1920x1080" is a resolution, not S20E10.
     let re_se = Regex::new(r"(?i)(?:s(\d{1,2})e(\d{1,3})|(?:^|[^0-9])(\d{1,2})x(\d{1,3})(?:[^0-9]|$))").unwrap();
@@ -194,7 +194,7 @@ fn is_subtitle_tag(seg: &str) -> bool {
 
 /// Subtitle stem belongs to the video: same name (ignoring case), optionally
 /// followed by up to two tags — `Movie.sr`, `Movie.sr-Latn.forced`.
-fn subtitle_matches_video(sub_stem: &str, video_stem: &str) -> bool {
+pub(crate) fn subtitle_matches_video(sub_stem: &str, video_stem: &str) -> bool {
     let sub = sub_stem.to_lowercase();
     let video = video_stem.to_lowercase();
     if sub == video {

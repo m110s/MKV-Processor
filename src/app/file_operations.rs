@@ -721,7 +721,7 @@ impl MkvProcessorApp {
 }
 
 // 🎯 EXISTING: FFmpeg analysis (rename for clarity)
-fn analyze_with_ffmpeg(file_path: &str) -> Result<(Vec<Stream>, Option<f64>), String> {
+pub(crate) fn analyze_with_ffmpeg(file_path: &str) -> Result<(Vec<Stream>, Option<f64>), String> {
     // Use existing ffprobe logic
     match Command::new("ffprobe")
         .args(&["-v", "quiet", "-show_streams", "-show_format", "-show_chapters", file_path])
@@ -792,7 +792,7 @@ pub fn update_engine_indicator_for_app(app: &MkvProcessorApp) {
 }
 
 /// Detect audio codec from file extension
-fn detect_audio_codec(file_path: &str) -> String {
+pub(crate) fn detect_audio_codec(file_path: &str) -> String {
     let extension = std::path::Path::new(file_path)
         .extension()
         .and_then(|ext| ext.to_str())

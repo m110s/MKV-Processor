@@ -17,6 +17,7 @@
       <li>Two engines: FFmpeg and MKVToolNix (mkvmerge); attachments and chapters are kept</li>
       <li>Track extraction</li>
       <li>Queue with a quality check: missing subtitles, mismatched names, missing episodes</li>
+      <li>Batch: apply one video's setup to the other videos in its folder and queue them</li>
     </ul>
   </description>
   <screenshots>
@@ -45,6 +46,14 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-12-06">
+      <description>
+        <ul>
+          <li>Batch (Ctrl+Shift+A): apply the setup of the loaded video — selected tracks, flags, languages and titles, added subtitles and audio — to the other videos in its folder and its subfolders, and add them to the queue</li>
+          <li>Subtitles for each video are found by name or by season and episode; videos with missing or different tracks are flagged and left unchecked</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-12-03">
       <description>
         <ul>

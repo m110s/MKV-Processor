@@ -574,6 +574,7 @@ pub fn show_shortcuts_dialog(app_instance: App) {
         ("Add Video", "<Control>o"),
         ("Add Subtitle", "<Control>t"),
         ("Add Audio Track", "<Control>m"),
+        ("Apply to Folder", "<Shift><Control>a"),
         ("Preferences", "<Control>comma"),
         ("Keyboard Shortcuts", "<Control>question"),
     ]));

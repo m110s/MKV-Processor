@@ -199,6 +199,15 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
     // Ctrl+T (titl) / Ctrl+M (muzika) — ne sudaraju se sa prečicama tekstualnih polja
     app.set_accels_for_action("app.add-subtitle", &["<Control>t"]);
     app.set_accels_for_action("app.add-audio", &["<Control>m"]);
+    app.set_accels_for_action("app.apply-to-folder", &["<Shift><Control>a"]);
+
+    // Apply to Folder (headerbar): setup učitanog videa na ostale videe iz foldera → queue
+    let apply_folder_action = gio::SimpleAction::new("apply-to-folder", None);
+    let app_clone_apply = app_instance.clone();
+    apply_folder_action.connect_activate(move |_, _| {
+        crate::app::apply_folder_dialog::show(app_clone_apply.clone());
+    });
+    app.add_action(&apply_folder_action);
 
     // Add Video action
     let add_video_action = gio::SimpleAction::new("add-video", None);
