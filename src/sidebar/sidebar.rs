@@ -81,7 +81,7 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> (adw::Navig
 
     // ⭐ NOVA IMPLEMENTACIJA: MenuButton umesto običnog Button
     let menu_button = gtk4::MenuButton::new();
-    menu_button.set_icon_name("view-more-symbolic");
+    menu_button.set_icon_name("open-menu-symbolic");
     menu_button.set_tooltip_text(Some("Main Menu"));
 
     // Create GMenu model
