@@ -320,8 +320,16 @@ impl MkvProcessorApp {
             main_header_bar.pack_start(&apply_button);
             {
                 let main_stack = app_clone.borrow().main_stack.clone();
+                // Akcija (meni, Ctrl+Shift+A) radi samo dok je video učitan — isto kao dugme
+                let apply_action = app
+                    .lookup_action("apply-to-folder")
+                    .and_then(|a| a.downcast::<gtk4::gio::SimpleAction>().ok());
                 let sync = move |stack: &Stack| {
-                    apply_button.set_visible(stack.visible_child_name().as_deref() == Some("processing"));
+                    let loaded = stack.visible_child_name().as_deref() == Some("processing");
+                    apply_button.set_visible(loaded);
+                    if let Some(action) = &apply_action {
+                        action.set_enabled(loaded);
+                    }
                 };
                 sync(&main_stack);
                 main_stack.connect_visible_child_name_notify(sync);
@@ -349,12 +357,15 @@ impl MkvProcessorApp {
                 .content(&navigation_split_view)
                 .build();
 
-            // 🆕 Rename toggle button handler
+            // 🆕 Rename Processed Files: akcija `app.rename-processed` (dugme u sidebar-u,
+            // hamburger meni, Ctrl+Shift+R) — otvara panel, drugi put ga zatvara
             {
                 let overlay_c = rename_overlay.clone();
                 let app_clone2 = app_clone.clone();
 
-                rename_toggle_btn.connect_clicked(move |_| {
+                rename_toggle_btn.set_action_name(Some("app.rename-processed"));
+                let rename_action = gtk4::gio::SimpleAction::new("rename-processed", None);
+                rename_action.connect_activate(move |_, _| {
                     if overlay_c.shows_sidebar() {
                         overlay_c.set_show_sidebar(false);
                         return;
@@ -399,6 +410,7 @@ impl MkvProcessorApp {
                     drop(app_ref);
                     overlay_c.set_show_sidebar(true);
                 });
+                app.add_action(&rename_action);
             }
 
             // Set window content

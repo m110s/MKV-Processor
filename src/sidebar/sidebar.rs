@@ -75,7 +75,7 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> (adw::Navig
     // Rename toggle button (left side)
     let rename_button = gtk4::Button::new();
     rename_button.set_icon_name("document-edit-symbolic");
-    rename_button.set_tooltip_text(Some("Rename processed files"));
+    rename_button.set_tooltip_text(Some("Rename Processed Files (Ctrl+Shift+R)"));
     rename_button.add_css_class("flat");
     header_bar.pack_start(&rename_button);
 
@@ -92,6 +92,11 @@ pub fn create_sidebar(app_instance: Rc<RefCell<MkvProcessorApp>>) -> (adw::Navig
     add_section.append(Some("Add Audio"), Some("app.add-audio"));
     add_section.append(Some("Add Subtitle"), Some("app.add-subtitle"));
     menu_model.append_section(None, &add_section);
+
+    let tools_section = gio::Menu::new();
+    tools_section.append(Some("Apply to Folder…"), Some("app.apply-to-folder"));
+    tools_section.append(Some("Rename Processed Files…"), Some("app.rename-processed"));
+    menu_model.append_section(None, &tools_section);
 
     let settings_section = gio::Menu::new();
     settings_section.append(Some("Preferences"), Some("app.settings"));

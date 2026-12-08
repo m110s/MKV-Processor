@@ -200,6 +200,8 @@ pub fn setup_menu_actions(app_instance: Rc<RefCell<MkvProcessorApp>>, app: &adw:
     app.set_accels_for_action("app.add-subtitle", &["<Control>t"]);
     app.set_accels_for_action("app.add-audio", &["<Control>m"]);
     app.set_accels_for_action("app.apply-to-folder", &["<Shift><Control>a"]);
+    // Akcija se registruje u application.rs (posle pravljenja rename panela)
+    app.set_accels_for_action("app.rename-processed", &["<Shift><Control>r"]);
 
     // Apply to Folder (headerbar): setup učitanog videa na ostale videe iz foldera → queue
     let apply_folder_action = gio::SimpleAction::new("apply-to-folder", None);

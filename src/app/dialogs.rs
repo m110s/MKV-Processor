@@ -575,6 +575,7 @@ pub fn show_shortcuts_dialog(app_instance: App) {
         ("Add Subtitle", "<Control>t"),
         ("Add Audio Track", "<Control>m"),
         ("Apply to Folder", "<Shift><Control>a"),
+        ("Rename Processed Files", "<Shift><Control>r"),
         ("Preferences", "<Control>comma"),
         ("Keyboard Shortcuts", "<Control>question"),
     ]));
