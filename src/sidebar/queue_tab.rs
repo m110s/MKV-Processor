@@ -202,6 +202,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
         let clear_button = clear_button.clone();
         let process_queue_button = process_queue_button.clone();
         let summary_box = summary_box.clone();
+        let scrolled = scrolled.clone();
 
         let refresh: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let refresh_clone = refresh.clone();
@@ -316,6 +317,16 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 row.set_child(Some(&row_box));
                 row.set_tooltip_text(Some(&entry.display_name));
                 queue_listbox.append(&row);
+            }
+
+            // Tokom obrade posao koji je u toku mora biti vidljiv — skrol se
+            // pomeri tek toliko da red uđe u prozor (i na sledećem poslu opet)
+            if is_processing {
+                if let Some(pos) = entries.iter().position(|e| e.status == QueueStatus::Processing) {
+                    if let Some(row) = queue_listbox.row_at_index(pos as i32) {
+                        reveal_row_when_allocated(&scrolled, &queue_listbox, &row);
+                    }
+                }
             }
         }) as Rc<dyn Fn()>;
 
@@ -651,6 +662,33 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     }
 
     container
+}
+
+/// Skroluje minimalno da `row` bude ceo vidljiv. Red je upravo dodat (lista se
+/// pravi iznova), pa se čeka da dobije alokaciju; tab koji nije prikazan
+/// alokaciju ne dobija — posle nekoliko pokušaja se odustaje.
+fn reveal_row_when_allocated(scrolled: &ScrolledWindow, listbox: &ListBox, row: &ListBoxRow) {
+    let (scrolled, listbox, row) = (scrolled.clone(), listbox.clone(), row.clone());
+    let attempts = Cell::new(0u32);
+    gtk4::glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
+        attempts.set(attempts.get() + 1);
+        if row.parent().as_ref() != Some(listbox.upcast_ref()) {
+            return gtk4::glib::ControlFlow::Break; // lista je u međuvremenu ponovo napravljena
+        }
+        let bounds = row.compute_bounds(&listbox).filter(|b| b.height() > 0.0);
+        let Some(b) = bounds else {
+            return if attempts.get() < 20 { gtk4::glib::ControlFlow::Continue } else { gtk4::glib::ControlFlow::Break };
+        };
+        let adj = scrolled.vadjustment();
+        let (top, bottom) = (b.y() as f64, (b.y() + b.height()) as f64);
+        let (value, page) = (adj.value(), adj.page_size());
+        if top < value {
+            adj.set_value(top);
+        } else if bottom > value + page {
+            adj.set_value(bottom - page);
+        }
+        gtk4::glib::ControlFlow::Break
+    });
 }
 
 fn format_total_duration(total_secs: f64) -> String {
