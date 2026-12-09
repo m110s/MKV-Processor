@@ -46,6 +46,13 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.2" date="2026-12-09">
+      <description>
+        <ul>
+          <li>While the queue is processing, the list scrolls by itself so the current job stays visible</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.1" date="2026-12-08">
       <description>
         <ul>
