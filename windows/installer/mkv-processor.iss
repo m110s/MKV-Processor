@@ -41,7 +41,9 @@ OutputDir={#OutputDir}
 OutputBaseFilename=MKV-Processor-{#BuildTag}-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
-LZMANumBlockThreads=4
+; ISCC je 32-bitni: ultra64 u njegovom procesu javi "Out of memory" — kompresija u
+; zasebnom (na 64-bitnom Windows-u 64-bitnom) procesu
+LZMAUseSeparateProcess=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

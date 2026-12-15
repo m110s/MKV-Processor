@@ -33,6 +33,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: windows -> target
+          cache-on-failure: true
 
       - name: Build mkv-processor.exe
         working-directory: windows
