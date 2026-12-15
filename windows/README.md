@@ -42,5 +42,7 @@ picks the theme.
       encoding, overlaps (added SRT)
 - [x] External audio (language, title, delay, conversion), Recent ▾ for videos and
       subtitles, Ctrl+T / Ctrl+M
-- [ ] Queue, Rename, Preferences
+- [x] Queue: add, preview, Process / Cancel Queue, Summary, Queue Quality Check
+- [x] Check Before Processing (no video / no audio track checked)
+- [ ] Rename, Preferences
 - [ ] Installer and app icon

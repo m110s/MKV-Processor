@@ -46,12 +46,20 @@ pub struct Confirm {
 }
 
 /// Provera pre obrade — isti raspored kao Linux dijalog (Queue Quality Check /
-/// Check Before Processing): naslov po sredini, upozorenja, dva jednaka dugmeta.
+/// Check Before Processing): naslov po sredini, tekst, dva jednaka dugmeta.
 pub struct Check {
     pub title: SharedString,
-    /// (naslov, objašnjenje) po upozorenju
-    pub warnings: Vec<(SharedString, SharedString)>,
+    pub content: CheckContent,
     pub ok_text: SharedString,
+    /// Ima upozorenja: crveno dugme i izabran Cancel (Enter ne potvrđuje slučajno)
+    pub danger: bool,
+}
+
+pub enum CheckContent {
+    /// (naslov, objašnjenje) po upozorenju
+    Warnings(Vec<(SharedString, SharedString)>),
+    /// Pango markup iz mkv-core (Queue Quality Check)
+    Markup(SharedString),
 }
 
 const CANCEL: usize = 0;
@@ -62,7 +70,7 @@ const WARN_COLOR: u32 = 0xe66100;
 
 enum Body {
     Alert { title: SharedString, description: SharedString },
-    Check { title: SharedString, warnings: Vec<(SharedString, SharedString)> },
+    Check { title: SharedString, content: CheckContent },
 }
 
 pub fn open(
@@ -75,15 +83,15 @@ pub fn open(
     open_with(window, cx, body, spec.ok_text, spec.danger, spec.default, on_ok);
 }
 
-/// Upozorenja pre obrade: Cancel je izabran (Enter ne potvrđuje slučajno)
 pub fn open_check(
     window: &mut Window,
     cx: &mut App,
     spec: Check,
     on_ok: impl Fn(&mut Window, &mut App) + 'static,
 ) {
-    let body = Body::Check { title: spec.title, warnings: spec.warnings };
-    open_with(window, cx, body, spec.ok_text, true, Default::Cancel, on_ok);
+    let default = if spec.danger { Default::Cancel } else { Default::Ok };
+    let body = Body::Check { title: spec.title, content: spec.content };
+    open_with(window, cx, body, spec.ok_text, spec.danger, default, on_ok);
 }
 
 fn open_with(
@@ -176,14 +184,15 @@ fn open_with(
         let (sel_ok, on_ok) = (selected.clone(), on_ok.clone());
         let alert = match &body {
             Body::Alert { title, description } => alert.title(title.clone()).description(description.clone()),
-            Body::Check { title, warnings } => alert.child(
+            Body::Check { title, content } => alert.width(px(560.)).child(
                 div().flex().flex_col()
                     .w_full()
                     .items_center()
                     .gap(s(12.))
                     .pt(s(8.))
                     .child(div().text_size(s(20.)).font_weight(FontWeight::BOLD).text_color(f.text1).child(title.clone()))
-                    .children(warnings.iter().map(|(title, detail)| {
+                    .when_some(markup_of(content), |d, text| d.child(crate::markup::render(text, &f)))
+                    .children(warnings_of(content).iter().map(|(title, detail)| {
                         div().flex().flex_col()
                             .items_center()
                             .gap(s(2.))
@@ -207,4 +216,18 @@ fn open_with(
                 true
             })
     });
+}
+
+fn markup_of(content: &CheckContent) -> Option<&str> {
+    match content {
+        CheckContent::Markup(text) => Some(text.as_ref()),
+        CheckContent::Warnings(_) => None,
+    }
+}
+
+fn warnings_of(content: &CheckContent) -> &[(SharedString, SharedString)] {
+    match content {
+        CheckContent::Warnings(w) => w,
+        CheckContent::Markup(_) => &[],
+    }
 }

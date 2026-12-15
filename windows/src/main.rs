@@ -12,7 +12,9 @@ mod confirm;
 mod files;
 #[allow(dead_code)]
 mod fluent;
+mod markup;
 mod processor;
+mod queue;
 mod recent;
 mod shell;
 #[allow(dead_code)]
@@ -25,6 +27,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use processor::ProcessorView;
+use queue::QueueView;
 use recent::{RecentEvent, RecentKind, RecentList, recent_button};
 use widgets::{card, view_switcher};
 
@@ -38,6 +41,7 @@ struct AppView {
     sidebar_tab: usize,
     processor: Entity<ProcessorView>,
     files: Entity<FilesView>,
+    queue: Entity<QueueView>,
     recent_videos: Entity<RecentList>,
     focus: FocusHandle,
     dark: bool,
@@ -51,6 +55,7 @@ impl AppView {
         let recent_subtitles = cx.new(|cx| RecentList::new(RecentKind::Subtitle, window, cx));
         let processor = cx.new(|cx| ProcessorView::new(recent_subtitles.clone(), window, cx));
         let files = cx.new(|cx| FilesView::new(window, cx));
+        let queue = cx.new(|cx| QueueView::new(processor.clone(), window, cx));
         let subscriptions = vec![
             // Prati Windows light/dark podešavanje dok aplikacija radi
             cx.observe_window_appearance(window, |this: &mut Self, window, cx| {
@@ -86,7 +91,7 @@ impl AppView {
         }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self { sidebar_tab, processor, files, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
+        Self { sidebar_tab, processor, files, queue, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
     }
 
     fn on_recent(&mut self, _: &Entity<RecentList>, event: &RecentEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -150,12 +155,7 @@ impl AppView {
         let content = match self.sidebar_tab {
             0 => self.files.clone().into_any_element(),
             1 => self.render_info(f, cx),
-            _ => div()
-                .size_full()
-                .px(s(12.))
-                .pb(s(12.))
-                .child(placeholder(f, icon::QUEUE, "Queue", "Batch processing comes after the file browser."))
-                .into_any_element(),
+            _ => self.queue.clone().into_any_element(),
         };
         div()
             .w(width)
@@ -356,6 +356,7 @@ fn main() {
         ]);
         files::bind_keys(cx);
         confirm::bind_keys(cx);
+        queue::bind_keys(cx);
         // MKVP_THEME=dark|light za testiranje; inače prati Windows
         let dark = match std::env::var("MKVP_THEME").as_deref() {
             Ok("dark") => true,

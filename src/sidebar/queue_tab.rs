@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::app::MkvProcessorApp;
 use crate::models::{QueueEntry, QueueStatus};
-use crate::utils::get_filename_from_path;
+use crate::queue::make_entry;
 
 /// Queue for other parts of the app (Apply to Folder): entries, refresh, processing flag
 struct QueueHandle {
@@ -58,28 +58,6 @@ pub fn add_states(states: Vec<crate::models::AppState>) -> usize {
     n
 }
 
-/// Queue entry from a state snapshot (label "Embed SRT → FFmpeg")
-fn make_entry(state: &crate::models::AppState) -> QueueEntry {
-    let mut snapshot = state.clone();
-    snapshot.refresh_operation();
-    let operation_name = match snapshot.derived_operation() {
-        "remux" => "Remux",
-        "embed_srt" => "Embed SRT",
-        "advanced" => "Advanced",
-        _ => "Unknown",
-    };
-    let operation_label = format!("{} \u{2192} {}", operation_name, snapshot.get_engine_display_name());
-    QueueEntry {
-        display_name: get_filename_from_path(snapshot.input_file.as_deref().unwrap_or("")),
-        state_snapshot: snapshot,
-        operation_label,
-        status: QueueStatus::Pending,
-        error_message: None,
-        processing_time: None,
-        processing_duration_secs: None,
-    }
-}
-
 pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     let container = GtkBox::new(Orientation::Vertical, 0);
     container.set_margin_start(12);
@@ -123,7 +101,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
     container.append(&card_container);
 
     // === Empty placeholder ===
-    let empty_label = Label::new(Some("Queue is empty\n\nLoad a file, configure settings,\nthen click \"Add to Queue\""));
+    let empty_label = Label::new(Some(crate::queue::EMPTY_TEXT));
     empty_label.add_css_class("dim-label");
     empty_label.set_valign(gtk4::Align::Center);
     empty_label.set_vexpand(true);
@@ -229,8 +207,8 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
             separator_bottom.set_visible(is_empty);
 
             clear_button.set_sensitive(!is_empty && !is_processing);
-            // Process Queue / Cancel Queue button: enabled when has items OR when processing (to allow cancel)
-            process_queue_button.set_sensitive(!is_empty);
+            // Process Queue: ima posla koji nije završen; Cancel Queue: uvek tokom obrade
+            process_queue_button.set_sensitive(is_processing || crate::queue::has_pending(&entries));
 
             for (i, entry) in entries.iter().enumerate() {
                 let row = ListBoxRow::new();
@@ -266,21 +244,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 title_label.add_css_class("heading");
                 text_box.append(&title_label);
 
-                let subtitle = if entry.status == QueueStatus::Failed {
-                    if let Some(err) = &entry.error_message {
-                        format!("{} \u{2014} {}", entry.operation_label, err)
-                    } else {
-                        entry.operation_label.clone()
-                    }
-                } else if entry.status == QueueStatus::Completed {
-                    if let Some(time) = &entry.processing_time {
-                        format!("{} \u{2192} {}", entry.operation_label, time)
-                    } else {
-                        entry.operation_label.clone()
-                    }
-                } else {
-                    entry.operation_label.clone()
-                };
+                let subtitle = crate::queue::subtitle(entry);
                 let subtitle_label = Label::new(Some(&subtitle));
                 subtitle_label.set_halign(gtk4::Align::Start);
                 subtitle_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -430,20 +394,19 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
 
             if state.input_file.is_none() {
                 let toast = adw::Toast::builder()
-                    .title("No file loaded \u{2014} load a file first")
+                    .title(crate::queue::NO_FILE_TEXT)
                     .timeout(3)
                     .build();
                 app_ref.toast_overlay.add_toast(toast);
                 return;
             }
 
-            let filename = get_filename_from_path(state.input_file.as_ref().unwrap());
             let entry = make_entry(&state);
 
             drop(state);
 
             let toast = adw::Toast::builder()
-                .title(&format!("Added to queue: {}", filename))
+                .title(&crate::queue::added_text(&entry))
                 .timeout(2)
                 .build();
             app_ref.toast_overlay.add_toast(toast);
@@ -513,15 +476,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                     app_ref.clear_button_bottom.set_sensitive(false);
                 }
 
-                {
-                    let mut entries = queue_entries.borrow_mut();
-                    for entry in entries.iter_mut() {
-                        if entry.status != QueueStatus::Completed {
-                            entry.status = QueueStatus::Pending;
-                            entry.error_message = None;
-                        }
-                    }
-                }
+                crate::queue::start_run(&mut queue_entries.borrow_mut());
 
                 process_next_in_queue(
                     app_instance.clone(),
@@ -548,15 +503,7 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                     let app_ref = app_instance.borrow();
                     app_ref.cancel_processing.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                {
-                    let mut entries = queue_entries.borrow_mut();
-                    for entry in entries.iter_mut() {
-                        if entry.status == QueueStatus::Processing || entry.status == QueueStatus::Pending {
-                            entry.status = QueueStatus::Failed;
-                            entry.error_message = Some("Cancelled".to_string());
-                        }
-                    }
-                }
+                crate::queue::cancel_run(&mut queue_entries.borrow_mut());
                 btn.set_label("Process Queue");
                 btn.remove_css_class("destructive-action");
                 btn.add_css_class("suggested-action");
@@ -626,21 +573,6 @@ fn reveal_row_when_allocated(scrolled: &ScrolledWindow, listbox: &ListBox, row: 
     });
 }
 
-fn format_total_duration(total_secs: f64) -> String {
-    let total = total_secs as u64;
-    let hours = total / 3600;
-    let minutes = (total % 3600) / 60;
-    let seconds = total % 60;
-
-    if hours > 0 {
-        format!("{}h {}m {}s", hours, minutes, seconds)
-    } else if minutes > 0 {
-        format!("{}m {}s", minutes, seconds)
-    } else {
-        format!("{}s", seconds)
-    }
-}
-
 fn process_next_in_queue(
     app_instance: Rc<RefCell<MkvProcessorApp>>,
     queue_entries: Rc<RefCell<Vec<QueueEntry>>>,
@@ -659,10 +591,9 @@ fn process_next_in_queue(
         return;
     }
 
-    let idx = current_queue_index.get();
-    let total = queue_entries.borrow().len();
-
-    if idx >= total {
+    // Sledeći posao koji čeka — završeni se ne obrađuju ponovo
+    let next = crate::queue::next_pending(&queue_entries.borrow(), current_queue_index.get());
+    let Some(idx) = next else {
         // All done
         queue_processing.set(false);
         process_queue_button.set_label("Process Queue");
@@ -678,39 +609,20 @@ fn process_next_in_queue(
             app_ref.clear_button_bottom.set_sensitive(true);
         }
 
-        // Compute summary
-        let entries = queue_entries.borrow();
-        let completed = entries.iter().filter(|e| e.status == QueueStatus::Completed).count();
-        let failed = entries.iter().filter(|e| e.status == QueueStatus::Failed).count();
-        let total_secs: f64 = entries.iter()
-            .filter_map(|e| e.processing_duration_secs)
-            .sum();
-        let total_jobs = completed + failed;
-        drop(entries);
-
-        // Update summary box
-        if failed == 0 {
-            summary_jobs_label.set_text(&format!("Jobs: {}", total_jobs));
-        } else {
-            summary_jobs_label.set_text(&format!("Jobs: {} ({} succeeded, {} failed)", total_jobs, completed, failed));
-        }
-        summary_time_label.set_text(&format!("Total time: {}", format_total_duration(total_secs)));
+        let summary = crate::queue::Summary::of(&queue_entries.borrow());
+        summary_jobs_label.set_text(&summary.jobs);
+        summary_time_label.set_text(&summary.time);
         summary_box.set_visible(true);
 
-        // Show summary toast
         let app_ref = app_instance.borrow();
-        let msg = if failed == 0 {
-            format!("Queue complete: {} files processed", completed)
-        } else {
-            format!("Queue complete: {} succeeded, {} failed", completed, failed)
-        };
         let toast = adw::Toast::builder()
-            .title(&msg)
+            .title(&summary.toast)
             .timeout(4)
             .build();
         app_ref.toast_overlay.add_toast(toast);
         return;
-    }
+    };
+    current_queue_index.set(idx);
 
     // Mark current as Processing
     {
@@ -744,31 +656,9 @@ fn process_next_in_queue(
     let refresh_cb = refresh_queue_list.clone();
 
     let on_finished: crate::app::processing_control::JobFinishedCallback = Box::new(move |outcome, elapsed| {
-        use crate::processing::runner::JobOutcome;
-
         let idx = index_cb.get();
-        {
-            let mut entries = entries_cb.borrow_mut();
-            if let Some(entry) = entries.get_mut(idx) {
-                let secs = elapsed.as_secs();
-                let display = if secs >= 60 { format!("{}m {}s", secs / 60, secs % 60) } else { format!("{}s", secs) };
-                entry.processing_duration_secs = Some(elapsed.as_secs_f64());
-                match outcome {
-                    JobOutcome::Success { .. } => {
-                        entry.status = QueueStatus::Completed;
-                        entry.error_message = None;
-                        entry.processing_time = Some(display);
-                    }
-                    JobOutcome::Failed { message, .. } => {
-                        entry.status = QueueStatus::Failed;
-                        entry.error_message = Some(message.clone());
-                    }
-                    JobOutcome::Cancelled => {
-                        entry.status = QueueStatus::Failed;
-                        entry.error_message = Some("Cancelled".to_string());
-                    }
-                }
-            }
+        if let Some(entry) = entries_cb.borrow_mut().get_mut(idx) {
+            crate::queue::record_outcome(entry, outcome, elapsed);
         }
         refresh_cb();
 

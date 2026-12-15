@@ -8,7 +8,7 @@ mod utils;
 
 // Logika bez UI-ja je u crates/mkv-core (deli je i Windows/gpui verzija);
 // ovi `use` čuvaju stare putanje `crate::processing::…`, `crate::models::…` itd.
-use mkv_core::{apply_folder, catalog, models, process_check, processing, queue_qc, recent, settings};
+use mkv_core::{apply_folder, catalog, models, process_check, processing, queue, queue_qc, recent, settings};
 
 use app::MkvProcessorApp;
 

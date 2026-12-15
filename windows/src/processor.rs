@@ -59,8 +59,15 @@ struct Job {
     text: String,
 }
 
+/// Za Queue tab: posao „Process file“ je završen (i ručni i iz reda)
+pub enum ProcessorEvent {
+    JobFinished { outcome: JobOutcome, elapsed: Duration },
+}
+
 pub struct ProcessorView {
     state: AppState,
+    /// Queue obrađuje red: Remove file je neaktivan (Linux: clear_button_bottom)
+    queue_locked: bool,
     analyzing: bool,
     /// Titlovi i audio prevučeni zajedno sa videom: dodaju se posle analize
     pending_extras: Vec<PathBuf>,
@@ -118,6 +125,7 @@ impl ProcessorView {
         state.processing_engine = ENGINE.to_string();
         Self {
             state,
+            queue_locked: false,
             analyzing: false,
             pending_extras: Vec::new(),
             title,
@@ -135,6 +143,50 @@ impl ProcessorView {
 
     pub fn state(&self) -> &AppState {
         &self.state
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy()
+    }
+
+    pub fn set_queue_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.queue_locked = locked;
+        cx.notify();
+    }
+
+    /// Prikaži snapshot iz reda (Linux: restore_ui_from_state)
+    pub fn show_state(&mut self, state: AppState, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.state = state;
+        self.selected_stream = None;
+        for file in self.state.streams.iter().filter(|s| s.stream_type == "srt_external").filter_map(|s| s.external_file.clone()) {
+            if !self.srt_checks.contains_key(&file) {
+                if let Ok(check) = srt_check::check_file(&file) {
+                    self.srt_checks.insert(file, check);
+                }
+            }
+        }
+        let title = self.state.mkv_title.clone();
+        self.title.update(cx, |input, cx| input.set_value(title, window, cx));
+        self.status = "Ready for processing".into();
+        cx.notify();
+    }
+
+    /// Obrada jednog posla iz reda — bez provere pre obrade (Queue ima svoju);
+    /// ako ne može da počne, odmah javlja neuspeh
+    pub fn run_queued(&mut self, state: AppState, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_state(state, window, cx);
+        if !self.launch_job(JobKind::Process, window, cx) {
+            cx.emit(ProcessorEvent::JobFinished {
+                outcome: JobOutcome::Failed {
+                    message: "Processing could not start".into(),
+                    details: String::new(),
+                },
+                elapsed: Duration::ZERO,
+            });
+        }
     }
 
     fn loaded(&self) -> bool {
@@ -393,8 +445,11 @@ impl ProcessorView {
                     cx,
                     confirm::Check {
                         title: process_check::DIALOG_TITLE.into(),
-                        warnings: issues.iter().map(|i| (i.title().into(), i.detail().into())).collect(),
+                        content: confirm::CheckContent::Warnings(
+                            issues.iter().map(|i| (i.title().into(), i.detail().into())).collect(),
+                        ),
                         ok_text: process_check::PROCEED_LABEL.into(),
+                        danger: true,
                     },
                     move |window, cx| {
                         let _ = this.update(cx, |this, cx| this.launch_job(kind, window, cx));
@@ -406,9 +461,10 @@ impl ProcessorView {
         self.launch_job(kind, window, cx);
     }
 
-    fn launch_job(&mut self, kind: JobKind, window: &mut Window, cx: &mut Context<Self>) {
+    /// false = posao nije pokrenut (zauzeto ili nema FFmpeg-a)
+    fn launch_job(&mut self, kind: JobKind, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.busy() {
-            return;
+            return false;
         }
         if !mkv_core::processing::tools::is_available("ffmpeg") {
             window.push_notification(
@@ -416,7 +472,7 @@ impl ProcessorView {
                     .title("FFmpeg missing"),
                 cx,
             );
-            return;
+            return false;
         }
 
         let mut st = self.state.clone();
@@ -472,6 +528,7 @@ impl ProcessorView {
             }
         })
         .detach();
+        true
     }
 
     fn on_job_event(&mut self, ev: JobEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -486,7 +543,11 @@ impl ProcessorView {
                 job.text = text;
             }
             JobEvent::Finished(outcome) => {
-                let elapsed = format_duration(job.started.elapsed());
+                let duration = job.started.elapsed();
+                let elapsed = format_duration(duration);
+                if job.kind == JobKind::Process {
+                    cx.emit(ProcessorEvent::JobFinished { outcome: outcome.clone(), elapsed: duration });
+                }
                 self.job = None;
                 match outcome {
                     JobOutcome::Success { output_files, warnings } => {
@@ -522,6 +583,13 @@ impl ProcessorView {
                     }
                 }
             }
+        }
+    }
+
+    /// Cancel Queue: prekid odmah (bez zadrške protiv dvoklika)
+    pub fn cancel_running(&mut self) {
+        if let Some(job) = &self.job {
+            job.cancel.store(true, Ordering::Relaxed);
         }
     }
 
@@ -880,7 +948,7 @@ impl ProcessorView {
             Some(job) => job.text.clone().into(),
             None => self.status.clone(),
         };
-        let can_remove = !self.busy();
+        let can_remove = !self.busy() && !self.queue_locked;
 
         div()
             .flex()
@@ -906,6 +974,8 @@ impl ProcessorView {
             )
     }
 }
+
+impl EventEmitter<ProcessorEvent> for ProcessorView {}
 
 impl Render for ProcessorView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
