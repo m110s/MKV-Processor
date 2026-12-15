@@ -116,6 +116,7 @@ pub struct FilesView {
     anchor: Option<usize>,
     error: Option<String>,
     scroll: UniformListScrollHandle,
+    bookmark_scroll: ScrollHandle,
     focus: FocusHandle,
     clipboard: Option<(Vec<PathBuf>, ClipOp)>,
     bookmarks: Vec<(String, String)>,
@@ -132,6 +133,7 @@ impl FilesView {
             anchor: None,
             error: None,
             scroll: UniformListScrollHandle::new(),
+            bookmark_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             clipboard: None,
             bookmarks: browse::load_bookmarks(),
@@ -828,15 +830,32 @@ impl FilesView {
                 })
         });
 
+        // Linux: lista je stalne visine 240 px (bookmarks.sidebar.set_height_request),
+        // ostalo se skroluje — kartica ne raste sa brojem stavki
         card(f)
             .id("bookmarks")
             .flex_none()
-            .max_h(s(320.))
             .flex()
             .flex_col()
             .overflow_hidden()
             .child(header)
-            .child(div().id("bookmark-rows").flex().flex_col().pb(s(8.)).overflow_y_scroll().children(rows))
+            .child(
+                div()
+                    .relative()
+                    .h(s(240.))
+                    .child(
+                        div()
+                            .id("bookmark-rows")
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .pb(s(8.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.bookmark_scroll)
+                            .children(rows),
+                    )
+                    .vertical_scrollbar(&self.bookmark_scroll),
+            )
     }
 }
 
