@@ -13,6 +13,7 @@ mod files;
 #[allow(dead_code)]
 mod fluent;
 mod processor;
+mod recent;
 mod shell;
 #[allow(dead_code)]
 mod widgets;
@@ -24,9 +25,10 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use processor::ProcessorView;
+use recent::{RecentEvent, RecentKind, RecentList, recent_button};
 use widgets::{card, view_switcher};
 
-actions!(mkv_processor, [OpenVideo]);
+actions!(mkv_processor, [OpenVideo, AddSubtitle, AddAudio]);
 
 const SIDEBAR_TABS: [(char, &str); 3] = [(icon::FOLDER, "Files"), (icon::INFO, "Info"), (icon::QUEUE, "Queue")];
 /// Adwaita HeaderBar
@@ -36,6 +38,7 @@ struct AppView {
     sidebar_tab: usize,
     processor: Entity<ProcessorView>,
     files: Entity<FilesView>,
+    recent_videos: Entity<RecentList>,
     focus: FocusHandle,
     dark: bool,
     mica: bool,
@@ -44,7 +47,9 @@ struct AppView {
 
 impl AppView {
     fn new(dark: bool, mica: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let processor = cx.new(|cx| ProcessorView::new(window, cx));
+        let recent_videos = cx.new(|cx| RecentList::new(RecentKind::Video, window, cx));
+        let recent_subtitles = cx.new(|cx| RecentList::new(RecentKind::Subtitle, window, cx));
+        let processor = cx.new(|cx| ProcessorView::new(recent_subtitles.clone(), window, cx));
         let files = cx.new(|cx| FilesView::new(window, cx));
         let subscriptions = vec![
             // Prati Windows light/dark podešavanje dok aplikacija radi
@@ -64,6 +69,9 @@ impl AppView {
                     this.processor.update(cx, |p, cx| p.open_paths(paths, window, cx));
                 }
             }),
+            // Recent ▾ (video i titlovi): otvori i prikaži fajl u Files tabu
+            cx.subscribe_in(&recent_videos, window, Self::on_recent),
+            cx.subscribe_in(&recent_subtitles, window, Self::on_recent),
         ];
         // MKVP_TAB=0|1|2 bira početni tab (za screenshot-ove i testiranje)
         let sidebar_tab = std::env::var("MKVP_TAB")
@@ -78,7 +86,13 @@ impl AppView {
         }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self { sidebar_tab, processor, files, focus, dark, mica, _subscriptions: subscriptions }
+        Self { sidebar_tab, processor, files, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
+    }
+
+    fn on_recent(&mut self, _: &Entity<RecentList>, event: &RecentEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let RecentEvent::Open(path) = event;
+        self.processor.update(cx, |p, cx| p.open_paths(std::slice::from_ref(path), window, cx));
+        self.files.update(cx, |f, cx| f.reveal(path, cx));
     }
 
     /// Kao Linux: NavigationSplitView, 30 % širine, najmanje 365, najviše 600 px
@@ -124,6 +138,8 @@ impl AppView {
                             .justify_center()
                             .child(div().text_base().child("Processing")),
                     )
+                    // Linux: "Recent ▾" levo u zaglavlju sadržaja
+                    .child(recent_button("recent-videos", "Recent videos", Anchor::TopLeft, &self.recent_videos))
                     .child(div().flex_1())
                     .child(engine_indicator(f)),
             )
@@ -260,6 +276,12 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &OpenVideo, window, cx| {
                 this.processor.update(cx, |p, cx| p.pick_video(window, cx));
             }))
+            .on_action(cx.listener(|this, _: &AddSubtitle, window, cx| {
+                this.processor.update(cx, |p, cx| p.pick_subtitles(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &AddAudio, window, cx| {
+                this.processor.update(cx, |p, cx| p.pick_audio(window, cx));
+            }))
             .bg(f.layer)
             .font_family(fluent::ui_font())
             .text_color(f.text1)
@@ -327,7 +349,11 @@ fn placeholder(f: &Fluent, ch: char, title: &str, text: &str) -> impl IntoElemen
 fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
-        cx.bind_keys([KeyBinding::new("ctrl-o", OpenVideo, None)]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-o", OpenVideo, None),
+            KeyBinding::new("ctrl-t", AddSubtitle, None),
+            KeyBinding::new("ctrl-m", AddAudio, None),
+        ]);
         files::bind_keys(cx);
         confirm::bind_keys(cx);
         // MKVP_THEME=dark|light za testiranje; inače prati Windows

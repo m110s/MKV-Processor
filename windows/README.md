@@ -40,6 +40,7 @@ picks the theme.
       cut/copy/paste, Recycle Bin, Shift+Delete, drives, folder watcher
 - [x] Track panel: language, title, Fix Encoding (embedded) and language, title,
       encoding, overlaps (added SRT)
-- [ ] External audio, Recent menus
+- [x] External audio (language, title, delay, conversion), Recent ▾ for videos and
+      subtitles, Ctrl+T / Ctrl+M
 - [ ] Queue, Rename, Preferences
 - [ ] Installer and app icon

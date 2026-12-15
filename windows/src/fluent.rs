@@ -33,6 +33,8 @@ pub mod icon {
     pub const SETTINGS: char = '\u{E713}';
     pub const UP: char = '\u{E74A}';
     pub const CHEVRON_DOWN: char = '\u{E70D}';
+    pub const CHEVRON_UP: char = '\u{E70E}';
+    pub const WARNING: char = '\u{E7BA}';
     pub const HARD_DRIVE: char = '\u{EDA2}';
 }
 

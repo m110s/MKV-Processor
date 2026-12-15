@@ -216,6 +216,13 @@ impl FilesView {
         cx.notify();
     }
 
+    /// Prikaži fajl: otvori njegov folder i izaberi ga (Recent ▾)
+    pub fn reveal(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(parent) = path.parent() else { return };
+        let name = browse::display_name(path);
+        self.navigate(parent.to_path_buf(), Some(&name), cx);
+    }
+
     fn go_up(&mut self, cx: &mut Context<Self>) {
         let Some(parent) = self.cwd.parent().map(Path::to_path_buf) else { return };
         let came_from = browse::display_name(&self.cwd);

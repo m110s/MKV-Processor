@@ -93,6 +93,15 @@ fn source_input_args(state: &AppState) -> Vec<String> {
     args
 }
 
+/// Enkoder za eksterni audio koji mora ponovo da se kodira, a format nije
+/// izabran: isti kodek kao izvor kad ga FFmpeg ume da kodira, inače AAC
+fn reencode_codec(source: &str) -> String {
+    match source {
+        "aac" | "ac3" | "eac3" | "mp3" | "flac" => source.to_string(),
+        _ => "aac".to_string(),
+    }
+}
+
 /// 🎯 BUILD FFMPEG ARGS - čista funkcija, bez I/O operacija
 pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file: &str) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = vec![
@@ -601,15 +610,20 @@ pub(crate) fn build_ffmpeg_args(state: &AppState, input_file: &str, output_file:
                         let quality = stream.external_quality.as_deref().unwrap_or("copy");
                         let volume = stream.external_volume.unwrap_or(1.0);
 
-                        if fmt != "copy" {
+                        // Jačina zvuka i bitrate traže ponovno kodiranje — filter i
+                        // `-c:a copy` FFmpeg odbija ("Error opening output files").
+                        // Bez izabranog formata ostaje kodek izvora (ako ga FFmpeg kodira).
+                        let reencode = fmt != "copy" || quality != "copy" || (volume - 1.0).abs() > 0.001;
+                        if reencode {
+                            let codec = if fmt != "copy" { fmt.to_string() } else { reencode_codec(&stream.codec) };
                             args.push(format!("-c:a:{}", audio_output_idx));
-                            args.push(fmt.to_string());
+                            args.push(codec);
                             if quality != "copy" {
                                 args.push(format!("-b:a:{}", audio_output_idx));
                                 args.push(quality.to_string());
                             }
                         }
-                        if volume != 1.0 {
+                        if (volume - 1.0).abs() > 0.001 {
                             args.push(format!("-filter:a:{}", audio_output_idx));
                             args.push(format!("volume={}", volume));
                             println!("🔊 Applied volume {}% to audio stream {}", (volume * 100.0) as i32, audio_output_idx);
@@ -970,6 +984,30 @@ mod tests {
         st.streams.iter_mut().find(|s| s.index == idx).unwrap().user_title = Some("Custom SRT".into());
         st.refresh_operation();
         st
+    }
+
+    #[test]
+    fn external_audio_volume_reencodes() {
+        let mut st = AppState::default();
+        st.streams = vec![stream(0, "video", "h264", "und", ""), stream(1, "audio", "aac", "eng", "Main")];
+        st.initialize_display_order();
+        let idx = st.add_external_audio_stream("c.m4a", "/tmp/c.m4a", "aac");
+        st.update_external_stream_settings(idx, None, None, None, Some(1.25), None, None, None);
+        st.refresh_operation();
+        let a = build_ffmpeg_args(&st, "in.mkv", "out.mkv").unwrap().join(" ");
+        // Eksterni audio je posle ugrađenog: a:1
+        assert!(a.contains("-c:a:1 aac -filter:a:1 volume=1.25"), "{a}");
+
+        // Samo kvalitet: kodek izvora sa novim bitrate-om
+        st.update_external_stream_settings(idx, None, None, None, Some(1.0), Some("192k"), None, None);
+        let a = build_ffmpeg_args(&st, "in.mkv", "out.mkv").unwrap().join(" ");
+        assert!(a.contains("-c:a:1 aac -b:a:1 192k"), "{a}");
+        assert!(!a.contains("volume="), "{a}");
+
+        // Bez izmena: kopija
+        st.update_external_stream_settings(idx, None, None, None, None, Some("copy"), None, None);
+        let a = build_ffmpeg_args(&st, "in.mkv", "out.mkv").unwrap().join(" ");
+        assert!(!a.contains("-c:a:1"), "{a}");
     }
 
     #[test]

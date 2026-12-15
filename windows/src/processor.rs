@@ -8,6 +8,7 @@
 mod track_panel;
 
 use crate::files::DraggedFiles;
+use crate::recent::{RecentList, recent_button};
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use crate::widgets::{ActionKind, action_button, card};
 use gpui_kit::component::{
@@ -59,8 +60,8 @@ struct Job {
 pub struct ProcessorView {
     state: AppState,
     analyzing: bool,
-    /// Titlovi prevučeni zajedno sa videom: dodaju se posle analize
-    pending_subtitles: Vec<PathBuf>,
+    /// Titlovi i audio prevučeni zajedno sa videom: dodaju se posle analize
+    pending_extras: Vec<PathBuf>,
     title: Entity<InputState>,
     /// Izabrana traka u tabeli (Stream.index) — panel trake ispod tabele
     selected_stream: Option<usize>,
@@ -68,15 +69,29 @@ pub struct ProcessorView {
     track_title: Entity<InputState>,
     /// Provera preklapanja dodatih SRT-ova (putanja → rezultat)
     srt_checks: HashMap<String, SrtCheck>,
+    /// Delay (ms) izabranog eksternog audija
+    audio_delay: Entity<InputState>,
+    /// Conversion u panelu eksternog audija (sklopljeno kao na Linuxu)
+    conversion_open: bool,
+    /// Recent ▾ titlova u zaglavlju liste traka
+    recent_subtitles: Entity<RecentList>,
     job: Option<Job>,
     status: SharedString,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ProcessorView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(recent_subtitles: Entity<RecentList>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("MKV title"));
         let track_title = cx.new(|cx| InputState::new(window, cx));
+        // Kao SpinRow na Linuxu: -60 000 … 60 000 ms, korak 10; samo celi brojevi
+        let audio_delay = cx.new(|cx| {
+            InputState::new(window, cx)
+                .step(10.)
+                .min(-60_000.)
+                .max(60_000.)
+                .validate(|s, _| s.is_empty() || s == "-" || s.parse::<i32>().is_ok())
+        });
         let subscriptions = vec![
             cx.subscribe_in(&title, window, |this, input, e: &InputEvent, _, cx| {
                 if matches!(e, InputEvent::Change) {
@@ -90,17 +105,26 @@ impl ProcessorView {
                     this.on_track_title_changed(text, cx);
                 }
             }),
+            cx.subscribe_in(&audio_delay, window, |this, input, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.on_audio_delay_changed(&text, cx);
+                }
+            }),
         ];
         let mut state = AppState::default();
         state.processing_engine = ENGINE.to_string();
         Self {
             state,
             analyzing: false,
-            pending_subtitles: Vec::new(),
+            pending_extras: Vec::new(),
             title,
             selected_stream: None,
             track_title,
             srt_checks: HashMap::new(),
+            audio_delay,
+            conversion_open: false,
+            recent_subtitles,
             job: None,
             status: "Open a video to start".into(),
             _subscriptions: subscriptions,
@@ -121,33 +145,44 @@ impl ProcessorView {
 
     // ── Fajlovi ──────────────────────────────────────────────────────────────
 
-    /// Fajlovi iz Explorera ili iz dijaloga: video se učitava, titlovi se dodaju
+    /// Fajlovi iz Explorera, Files taba ili dijaloga: video se učitava,
+    /// titlovi i audio se dodaju kao trake
     pub fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
+        let extras: Vec<PathBuf> =
+            paths.iter().filter(|p| file_types::is_subtitle(p) || file_types::is_audio(p)).cloned().collect();
         if let Some(video) = paths.iter().find(|p| file_types::is_video(p)) {
-            self.pending_subtitles = paths.iter().filter(|p| file_types::is_subtitle(p)).cloned().collect();
+            self.pending_extras = extras;
             self.load_video(video.clone(), window, cx);
             return;
         }
-        let subs: Vec<_> = paths.iter().filter(|p| file_types::is_subtitle(p)).collect();
-        if subs.is_empty() {
-            window.push_notification(Notification::warning("Drop a video (MKV, MP4…) or an SRT subtitle."), cx);
+        if extras.is_empty() {
+            window.push_notification(Notification::warning("Drop a video (MKV, MP4…), a subtitle or an audio track."), cx);
             return;
         }
         if !self.loaded() {
-            window.push_notification(Notification::warning("Open a video first, then add subtitles."), cx);
+            window.push_notification(Notification::warning("Open a video first, then add subtitles or audio."), cx);
             return;
         }
+        self.add_extras(&extras, window, cx);
+        cx.notify();
+    }
+
+    /// Dodaj titlove / audio; poslednji dodat je izabran (panel ispod tabele)
+    fn add_extras(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         let mut last = None;
-        for p in subs {
-            last = Some(self.add_subtitle(p));
+        for p in paths {
+            if file_types::is_subtitle(p) {
+                last = Some(self.add_subtitle(p));
+            } else if file_types::is_audio(p) {
+                last = Some(self.add_audio(p));
+            }
         }
         if let Some(ix) = last {
             self.select_stream(ix, window, cx);
         }
-        cx.notify();
     }
 
     pub fn pick_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -168,12 +203,38 @@ impl ProcessorView {
         .detach();
     }
 
-    fn pick_subtitles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn pick_subtitles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.loaded() || self.busy() {
+            return;
+        }
         let start = self.state.input_file.as_deref().and_then(|f| Path::new(f).parent().map(Path::to_path_buf));
         cx.spawn_in(window, async move |this, cx| {
             let picked = cx
                 .background_spawn(async move {
                     let mut d = rfd::FileDialog::new().set_title("Add subtitles").add_filter("Subtitles", &["srt"]);
+                    if let Some(dir) = start {
+                        d = d.set_directory(dir);
+                    }
+                    d.pick_files()
+                })
+                .await;
+            if let Some(paths) = picked {
+                this.update_in(cx, |this, window, cx| this.open_paths(&paths, window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    pub fn pick_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.loaded() || self.busy() {
+            return;
+        }
+        let start = self.state.input_file.as_deref().and_then(|f| Path::new(f).parent().map(Path::to_path_buf));
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = cx
+                .background_spawn(async move {
+                    let exts = file_types::audio_extensions();
+                    let mut d = rfd::FileDialog::new().set_title("Add audio track").add_filter("Audio", &exts);
                     if let Some(dir) = start {
                         d = d.set_directory(dir);
                     }
@@ -243,13 +304,11 @@ impl ProcessorView {
         let title = self.state.mkv_title.clone();
         self.title.update(cx, |input, cx| input.set_value(title, window, cx));
         self.status = "Ready for processing".into();
-        let mut last = None;
-        for sub in std::mem::take(&mut self.pending_subtitles) {
-            last = Some(self.add_subtitle(&sub));
+        if let Some(file) = self.state.input_file.clone() {
+            mkv_core::recent::add(file);
         }
-        if let Some(ix) = last {
-            self.select_stream(ix, window, cx);
-        }
+        let extras = std::mem::take(&mut self.pending_extras);
+        self.add_extras(&extras, window, cx);
     }
 
     /// Dodaj SRT kao traku; vraća njen indeks
@@ -272,8 +331,19 @@ impl ProcessorView {
             .update_external_stream_settings(idx, None, None, Some(&encoding), None, None, None, None);
         self.status = format!("Added {} ({})", filename, mkv_core::catalog::encoding_label(&encoding)).into();
         if let Ok(check) = srt_check::check_file(&file) {
-            self.srt_checks.insert(file, check);
+            self.srt_checks.insert(file.clone(), check);
         }
+        mkv_core::recent::add(file);
+        idx
+    }
+
+    /// Dodaj eksterni audio (kodek iz ffprobe-a); vraća indeks trake
+    fn add_audio(&mut self, path: &Path) -> usize {
+        let file = path.to_string_lossy().to_string();
+        let filename = utils::get_filename_from_path(&file);
+        let codec = probe::detect_audio_codec(&file);
+        let idx = self.state.add_external_audio_stream(&filename, &file, &codec);
+        self.status = format!("Added {} ({})", filename, codec).into();
         idx
     }
 
@@ -454,6 +524,7 @@ impl ProcessorView {
         if self.selected_stream != Some(stream_index) {
             self.selected_stream = Some(stream_index);
             self.sync_track_title(window, cx);
+            self.sync_audio_delay(window, cx);
         }
         cx.notify();
     }
@@ -608,24 +679,26 @@ impl ProcessorView {
             .ml(s(12.))
             .mr(s(8.))
             .child(div().flex_1().text_size(s(15.)).font_weight(FontWeight::BOLD).child("Streams"))
+            .child(recent_button("recent-subtitles", "Recent subtitles", Anchor::TopRight, &self.recent_subtitles))
             .child(
                 Button::new("extract")
                     .ghost()
                     .disabled(locked || !can_extract)
                     .tooltip("Extract checked streams to separate files")
-                    .child(div().font_weight(FontWeight::BOLD).child("Extract…"))
+                    .child(div().text_base().font_weight(FontWeight::BOLD).child("Extract…"))
                     .on_click(cx.listener(|this, _, window, cx| this.start_job(JobKind::Extract, window, cx))),
             )
             .child(
                 Button::new("add")
                     .ghost()
                     .disabled(locked)
-                    .tooltip("Add subtitle or audio track (or drop files on the window)")
+                    .tooltip("Add subtitle or audio track (or drop files on the list)")
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_1p5()
+                            .text_base()
                             .font_weight(FontWeight::BOLD)
                             .child("Add")
                             .child(glyph_sized(icon::CHEVRON_DOWN, 10.)),
@@ -636,7 +709,12 @@ impl ProcessorView {
                             .item(PopupMenuItem::new("Subtitle…").on_click(move |_, window, cx| {
                                 v.update(cx, |this, cx| this.pick_subtitles(window, cx)).ok();
                             }))
-                            .item(PopupMenuItem::new("Audio Track…").disabled(true))
+                            .item({
+                                let v = view.clone();
+                                PopupMenuItem::new("Audio Track…").on_click(move |_, window, cx| {
+                                    v.update(cx, |this, cx| this.pick_audio(window, cx)).ok();
+                                })
+                            })
                     }),
             );
 
@@ -803,9 +881,12 @@ impl Render for ProcessorView {
             return root.child(self.render_start_page(&f, cx));
         }
         // Linux: processing_page — margine 16, razmak 16
+        // Kad je panel trake otvoren (npr. Conversion), stranica se skroluje
         root.child(
             div()
+                .id("processing-page")
                 .size_full()
+                .overflow_y_scroll()
                 .flex()
                 .flex_col()
                 .p(s(16.))

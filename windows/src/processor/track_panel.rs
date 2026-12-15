@@ -6,6 +6,8 @@
 //!   ručna; ↶ vraća vrednost iz izvora. Primenjuje se tek pri obradi.
 //! - Dodat SRT: Language, Title (prati jezik dok se ne promeni ručno),
 //!   Encoding i provera preklapanja.
+//! - Dodat audio: Language, Title, Delay; Conversion (Volume / Quality /
+//!   Format) je sklopljen jer se retko koristi.
 
 use super::ProcessorView;
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
@@ -13,7 +15,7 @@ use crate::widgets::card;
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    input::Input,
+    input::{Input, NumberInput},
     menu::{DropdownMenu as _, PopupMenuItem},
     switch::Switch,
 };
@@ -52,6 +54,42 @@ impl Catalog {
             Catalog::Encoding => catalog::encoding_label(id),
         }
     }
+
+    /// (id, tekst) za meni
+    fn options(self, current: &str) -> Vec<(String, String)> {
+        self.items(current).into_iter().map(|id| { let label = self.label(&id); (id, label) }).collect()
+    }
+}
+
+/// Eksterni audio, Conversion (Linux: create_audio_section): (vrednost, tekst)
+const VOLUMES: [(f32, &str); 5] = [
+    (1.0, "No change (100%)"),
+    (0.5, "Quiet (50%)"),
+    (0.75, "Lower (75%)"),
+    (1.25, "Louder (125%)"),
+    (1.5, "Much louder (150%)"),
+];
+const QUALITIES: [(&str, &str); 4] = [
+    ("copy", "Copy original (recomm.)"),
+    ("320k", "High quality (320k)"),
+    ("256k", "Good quality (256k)"),
+    ("192k", "Standard quality (192k)"),
+];
+const FORMATS: [(&str, &str); 4] = [
+    ("copy", "Keep original format"),
+    ("aac", "Convert to AAC"),
+    ("ac3", "Convert to AC3"),
+    ("mp3", "Convert to MP3"),
+];
+/// SpinRow na Linuxu: -60 000 … 60 000 ms (korak 10 je u InputState)
+const DELAY_LIMIT: i32 = 60_000;
+
+fn fixed_options(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items.iter().map(|(id, label)| (id.to_string(), label.to_string())).collect()
+}
+
+fn volume_id(v: f32) -> String {
+    VOLUMES.iter().find(|(x, _)| (x - v).abs() < 0.01).map(|(x, _)| *x).unwrap_or(1.0).to_string()
 }
 
 impl ProcessorView {
@@ -108,12 +146,18 @@ impl ProcessorView {
     }
 
     fn set_track_language(&mut self, ix: usize, tag: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(external) = self.stream(ix).map(Stream::is_external) else { return };
-        if external {
-            // Novi titl dobija isti jezik; naslov prati jezik dok nije ručno menjan
+        let Some(kind) = self.stream(ix).map(|s| s.stream_type.clone()) else { return };
+        if kind == "srt_external" || kind == "audio_external" {
+            // Sledeća dodata traka iste vrste dobija isti jezik; naslov prati
+            // jezik dok nije ručno menjan
             let name = catalog::language_name(&tag);
-            self.state.srt_language = tag.clone();
-            self.state.srt_language_title = name.clone();
+            if kind == "srt_external" {
+                self.state.srt_language = tag.clone();
+                self.state.srt_language_title = name.clone();
+            } else {
+                self.state.external_audio_language = tag.clone();
+                self.state.external_audio_language_title = name.clone();
+            }
             self.state
                 .update_external_stream_settings(ix, Some(&tag), Some(&name), None, None, None, None, None);
             self.sync_track_title(window, cx);
@@ -128,6 +172,64 @@ impl ProcessorView {
         if let Some(s) = self.stream_mut(ix) {
             s.user_language = None;
         }
+        cx.notify();
+    }
+
+    // ── Eksterni audio ───────────────────────────────────────────────────────
+
+    /// Polje Delay prikazuje kašnjenje izabranog eksternog audija
+    pub(super) fn sync_audio_delay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let delay = self
+            .selected_stream
+            .and_then(|ix| self.stream(ix))
+            .filter(|s| s.stream_type == "audio_external")
+            .map(|s| s.external_delay.unwrap_or(0));
+        if let Some(delay) = delay {
+            self.audio_delay.update(cx, |input, cx| input.set_value(delay.to_string(), window, cx));
+        }
+    }
+
+    fn selected_audio(&self) -> Option<usize> {
+        self.selected_stream.filter(|&ix| self.stream(ix).is_some_and(|s| s.stream_type == "audio_external"))
+    }
+
+    fn set_audio_delay(&mut self, delay: i32, cx: &mut Context<Self>) {
+        let Some(ix) = self.selected_audio() else { return };
+        let delay = delay.clamp(-DELAY_LIMIT, DELAY_LIMIT);
+        self.state.external_audio_delay = delay;
+        self.state
+            .update_external_stream_settings(ix, None, None, None, None, None, None, Some(delay));
+        cx.notify();
+    }
+
+    /// Kucanje: prazno ili samo "-" = 0; nevažeći tekst ne menja vrednost
+    pub(super) fn on_audio_delay_changed(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.trim();
+        let value = if text.is_empty() || text == "-" { Some(0) } else { text.parse::<i32>().ok() };
+        if let Some(v) = value {
+            self.set_audio_delay(v, cx);
+        }
+    }
+
+    fn set_audio_volume(&mut self, ix: usize, id: String, cx: &mut Context<Self>) {
+        let v = id.parse::<f32>().unwrap_or(1.0);
+        self.state.external_audio_volume = v;
+        self.state
+            .update_external_stream_settings(ix, None, None, None, Some(v), None, None, None);
+        cx.notify();
+    }
+
+    fn set_audio_quality(&mut self, ix: usize, id: String, cx: &mut Context<Self>) {
+        self.state.external_audio_quality = id.clone();
+        self.state
+            .update_external_stream_settings(ix, None, None, None, None, Some(&id), None, None);
+        cx.notify();
+    }
+
+    fn set_audio_format(&mut self, ix: usize, id: String, cx: &mut Context<Self>) {
+        self.state.external_audio_format = id.clone();
+        self.state
+            .update_external_stream_settings(ix, None, None, None, None, None, Some(&id), None);
         cx.notify();
     }
 
@@ -163,6 +265,7 @@ impl ProcessorView {
         let locked = self.job.is_some();
         match s.stream_type.as_str() {
             "srt_external" => Some(self.render_srt_panel(s, f, locked, cx)),
+            "audio_external" => Some(self.render_audio_panel(s, f, locked, cx)),
             _ if s.is_editable_track() => Some(self.render_embedded_panel(s, f, locked, cx)),
             _ => None,
         }
@@ -204,7 +307,7 @@ impl ProcessorView {
                     move |this, _, _, cx| this.reset_track_language(ix, cx),
                 )))
             })
-            .child(self.choice(("lang", ix), Catalog::Language, &current, locked, cx, move |this, id, window, cx| {
+            .child(self.choice(("lang", ix), Catalog::Language.options(&current), &current, locked, cx, move |this, id, window, cx| {
                 this.set_track_language(ix, id, window, cx)
             }));
 
@@ -235,7 +338,7 @@ impl ProcessorView {
                     row(f)
                         .pl(crate::fluent::s(32.))
                         .child(row_title(f, "Written In", None, false))
-                        .child(self.choice(("charset", ix), Catalog::Encoding, &cs, locked, cx, move |this, id, _, cx| {
+                        .child(self.choice(("charset", ix), Catalog::Encoding.options(&cs), &cs, locked, cx, move |this, id, _, cx| {
                             this.set_charset(ix, id, cx)
                         }))
                         .into_any_element(),
@@ -261,14 +364,14 @@ impl ProcessorView {
         let rows = vec![
             row(f)
                 .child(row_title(f, "Language", None, false))
-                .child(self.choice(("srt-lang", ix), Catalog::Language, &language, locked, cx, move |this, id, window, cx| {
+                .child(self.choice(("srt-lang", ix), Catalog::Language.options(&language), &language, locked, cx, move |this, id, window, cx| {
                     this.set_track_language(ix, id, window, cx)
                 }))
                 .into_any_element(),
             self.title_row(s, None, f, locked, cx),
             row(f)
                 .child(row_title(f, "Encoding", None, false))
-                .child(self.choice(("srt-enc", ix), Catalog::Encoding, &encoding, locked, cx, move |this, id, _, cx| {
+                .child(self.choice(("srt-enc", ix), Catalog::Encoding.options(&encoding), &encoding, locked, cx, move |this, id, _, cx| {
                     this.set_srt_encoding(ix, id, cx)
                 }))
                 .into_any_element(),
@@ -278,6 +381,97 @@ impl ProcessorView {
                 .into_any_element(),
         ];
         panel(f, icon::SUBTITLE, heading, Some(file), None, rows).into_any_element()
+    }
+
+    fn render_audio_panel(&self, s: &Stream, f: &Fluent, locked: bool, cx: &mut Context<Self>) -> AnyElement {
+        let ix = s.index;
+        let file = s.external_file.clone().unwrap_or_default();
+        let heading = format!("Audio · {}", mkv_core::utils::get_filename_from_path(&file));
+        let language = s.external_language.clone().unwrap_or_else(|| self.state.external_audio_language.clone());
+        let volume = volume_id(s.external_volume.unwrap_or(1.0));
+        let quality = s.external_quality.clone().unwrap_or_else(|| "copy".into());
+        let format = s.external_format.clone().unwrap_or_else(|| "copy".into());
+        let converted = volume != volume_id(1.0) || quality != "copy" || format != "copy";
+        let open = self.conversion_open;
+
+        let mut rows = vec![
+            row(f)
+                .child(row_title(f, "Language", None, false))
+                .child(self.choice(
+                    ("audio-lang", ix),
+                    Catalog::Language.options(&language),
+                    &language,
+                    locked,
+                    cx,
+                    move |this, id, window, cx| this.set_track_language(ix, id, window, cx),
+                ))
+                .into_any_element(),
+            self.title_row(s, None, f, locked, cx),
+            row(f)
+                .child(row_title(f, "Delay (ms)", Some("Positive = later, negative = earlier".into()), false))
+                .child(div().w(crate::fluent::s(150.)).child(NumberInput::new(&self.audio_delay).disabled(locked)))
+                .into_any_element(),
+            // Retko korišćeno — sklopljeno; podnaslov kaže da li je nešto promenjeno
+            row(f)
+                .id(("conversion", ix))
+                .cursor_pointer()
+                .child(row_title(
+                    f,
+                    "Conversion",
+                    Some(if converted { "Audio will be re-encoded" } else { "Keep original" }.into()),
+                    false,
+                ))
+                .child(
+                    div()
+                        .px_2()
+                        .child(glyph_sized(if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, 12.).text_color(f.text2)),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.conversion_open = !this.conversion_open;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ];
+        if open {
+            let nested = |title: &str| row(f).pl(crate::fluent::s(32.)).child(row_title(f, title, None, false));
+            rows.push(
+                nested("Volume")
+                    .child(self.choice(
+                        ("audio-volume", ix),
+                        VOLUMES.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect(),
+                        &volume,
+                        locked,
+                        cx,
+                        move |this, id, _, cx| this.set_audio_volume(ix, id, cx),
+                    ))
+                    .into_any_element(),
+            );
+            rows.push(
+                nested("Quality")
+                    .child(self.choice(
+                        ("audio-quality", ix),
+                        fixed_options(&QUALITIES),
+                        &quality,
+                        locked,
+                        cx,
+                        move |this, id, _, cx| this.set_audio_quality(ix, id, cx),
+                    ))
+                    .into_any_element(),
+            );
+            rows.push(
+                nested("Format")
+                    .child(self.choice(
+                        ("audio-format", ix),
+                        fixed_options(&FORMATS),
+                        &format,
+                        locked,
+                        cx,
+                        move |this, id, _, cx| this.set_audio_format(ix, id, cx),
+                    ))
+                    .into_any_element(),
+            );
+        }
+        panel(f, icon::AUDIO, heading, Some(file), None, rows).into_any_element()
     }
 
     /// Red „Title“ (Adwaita EntryRow): mali naslov iznad polja, ↶ ili olovka desno
@@ -313,7 +507,7 @@ impl ProcessorView {
     fn choice(
         &self,
         id: impl Into<ElementId>,
-        kind: Catalog,
+        options: Vec<(String, String)>,
         current: &str,
         locked: bool,
         cx: &mut Context<Self>,
@@ -322,6 +516,11 @@ impl ProcessorView {
         let view = cx.weak_entity();
         let on_pick = std::rc::Rc::new(on_pick);
         let current = current.to_string();
+        let label = options
+            .iter()
+            .find(|(id, _)| id.eq_ignore_ascii_case(&current))
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| current.clone());
         Button::new(id)
             .ghost()
             .disabled(locked)
@@ -332,15 +531,15 @@ impl ProcessorView {
                     .gap(s(8.))
                     .text_base()
                     .font_weight(FontWeight::NORMAL)
-                    .child(kind.label(&current))
+                    .child(label)
                     .child(glyph_sized(icon::CHEVRON_DOWN, 10.)),
             )
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let mut menu = menu.min_w(px(240.)).max_h(px(420.)).scrollable(true);
-                for id in kind.items(&current) {
+                for (id, label) in &options {
                     let (v, on_pick, picked) = (view.clone(), on_pick.clone(), id.clone());
                     menu = menu.item(
-                        PopupMenuItem::new(kind.label(&id)).checked(id.eq_ignore_ascii_case(&current)).on_click(
+                        PopupMenuItem::new(label.clone()).checked(id.eq_ignore_ascii_case(&current)).on_click(
                             move |_, window, cx| {
                                 let picked = picked.clone();
                                 v.update(cx, |this, cx| on_pick(this, picked, window, cx)).ok();

@@ -76,6 +76,11 @@ pub fn video_patterns() -> Vec<String> {
     VIDEO.iter().flat_map(|e| [format!("*.{}", e), format!("*.{}", e.to_ascii_uppercase())]).collect()
 }
 
+/// Ekstenzije eksternog audija (filter u dijalogu za izbor fajla)
+pub fn audio_extensions() -> Vec<String> {
+    AUDIO.iter().map(|e| e.to_string()).collect()
+}
+
 pub fn is_video(path: impl AsRef<Path>) -> bool {
     FileKind::of(path) == FileKind::Video
 }
