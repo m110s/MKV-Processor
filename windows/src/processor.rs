@@ -5,6 +5,8 @@
 //! Posao šalje `JobEvent`-e kroz kanal; jedan tajmer ih obrađuje redom i staje
 //! na `Finished` (isto kao GTK verzija).
 
+mod track_panel;
+
 use crate::files::DraggedFiles;
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use crate::widgets::{ActionKind, action_button, card};
@@ -23,7 +25,9 @@ use mkv_core::models::app_state::ProcessingOptions;
 use mkv_core::models::{AppState, Stream};
 use mkv_core::processing::runner::{JobEvent, JobOutcome};
 use mkv_core::processing::{job, probe};
+use mkv_core::utils::srt_check::{self, SrtCheck};
 use mkv_core::utils::{self, file_types};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -60,6 +64,10 @@ pub struct ProcessorView {
     title: Entity<InputState>,
     /// Izabrana traka u tabeli (Stream.index) — panel trake ispod tabele
     selected_stream: Option<usize>,
+    /// Polje „Title“ u panelu izabrane trake
+    track_title: Entity<InputState>,
+    /// Provera preklapanja dodatih SRT-ova (putanja → rezultat)
+    srt_checks: HashMap<String, SrtCheck>,
     job: Option<Job>,
     status: SharedString,
     _subscriptions: Vec<Subscription>,
@@ -68,12 +76,21 @@ pub struct ProcessorView {
 impl ProcessorView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("MKV title"));
-        let subscriptions = vec![cx.subscribe_in(&title, window, |this, input, e: &InputEvent, _, cx| {
-            if matches!(e, InputEvent::Change) {
-                this.state.mkv_title = input.read(cx).value().to_string();
-                this.state.mkv_title_custom = true;
-            }
-        })];
+        let track_title = cx.new(|cx| InputState::new(window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(&title, window, |this, input, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.state.mkv_title = input.read(cx).value().to_string();
+                    this.state.mkv_title_custom = true;
+                }
+            }),
+            cx.subscribe_in(&track_title, window, |this, input, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.on_track_title_changed(text, cx);
+                }
+            }),
+        ];
         let mut state = AppState::default();
         state.processing_engine = ENGINE.to_string();
         Self {
@@ -82,6 +99,8 @@ impl ProcessorView {
             pending_subtitles: Vec::new(),
             title,
             selected_stream: None,
+            track_title,
+            srt_checks: HashMap::new(),
             job: None,
             status: "Open a video to start".into(),
             _subscriptions: subscriptions,
@@ -121,8 +140,12 @@ impl ProcessorView {
             window.push_notification(Notification::warning("Open a video first, then add subtitles."), cx);
             return;
         }
+        let mut last = None;
         for p in subs {
-            self.add_subtitle(p);
+            last = Some(self.add_subtitle(p));
+        }
+        if let Some(ix) = last {
+            self.select_stream(ix, window, cx);
         }
         cx.notify();
     }
@@ -215,16 +238,22 @@ impl ProcessorView {
         st.normalize_defaults();
         self.state = st;
         self.selected_stream = None;
+        self.srt_checks.clear();
 
         let title = self.state.mkv_title.clone();
         self.title.update(cx, |input, cx| input.set_value(title, window, cx));
         self.status = "Ready for processing".into();
+        let mut last = None;
         for sub in std::mem::take(&mut self.pending_subtitles) {
-            self.add_subtitle(&sub);
+            last = Some(self.add_subtitle(&sub));
+        }
+        if let Some(ix) = last {
+            self.select_stream(ix, window, cx);
         }
     }
 
-    fn add_subtitle(&mut self, path: &Path) {
+    /// Dodaj SRT kao traku; vraća njen indeks
+    fn add_subtitle(&mut self, path: &Path) -> usize {
         let file = path.to_string_lossy().to_string();
         let filename = utils::get_filename_from_path(&file);
         // Preferences › External subtitles: novi titl skida default/forced sa postojećih
@@ -242,6 +271,10 @@ impl ProcessorView {
         self.state
             .update_external_stream_settings(idx, None, None, Some(&encoding), None, None, None, None);
         self.status = format!("Added {} ({})", filename, mkv_core::catalog::encoding_label(&encoding)).into();
+        if let Ok(check) = srt_check::check_file(&file) {
+            self.srt_checks.insert(file, check);
+        }
+        idx
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -249,6 +282,7 @@ impl ProcessorView {
         st.processing_engine = ENGINE.to_string();
         self.state = st;
         self.selected_stream = None;
+        self.srt_checks.clear();
         self.title.update(cx, |input, cx| input.set_value("", window, cx));
         self.status = "Open a video to start".into();
         cx.notify();
@@ -416,8 +450,11 @@ impl ProcessorView {
         cx.notify();
     }
 
-    fn select_stream(&mut self, stream_index: usize, cx: &mut Context<Self>) {
-        self.selected_stream = Some(stream_index);
+    fn select_stream(&mut self, stream_index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_stream != Some(stream_index) {
+            self.selected_stream = Some(stream_index);
+            self.sync_track_title(window, cx);
+        }
         cx.notify();
     }
 
@@ -542,7 +579,7 @@ impl ProcessorView {
                     .flex()
                     .flex_col()
                     .child(div().text_xs().text_color(f.text2).child("Title"))
-                    .child(Input::new(&self.title).appearance(false).disabled(self.job.is_some())),
+                    .child(Input::new(&self.title).appearance(false).px_0().text_base().disabled(self.job.is_some())),
             )
             .when(self.state.mkv_title_custom, |d| {
                 d.child(
@@ -670,7 +707,7 @@ impl ProcessorView {
             .rounded(px(6.))
             .when(selected_row, |d| d.bg(f.accent.opacity(if f.dark { 0.22 } else { 0.15 })))
             .when(!selected_row, |d| d.hover(|s| s.bg(f.subtle_hover)))
-            .on_click(cx.listener(move |this, _, _, cx| this.select_stream(ix, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.select_stream(ix, window, cx)))
             .child(select_cell)
             .child(
                 div()
@@ -776,6 +813,7 @@ impl Render for ProcessorView {
                 .child(self.render_file_area(&f, cx))
                 .child(self.render_title(&f, cx))
                 .child(self.render_streams(&f, cx))
+                .children(self.render_track_panel(&f, cx))
                 .child(self.render_footer(&f, cx)),
         )
     }

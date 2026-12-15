@@ -38,6 +38,8 @@ picks the theme.
 - [x] Layout and sizes match the Linux version (sidebar 30 %, 47 px headers, tabs, columns)
 - [x] Files tab: browser with bookmarks, drag to the main panel, rename, new folder,
       cut/copy/paste, Recycle Bin, Shift+Delete, drives, folder watcher
-- [ ] Track panel (language, title, subtitle encoding), external audio, extract
+- [x] Track panel: language, title, Fix Encoding (embedded) and language, title,
+      encoding, overlaps (added SRT)
+- [ ] External audio, Recent menus
 - [ ] Queue, Rename, Preferences
 - [ ] Installer and app icon
