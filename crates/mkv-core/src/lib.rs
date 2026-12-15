@@ -13,5 +13,6 @@ pub mod queue;
 pub mod processing;
 pub mod queue_qc;
 pub mod recent;
+pub mod rename;
 pub mod settings;
 pub mod utils;

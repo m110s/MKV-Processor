@@ -219,6 +219,11 @@ impl FilesView {
     }
 
     /// Prikaži fajl: otvori njegov folder i izaberi ga (Recent ▾)
+    /// Trenutni folder (Rename panel: Preferences › Rename Panel Folder = Files tab)
+    pub fn current_dir(&self) -> &Path {
+        &self.cwd
+    }
+
     pub fn reveal(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(parent) = path.parent() else { return };
         let name = browse::display_name(path);

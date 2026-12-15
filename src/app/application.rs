@@ -373,33 +373,11 @@ impl MkvProcessorApp {
 
                     let app_ref = app_clone2.borrow();
 
-                    let (mode, custom_folder) = {
-                        let state = app_ref.state.borrow();
-                        (state.rename_folder_mode.clone(), state.rename_custom_folder.clone())
-                    };
-
-                    let folder: Option<std::path::PathBuf> = match mode.as_str() {
-                        "video" => {
-                            // Use folder of loaded video, or first entry in queue
-                            let state = app_ref.state.borrow();
-                            if let Some(input_file) = &state.input_file {
-                                std::path::Path::new(input_file).parent().map(|p| p.to_path_buf())
-                            } else {
-                                None
-                            }
-                        }
-                        "custom" => custom_folder.map(std::path::PathBuf::from),
-                        _ => {
-                            // "sidebar" — use Files tab current path
-                            if let Some(path_rc) = &app_ref.file_browser_current_path {
-                                Some(path_rc.borrow().clone())
-                            } else if let Some(input_file) = &app_ref.state.borrow().input_file {
-                                std::path::Path::new(input_file).parent().map(|p| p.to_path_buf())
-                            } else {
-                                None
-                            }
-                        }
-                    };
+                    // Preferences › Rename Panel Folder — iz podešavanja (kopija u
+                    // AppState-u se vraćala na "sidebar" pri svakom učitanom fajlu)
+                    let files_tab = app_ref.file_browser_current_path.as_ref().map(|p| p.borrow().clone());
+                    let video = app_ref.state.borrow().input_file.clone();
+                    let folder = crate::rename::panel_folder(files_tab.as_deref(), video.as_deref());
 
                     if let Some(path) = folder {
                         app_ref.rename_panel.set_folder(&path);

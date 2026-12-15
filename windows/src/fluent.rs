@@ -36,6 +36,8 @@ pub mod icon {
     pub const CHEVRON_UP: char = '\u{E70E}';
     pub const WARNING: char = '\u{E7BA}';
     pub const CHECK_MARK: char = '\u{E73E}';
+    pub const CHEVRON_RIGHT: char = '\u{E76C}';
+    pub const FOLDER_OPEN: char = '\u{E838}';
     pub const HARD_DRIVE: char = '\u{EDA2}';
 }
 
@@ -49,6 +51,9 @@ pub struct Fluent {
     pub chrome: Hsla,
     /// Content layer under the navigation.
     pub layer: Hsla,
+    /// Neprovidne verzije chrome / layer — za panele preko sadržaja (Mica je providna)
+    pub chrome_solid: Hsla,
+    pub layer_solid: Hsla,
     pub card: Hsla,
     pub stroke: Hsla,
     pub divider: Hsla,
@@ -339,6 +344,8 @@ fn light_palette(mica: bool) -> Fluent {
         scale: 1.,
         chrome: if mica { ca(0xf3f3f3, 0.) } else { c(0xf3f3f3) },
         layer: if mica { ca(0xffffff, 0.5) } else { c(0xf9f9f9) },
+        chrome_solid: c(0xf3f3f3),
+        layer_solid: c(0xf9f9f9),
         card: c(0xffffff),
         stroke: c(0xe5e5e5),
         divider: c(0xf0f0f0),
@@ -362,6 +369,8 @@ fn dark_palette(mica: bool) -> Fluent {
         scale: 1.,
         chrome: if mica { ca(0x202020, 0.) } else { c(0x202020) },
         layer: if mica { ca(0x3a3a3a, 0.3) } else { c(0x272727) },
+        chrome_solid: c(0x202020),
+        layer_solid: c(0x272727),
         card: c(0x2b2b2b),
         stroke: c(0x1d1d1d),
         divider: c(0x353535),

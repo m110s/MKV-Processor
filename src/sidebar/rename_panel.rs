@@ -10,17 +10,10 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-#[derive(Clone)]
-pub struct RenamePair {
-    /// Full path of the processed file, e.g. /foo/Movie_(1).mkv
-    pub processed_path: PathBuf,
-    /// Full path of the original file to delete (Some = matched, None = unmatched)
-    pub original_path: Option<PathBuf>,
-    /// New name for matched pair (e.g. Movie.mkv). None = unmatched.
-    pub target_name: Option<String>,
-    /// Whether original was found on disk
-    pub is_matched: bool,
-}
+// Logika (traženje parova, provera imena, brisanje + preimenovanje) je u
+// mkv_core::rename — zajednička sa Windows verzijom
+pub use crate::rename::RenamePair;
+use crate::rename;
 
 #[allow(dead_code)]
 pub struct RenamePanel {
@@ -45,7 +38,7 @@ impl RenamePanel {
             .show_end_title_buttons(false)
             .build();
         header_bar.set_title_widget(Some(
-            &adw::WindowTitle::builder().title("Rename Files").build(),
+            &adw::WindowTitle::builder().title(rename::PANEL_TITLE).build(),
         ));
 
         // ── Folder row ────────────────────────────────────────────────────────
@@ -58,7 +51,7 @@ impl RenamePanel {
         let folder_icon = Label::new(Some(""));
         folder_icon.add_css_class("dim-label");
 
-        let folder_label = Label::new(Some("No folder selected"));
+        let folder_label = Label::new(Some(rename::NO_FOLDER));
         folder_label.set_hexpand(true);
         folder_label.set_halign(Align::Start);
         folder_label.set_ellipsize(gtk4::pango::EllipsizeMode::Start);
@@ -118,7 +111,7 @@ impl RenamePanel {
         rescan_button.set_size_request(250, 40);
         rescan_button.set_hexpand(true);
 
-        let rename_button = Button::with_label("Delete & Rename");
+        let rename_button = Button::with_label(rename::CONFIRM_BUTTON);
         rename_button.add_css_class("suggested-action");
         rename_button.set_size_request(250, 40);
         rename_button.set_hexpand(true);
@@ -229,28 +222,19 @@ impl RenamePanel {
 
             rename_button.connect_clicked(move |_| {
                 let pairs_ref = pairs_c.borrow();
-                let actionable: Vec<&RenamePair> = pairs_ref
-                    .iter()
-                    .filter(|p| p.is_matched)
-                    .collect();
-
-                let count = actionable.len();
-                if count == 0 {
+                // Svi redovi sa ciljnim imenom (i nepovezani kojima je ime izmenjeno)
+                if rename::actionable(&pairs_ref) == 0 {
                     return;
                 }
 
                 // Confirm dialog
                 let dialog = adw::AlertDialog::builder()
-                    .heading("Rename files?")
-                    .body(format!(
-                        "This will delete {} original file{} and rename the processed file{}.\n\nThis cannot be undone.",
-                        count,
-                        if count == 1 { "" } else { "s" },
-                        if count == 1 { "" } else { "s" },
-                    ))
+                    .heading(rename::CONFIRM_TITLE)
+                    .body(rename::confirm_text(&pairs_ref))
                     .build();
+                drop(pairs_ref);
                 dialog.add_response("cancel", "Cancel");
-                dialog.add_response("confirm", "Delete & Rename");
+                dialog.add_response("confirm", rename::CONFIRM_BUTTON);
                 dialog.set_response_appearance(
                     "confirm",
                     adw::ResponseAppearance::Destructive,
@@ -270,51 +254,20 @@ impl RenamePanel {
                         return;
                     }
 
-                    let pairs_ref = pairs_cc.borrow();
-                    let mut success = 0usize;
-                    let mut errors: Vec<String> = Vec::new();
-
-                    for pair in pairs_ref.iter() {
-                        let target_name = match &pair.target_name {
-                            Some(n) => n,
-                            None => continue,
-                        };
-
-                        let target_path = pair.processed_path.parent()
-                            .unwrap_or(Path::new("/"))
-                            .join(target_name);
-
-                        // Delete original source file (any extension)
-                        if let Some(orig) = &pair.original_path {
-                            if orig.exists() {
-                                if let Err(e) = std::fs::remove_file(orig) {
-                                    errors.push(format!(
-                                        "Delete {}: {}",
-                                        orig.file_name().unwrap_or_default().to_string_lossy(),
-                                        e
-                                    ));
-                                    continue;
-                                }
-                            }
-                        }
-
-                        // Rename processed → clean .mkv name
-                        if let Err(e) = std::fs::rename(&pair.processed_path, &target_path) {
-                            errors.push(format!(
-                                "Rename {}: {}",
-                                pair.processed_path.file_name().unwrap_or_default().to_string_lossy(),
-                                e
-                            ));
-                        } else {
-                            success += 1;
-                        }
+                    // Ime zauzeto drugim fajlom → red se preskače pre brisanja
+                    // (ranije je fs::rename prepisivao taj fajl)
+                    let outcome = rename::apply(&pairs_cc.borrow());
+                    println!("✅ {}", outcome.text());
+                    if !outcome.errors.is_empty() {
+                        eprintln!("Rename errors: {:?}", outcome.errors);
+                        let errors = adw::AlertDialog::builder()
+                            .heading(outcome.text())
+                            .body(outcome.errors.join("\n"))
+                            .build();
+                        errors.add_response("close", "Close");
+                        let window = rename_button_cc.root().and_then(|r| r.downcast::<gtk4::Window>().ok());
+                        errors.present(window.as_ref());
                     }
-                    drop(pairs_ref);
-
-                    if !errors.is_empty() {
-                        eprintln!("Rename errors: {:?}", errors);
-                    }
-                    println!("✅ Renamed {} file(s)", success);
 
                     // Defer rescan until after dialog is fully dismissed
                     let folder_opt = current_folder_cc.borrow().clone();
@@ -395,102 +348,21 @@ pub fn scan_folder_and_refresh(
     summary_label: &Label,
     pairs: &Rc<RefCell<Vec<RenamePair>>>,
 ) {
-    let found = find_processed_pairs(folder);
+    let found = rename::find_processed_pairs(folder);
 
     // Rebuild listbox
     while let Some(child) = listbox.first_child() {
         listbox.remove(&child);
     }
 
-    let matched = found.iter().filter(|p| p.is_matched).count();
-    let total = found.len();
-
     for (i, pair) in found.iter().enumerate() {
         let row = build_pair_row(pair, i, listbox, rename_button, summary_label, pairs);
         listbox.append(&row);
     }
 
+    rename_button.set_sensitive(rename::actionable(&found) > 0);
+    summary_label.set_text(&rename::summary_text(&found));
     *pairs.borrow_mut() = found;
-
-    rename_button.set_sensitive(matched > 0);
-
-    if total == 0 {
-        summary_label.set_text("No processed files found");
-    } else {
-        summary_label.set_text(&format!(
-            "{} matched, {} unmatched",
-            matched,
-            total - matched
-        ));
-    }
-}
-
-/// Find all `_(N).mkv` files in folder and match with originals.
-/// Per unique base name, only the highest-N file gets matched to the original.
-/// Lower-N files (older versions) are unmatched.
-fn find_processed_pairs(folder: &Path) -> Vec<RenamePair> {
-    let re = regex::Regex::new(r"^(.+)_\((\d+)\)\.mkv$").unwrap();
-
-    let entries = match std::fs::read_dir(folder) {
-        Ok(e) => e,
-        Err(_) => return Vec::new(),
-    };
-
-    // Group by base name: base -> Vec<(N, path)>
-    let mut groups: std::collections::HashMap<String, Vec<(u32, std::path::PathBuf)>> =
-        std::collections::HashMap::new();
-
-    for entry in entries.flatten() {
-        let file_name = entry.file_name().to_string_lossy().to_string();
-        if let Some(caps) = re.captures(&file_name) {
-            let base = caps[1].to_string();
-            let n: u32 = caps[2].parse().unwrap_or(1);
-            groups.entry(base).or_default().push((n, entry.path()));
-        }
-    }
-
-    let mut pairs = Vec::new();
-
-    for (base, mut versions) in groups {
-        // Highest N first — most recent processed file
-        versions.sort_by(|a, b| b.0.cmp(&a.0));
-
-        // Clean base: strip trailing separators (-, _, .) so target name is clean
-        let clean_base = base.trim_end_matches(|c| c == '-' || c == '_' || c == '.').to_string();
-
-        let source_extensions = ["mkv", "mp4", "avi", "m4v", "mov", "ts", "wmv"];
-        let original_candidate = source_extensions.iter()
-            .map(|ext| folder.join(format!("{}.{}", base, ext)))
-            .find(|p| p.exists());
-        let original_exists = original_candidate.is_some();
-
-        // Clean target: always .mkv (processed output is always mkv)
-        let clean_target = format!("{}.mkv", clean_base);
-
-        for (i, (_n, path)) in versions.into_iter().enumerate() {
-            let is_matched = i == 0 && original_exists;
-            let original_path = if is_matched { original_candidate.clone() } else { None };
-            let target_name = if is_matched { Some(clean_target.clone()) } else { None };
-
-            pairs.push(RenamePair {
-                processed_path: path,
-                original_path,
-                target_name,
-                is_matched,
-            });
-        }
-    }
-
-    // Sort: matched first, then by filename
-    pairs.sort_by(|a, b| {
-        let a_matched = a.original_path.is_some();
-        let b_matched = b.original_path.is_some();
-        b_matched.cmp(&a_matched).then_with(|| {
-            a.processed_path.file_name().cmp(&b.processed_path.file_name())
-        })
-    });
-
-    pairs
 }
 
 /// Build a single pair row widget.
@@ -662,22 +534,11 @@ fn build_pair_row(
                 btn.set_icon_name("edit-symbolic");
                 btn.set_tooltip_text(Some("Edit target name"));
 
-                // Update pairs data
+                // Update pairs data — izmenjen nepovezan red se takođe preimenuje
                 let mut pairs_ref = pairs_cc.borrow_mut();
-                if let Some(p) = pairs_ref
-                    .iter_mut()
-                    .find(|p| p.processed_path == processed_path_c)
-                {
-                    p.target_name = Some(new_name);
-                }
-
-                let matched = pairs_ref.iter().filter(|p| p.is_matched).count();
-                rename_button_cc.set_sensitive(matched > 0);
-                summary_label_cc.set_text(&format!(
-                    "{} matched, {} unmatched",
-                    matched,
-                    pairs_ref.len() - matched,
-                ));
+                rename::set_target(&mut pairs_ref, &processed_path_c, &new_name);
+                rename_button_cc.set_sensitive(rename::actionable(&pairs_ref) > 0);
+                summary_label_cc.set_text(&rename::summary_text(&pairs_ref));
             } else {
                 // Edit mode
                 editing_c.set(true);
@@ -691,21 +552,14 @@ fn build_pair_row(
         });
     }
 
-    // Live validation: disable confirm if typed name already exists on disk
+    // Live validation: prazno, nedozvoljeni znakovi ili ime drugog fajla
     {
         let edit_button_c = edit_button.clone();
-        let processed_path_c = processed_path.clone();
+        let pair_c = pair.clone();
         edit_entry.connect_changed(move |entry| {
-            let name = entry.text();
-            if name.is_empty() {
-                edit_button_c.set_sensitive(false);
-                return;
-            }
-            let folder = processed_path_c.parent().unwrap_or(Path::new("/"));
-            let candidate = folder.join(name.as_str());
-            let exists = candidate.exists();
-            edit_button_c.set_sensitive(!exists);
-            if exists {
+            let invalid = rename::validate_target(&pair_c, &entry.text()).is_err();
+            edit_button_c.set_sensitive(!invalid);
+            if invalid {
                 entry.add_css_class("error");
             } else {
                 entry.remove_css_class("error");

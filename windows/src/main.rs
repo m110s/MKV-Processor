@@ -17,6 +17,7 @@ mod markup;
 mod processor;
 mod queue;
 mod recent;
+mod rename;
 mod shell;
 #[allow(dead_code)]
 mod widgets;
@@ -27,15 +28,20 @@ use fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use gpui_kit::component::{
     TitleBar,
     button::{Button, ButtonVariants as _},
+    menu::DropdownMenu as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use processor::ProcessorView;
 use queue::QueueView;
 use recent::{RecentEvent, RecentKind, RecentList, recent_button};
+use rename::{RenameEvent, RenamePanel};
 use widgets::{card, view_switcher};
 
-actions!(mkv_processor, [OpenVideo, AddSubtitle, AddAudio, ApplyToFolder]);
+actions!(
+    mkv_processor,
+    [OpenVideo, AddSubtitle, AddAudio, ApplyToFolder, RenameProcessed, Preferences, ShowShortcuts, About]
+);
 
 const SIDEBAR_TABS: [(char, &str); 3] = [(icon::FOLDER, "Files"), (icon::INFO, "Info"), (icon::QUEUE, "Queue")];
 /// Adwaita HeaderBar
@@ -46,6 +52,9 @@ struct AppView {
     processor: Entity<ProcessorView>,
     files: Entity<FilesView>,
     queue: Entity<QueueView>,
+    rename: Entity<RenamePanel>,
+    /// Rename Files panel (Linux: OverlaySplitView desno)
+    rename_open: bool,
     recent_videos: Entity<RecentList>,
     focus: FocusHandle,
     dark: bool,
@@ -60,6 +69,7 @@ impl AppView {
         let processor = cx.new(|cx| ProcessorView::new(recent_subtitles.clone(), window, cx));
         let files = cx.new(|cx| FilesView::new(window, cx));
         let queue = cx.new(|cx| QueueView::new(processor.clone(), window, cx));
+        let rename = cx.new(RenamePanel::new);
         let subscriptions = vec![
             // Prati Windows light/dark podešavanje dok aplikacija radi
             cx.observe_window_appearance(window, |this: &mut Self, window, cx| {
@@ -81,6 +91,9 @@ impl AppView {
             // Recent ▾ (video i titlovi): otvori i prikaži fajl u Files tabu
             cx.subscribe_in(&recent_videos, window, Self::on_recent),
             cx.subscribe_in(&recent_subtitles, window, Self::on_recent),
+            cx.subscribe_in(&rename, window, |this, _, event: &RenameEvent, window, cx| match event {
+                RenameEvent::Close => this.close_rename(window, cx),
+            }),
         ];
         // MKVP_TAB=0|1|2 bira početni tab (za screenshot-ove i testiranje)
         let sidebar_tab = std::env::var("MKVP_TAB")
@@ -95,7 +108,7 @@ impl AppView {
         }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self { sidebar_tab, processor, files, queue, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
+        Self { sidebar_tab, processor, files, queue, rename, rename_open: false, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
     }
 
     /// „Batch…“ / Ctrl+Shift+A: samo dok je video učitan (kao na Linuxu)
@@ -121,6 +134,31 @@ impl AppView {
             window,
             cx,
         );
+    }
+
+    /// Olovka u sidebar header-u, meni, Ctrl+Shift+R: otvara panel, drugi put ga zatvara
+    fn toggle_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rename_open {
+            self.close_rename(window, cx);
+            return;
+        }
+        let files_tab = self.files.read(cx).current_dir().to_path_buf();
+        let video = self.processor.read(cx).state().input_file.clone();
+        let folder = rename::panel_folder(&files_tab, video.as_deref());
+        self.rename.update(cx, |panel, cx| match folder {
+            Some(path) => panel.set_folder(path, cx),
+            None => panel.rescan(cx),
+        });
+        self.rename_open = true;
+        let focus = self.rename.read(cx).focus.clone();
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rename_open = false;
+        self.focus.focus(window, cx);
+        cx.notify();
     }
 
     fn on_recent(&mut self, _: &Entity<RecentList>, event: &RecentEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -154,7 +192,34 @@ impl AppView {
                     .bg(f.chrome)
                     .border_r_1()
                     .border_color(f.stroke)
-                    .child(div().text_base().font_weight(FontWeight::BOLD).child("MKV Processor")),
+                    .relative()
+                    .child(div().text_base().font_weight(FontWeight::BOLD).child("MKV Processor"))
+                    // Linux: olovka (Rename) levo, glavni meni desno
+                    .child(
+                        div()
+                            .absolute()
+                            .left(s(6.))
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(title_bar_button(
+                                "rename-toggle",
+                                icon::EDIT,
+                                mkv_core::rename::BUTTON_TOOLTIP,
+                                cx.listener(|this, _, window, cx| this.toggle_rename(window, cx)),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .right(s(6.))
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(self.main_menu(loaded)),
+                    ),
             )
             .child(
                 div()
@@ -334,6 +399,8 @@ impl Render for AppView {
                 this.processor.update(cx, |p, cx| p.pick_audio(window, cx));
             }))
             .on_action(cx.listener(|this, _: &ApplyToFolder, window, cx| this.apply_to_folder(window, cx)))
+            .on_action(cx.listener(|this, _: &RenameProcessed, window, cx| this.toggle_rename(window, cx)))
+            .relative()
             .bg(f.layer)
             .font_family(fluent::ui_font())
             .text_color(f.text1)
@@ -346,7 +413,77 @@ impl Render for AppView {
                     .child(self.render_sidebar(&f, sidebar_w, cx))
                     .child(div().flex_1().min_w_0().h_full().child(self.processor.clone())),
             )
+            // Rename Files: preko sadržaja s desna, ispod title bar-a (dugmad
+            // prozora ostaju dostupna); klik na zatamnjeni deo ga zatvara
+            .when(self.rename_open, |d| {
+                d.child(
+                    div()
+                        .id("rename-shade")
+                        .absolute()
+                        .top(s(HEADER_HEIGHT))
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .bg(black().opacity(0.25))
+                        .on_click(cx.listener(|this, _, window, cx| this.close_rename(window, cx))),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(s(HEADER_HEIGHT))
+                        .right_0()
+                        .bottom_0()
+                        .w(px(rename::PANEL_WIDTH))
+                        .border_l_1()
+                        .border_color(f.stroke)
+                        .shadow_lg()
+                        .occlude()
+                        .child(self.rename.clone()),
+                )
+            })
     }
+}
+
+impl AppView {
+    /// Glavni meni (Linux: open-menu u sidebar header-u)
+    fn main_menu(&self, loaded: bool) -> impl IntoElement {
+        let focus = self.focus.clone();
+        Button::new("main-menu")
+            .ghost()
+            .tooltip("Main Menu")
+            .child(glyph(icon::MENU))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                menu.min_w(px(240.))
+                    .action_context(focus.clone())
+                    .menu("Add Video", Box::new(OpenVideo))
+                    .menu("Add Audio", Box::new(AddAudio))
+                    .menu("Add Subtitle", Box::new(AddSubtitle))
+                    .separator()
+                    .menu_with_disabled("Apply to Folder…", Box::new(ApplyToFolder), !loaded)
+                    .menu("Rename Processed Files…", Box::new(RenameProcessed))
+                    .separator()
+                    .menu_with_disabled("Preferences", Box::new(Preferences), true)
+                    .menu_with_disabled("Keyboard Shortcuts", Box::new(ShowShortcuts), true)
+                    .separator()
+                    .menu_with_disabled("About MKV Processor", Box::new(About), true)
+            })
+    }
+}
+
+/// Dugme sa ikonicom u title bar-u. Reaguje na mouse down: u Windows title bar-u
+/// otpuštanje tastera „pojede“ petlja pomeranja prozora, pa on_click ne stigne.
+fn title_bar_button(
+    id: &'static str,
+    ch: char,
+    tooltip: &'static str,
+    on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+            cx.stop_propagation();
+            on_press(e, window, cx);
+        })
+        .child(Button::new(id).ghost().tooltip(tooltip).child(glyph(ch)))
 }
 
 /// Oznaka engine-a u header-u (Linux: .engine-indicator .engine-ffmpeg)
@@ -406,10 +543,12 @@ fn main() {
             KeyBinding::new("ctrl-t", AddSubtitle, None),
             KeyBinding::new("ctrl-m", AddAudio, None),
             KeyBinding::new("ctrl-shift-a", ApplyToFolder, None),
+            KeyBinding::new("ctrl-shift-r", RenameProcessed, None),
         ]);
         files::bind_keys(cx);
         confirm::bind_keys(cx);
         queue::bind_keys(cx);
+        rename::bind_keys(cx);
         // MKVP_THEME=dark|light za testiranje; inače prati Windows
         let dark = match std::env::var("MKVP_THEME").as_deref() {
             Ok("dark") => true,
