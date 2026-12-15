@@ -247,16 +247,14 @@ pub fn effective_engine() -> String {
 /// Tooltip oznake engine-a u zaglavlju (klik prebacuje na drugi)
 pub fn engine_tooltip(id: &str) -> &'static str {
     if id == "mkvmerge" {
-        "Processing engine: MKVMerge (MKVToolNix)
-         • Native Matroska muxing, full BCP 47 language tags
-         • External audio is muxed as-is (no volume or format conversion)
-
+        "Processing engine: MKVMerge (MKVToolNix)\n\
+         • Native Matroska muxing, full BCP 47 language tags\n\
+         • External audio is muxed as-is (no volume or format conversion)\n\n\
          Click to switch to FFmpeg"
     } else {
-        "Processing engine: FFmpeg
-         • Universal format support
-         • External audio volume and format conversion
-
+        "Processing engine: FFmpeg\n\
+         • Universal format support\n\
+         • External audio volume and format conversion\n\n\
          Click to switch to MKVMerge"
     }
 }
@@ -322,6 +320,14 @@ mod tests {
 
         let enc = CatalogKind::SubtitleEncoding;
         assert!(enc.filter(&enc.all_ids(), "windows-1250").iter().any(|c| c == "cp1250"));
+    }
+
+    #[test]
+    fn engine_tooltip_has_no_indent() {
+        for id in ["ffmpeg", "mkvmerge"] {
+            assert!(engine_tooltip(id).lines().all(|l| !l.starts_with(' ')));
+        }
+        assert!(engine_tooltip("ffmpeg").ends_with("\n\nClick to switch to MKVMerge"));
     }
 
     #[test]
