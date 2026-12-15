@@ -653,6 +653,7 @@ impl FilesView {
                     Some(e) => match e.kind {
                         FileKind::Video => Some("Open Video"),
                         FileKind::Subtitle => Some("Add Subtitle to Video"),
+                        FileKind::Audio => Some("Add Audio Track to Video"),
                         _ => None,
                     },
                     None => None,

@@ -158,12 +158,24 @@ impl ProcessorView {
             self.load_video(video.clone(), window, cx);
             return;
         }
+        // Poruke kao u Linux Files tabu
         if extras.is_empty() {
-            window.push_notification(Notification::warning("Drop a video (MKV, MP4…), a subtitle or an audio track."), cx);
+            let text = match paths {
+                [one] => format!("\u{201c}{}\u{201d} can't be opened here", utils::get_filename_from_path(&one.to_string_lossy())),
+                _ => "Drop a video (MKV, MP4…), a subtitle or an audio track.".to_string(),
+            };
+            window.push_notification(Notification::warning(text), cx);
             return;
         }
         if !self.loaded() {
-            window.push_notification(Notification::warning("Open a video first, then add subtitles or audio."), cx);
+            let text = if extras.iter().all(|p| file_types::is_audio(p)) {
+                "Load a video first, then add the audio track"
+            } else if extras.iter().all(|p| file_types::is_subtitle(p)) {
+                "Load a video first, then add the subtitle"
+            } else {
+                "Load a video first, then add subtitles or audio"
+            };
+            window.push_notification(Notification::warning(text), cx);
             return;
         }
         self.add_extras(&extras, window, cx);
