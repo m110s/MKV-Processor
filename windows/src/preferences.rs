@@ -19,6 +19,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     menu::DropdownMenu as _,
     radio::Radio,
+    scroll::ScrollableElement as _,
     switch::Switch,
     tooltip::Tooltip,
 };
@@ -109,6 +110,7 @@ pub struct PreferencesView {
     page_scroll: ScrollHandle,
     /// Skrol svake liste (po `kind_ix`)
     list_scrolls: [ScrollHandle; 4],
+    add_scroll: ScrollHandle,
     /// Posle Add: lista skroluje do nove stavke na dnu (kao Linux scroll_to_end)
     scroll_list_end: Option<CatalogKind>,
     _subscriptions: Vec<Subscription>,
@@ -140,6 +142,7 @@ impl PreferencesView {
             page_scroll: ScrollHandle::new(),
             list_scrolls: Default::default(),
             scroll_list_end: None,
+            add_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -288,13 +291,21 @@ impl Render for PreferencesView {
                     .ok();
                 })))
                 .child(
+                    // Scrollbar u desnoj margini dijaloga (−12 / +12): ne prekriva kartice
                     div()
-                        .id(("prefs-page", self.page))
+                        .relative()
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.page_scroll)
-                        .child(div().flex().flex_col().gap(s(24.)).pb(s(12.)).children(page)),
+                        .mr(s(-12.))
+                        .child(
+                            div()
+                                .id(("prefs-page", self.page))
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.page_scroll)
+                                .child(div().flex().flex_col().gap(s(24.)).pb(s(12.)).pr(s(12.)).children(page)),
+                        )
+                        .vertical_scrollbar(&self.page_scroll),
                 )
                 .into_any_element()
         };
@@ -845,16 +856,19 @@ impl PreferencesView {
                         .into_any_element()
                 })
         });
+        let scroll = &self.list_scrolls[kind_ix(kind)];
         card(f)
             .overflow_hidden()
+            .relative()
             .child(
                 div()
                     .id(SharedString::from(format!("list-{kind:?}")))
                     .max_h(s(MAX_LIST_HEIGHT))
                     .overflow_y_scroll()
-                    .track_scroll(&self.list_scrolls[kind_ix(kind)])
+                    .track_scroll(scroll)
                     .children(rows),
             )
+            .vertical_scrollbar(scroll)
             .into_any_element()
     }
 
@@ -930,11 +944,18 @@ impl PreferencesView {
                 .into_any_element()
         } else {
             div()
-                .id("add-results")
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .child(card(f).overflow_hidden().children(rows))
+                .child(
+                    div()
+                        .id("add-results")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.add_scroll)
+                        .child(card(f).overflow_hidden().children(rows)),
+                )
+                .vertical_scrollbar(&self.add_scroll)
                 .into_any_element()
         };
 

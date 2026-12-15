@@ -6,7 +6,7 @@ use crate::confirm;
 use crate::fluent::{fluent, glyph, glyph_sized, icon, s};
 use crate::widgets::{ActionKind, action_button, card};
 use gpui_kit::component::{
-    Sizable as _, WindowExt as _,
+    Sizable as _, TitleBar, WindowExt as _,
     input::{Input, InputEvent, InputState},
     notification::Notification,
     scroll::ScrollableElement as _,
@@ -267,18 +267,30 @@ impl Render for RenamePanel {
             .flex()
             .flex_col()
             .bg(f.layer_solid)
-            // Header „Rename Files“ (Linux: HeaderBar bez dugmadi prozora)
+            // Header „Rename Files“ (Linux: HeaderBar panela preko cele aplikacije).
+            // Panel pokriva i title bar prozora, pa je header sopstveni TitleBar:
+            // dugmad prozora i pomeranje prozora rade i dok je panel otvoren.
+            // Naslov je centriran na ceo panel (preklop bez hitbox-a, ne smeta dugmadi).
             .child(
                 div()
-                    .h(s(47.))
+                    .relative()
                     .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_b_1()
-                    .border_color(f.stroke)
-                    .bg(f.chrome_solid)
-                    .child(div().text_base().font_weight(FontWeight::BOLD).child(rename::PANEL_TITLE)),
+                    .child(
+                        TitleBar::new()
+                            .pl_0()
+                            .h(s(47.))
+                            .bg(f.chrome_solid)
+                            .border_color(f.stroke),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().text_base().font_weight(FontWeight::BOLD).child(rename::PANEL_TITLE)),
+                    ),
             )
             // Folder
             .child(

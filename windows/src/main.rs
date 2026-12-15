@@ -499,8 +499,9 @@ impl Render for AppView {
                     .child(self.render_sidebar(&f, sidebar_w, cx))
                     .child(div().flex_1().min_w_0().h_full().child(self.processor.clone())),
             )
-            // Rename Files: preko sadržaja s desna, ispod title bar-a (dugmad
-            // prozora ostaju dostupna); klik na zatamnjeni deo ga zatvara
+            // Rename Files: preko cele aplikacije s desna, i preko title bar-a (kao
+            // Linux); panel ima svoj title bar sa dugmadima prozora. Klik na
+            // zatamnjeni deo ga zatvara
             .when(self.rename_open || self.rename_closing, |d| {
                 // Panel klizi s desne ivice (WinUI: ulaz ease-out, izlaz brži, ubrzava);
                 // zatamnjenje prati isti tok
@@ -516,11 +517,12 @@ impl Render for AppView {
                     div()
                         .id("rename-shade")
                         .absolute()
-                        .top(s(HEADER_HEIGHT))
+                        .top_0()
                         .left_0()
                         .right_0()
                         .bottom_0()
-                        .when(open, |d| d.on_click(cx.listener(|this, _, window, cx| this.close_rename(window, cx))))
+                        // occlude: ispod je title bar prozora — klik zatvara panel, ne pomera prozor
+                        .when(open, |d| d.occlude().on_click(cx.listener(|this, _, window, cx| this.close_rename(window, cx))))
                         .with_animation(
                             ElementId::NamedInteger("rename-shade".into(), self.rename_anim as u64),
                             animation.clone(),
@@ -530,7 +532,7 @@ impl Render for AppView {
                 .child(
                     div()
                         .absolute()
-                        .top(s(HEADER_HEIGHT))
+                        .top_0()
                         .bottom_0()
                         .w(px(width))
                         .border_l_1()

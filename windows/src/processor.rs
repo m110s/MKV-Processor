@@ -95,6 +95,10 @@ pub struct ProcessorView {
     selected_stream: Option<usize>,
     /// Fokus tabele traka (prečice i kontekst meni rade nad izabranom trakom)
     streams_focus: FocusHandle,
+    /// Fajl se prevlači preko zone početne stranice (Linux: .drop-active)
+    drop_hover: bool,
+    /// Svaki ulazak u zonu = nov ID animacije (zona se ponovo pojavljuje postepeno)
+    drop_enter: u64,
     /// Polje „Title“ u panelu izabrane trake
     track_title: Entity<InputState>,
     /// Provera preklapanja dodatih SRT-ova (putanja → rezultat)
@@ -152,6 +156,8 @@ impl ProcessorView {
             title,
             selected_stream: None,
             streams_focus: cx.focus_handle(),
+            drop_hover: false,
+            drop_enter: 0,
             track_title,
             srt_checks: HashMap::new(),
             audio_delay,
@@ -248,6 +254,8 @@ impl ProcessorView {
     /// Fajlovi iz Explorera, Files taba ili dijaloga: video se učitava,
     /// titlovi i audio se dodaju kao trake
     pub fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        // Spušteno: sledeće prevlačenje počinje bez "drop-active" izgleda
+        self.drop_hover = false;
         if self.busy() {
             return;
         }
@@ -788,11 +796,26 @@ impl ProcessorView {
     // ── Prikaz (mere kao u Linux/GTK verziji) ────────────────────────────────
 
     /// Početna stranica (Linux: create_drag_drop_page): velika zona za prevlačenje
+    /// Prevlačenje preko zone početne stranice: ulazak / izlazak (pozicija u odnosu na zonu)
+    fn set_drop_hover(&mut self, inside: bool, cx: &mut Context<Self>) {
+        if inside != self.drop_hover {
+            self.drop_hover = inside;
+            if inside {
+                self.drop_enter += 1;
+            }
+            cx.notify();
+        }
+    }
+
     fn render_start_page(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         let accent = f.accent;
+        // Linux (.dnd-area.drop-active): pozadina accent 0.15 ↔ 0.25, puls 1,5 s,
+        // ulazak postepeno (200 ms), naslov „Release to Open the Video“
+        let active = self.drop_hover && cx.has_active_drag();
         div().size_full().p(s(12.)).child(
             div()
                 .id("start-zone")
+                .relative()
                 .size_full()
                 .flex()
                 .items_center()
@@ -804,17 +827,52 @@ impl ProcessorView {
                 .border_dashed()
                 .border_color(f.text3.opacity(0.5))
                 .hover(move |s| s.border_color(accent).bg(accent.opacity(0.08)))
-                .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent).bg(accent.opacity(0.15)))
-                .drag_over::<DraggedFiles>(move |style, _, _, _| style.border_color(accent).bg(accent.opacity(0.15)))
+                .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent))
+                .drag_over::<DraggedFiles>(move |style, _, _, _| style.border_color(accent))
+                .on_drag_move::<ExternalPaths>(cx.listener(|this, e: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    this.set_drop_hover(e.bounds.contains(&e.event.position), cx)
+                }))
+                .on_drag_move::<DraggedFiles>(cx.listener(|this, e: &DragMoveEvent<DraggedFiles>, _, cx| {
+                    this.set_drop_hover(e.bounds.contains(&e.event.position), cx)
+                }))
+                .when(active, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(
+                                div().size_full().rounded(px(9.)).with_animation(
+                                    "drop-pulse",
+                                    Animation::new(Duration::from_millis(1500)).repeat(),
+                                    move |d, t| {
+                                        let wave = 0.5 - 0.5 * (t * std::f32::consts::TAU).cos();
+                                        d.bg(accent.opacity(0.15 + 0.10 * wave))
+                                    },
+                                ),
+                            )
+                            .with_animation(
+                                ElementId::NamedInteger("drop-fade".into(), self.drop_enter),
+                                Animation::new(Duration::from_millis(200)).with_easing(ease_in_out),
+                                |d, t| d.opacity(t),
+                            ),
+                    )
+                })
                 .child(
                     div()
+                        .relative()
                         .max_w(s(560.))
                         .flex()
                         .flex_col()
                         .items_center()
                         .gap(s(12.))
                         .child(glyph_sized(icon::VIDEO, 96.).mb(s(12.)).text_color(f.accent))
-                        .child(div().text_size(s(26.)).font_weight(FontWeight::EXTRA_BOLD).text_center().child("Drop a Video Here"))
+                        .child(
+                            div()
+                                .text_size(s(26.))
+                                .font_weight(FontWeight::EXTRA_BOLD)
+                                .text_center()
+                                .child(if active { "Release to Open the Video" } else { "Drop a Video Here" }),
+                        )
                         .child(dim_label(f).text_center().child(if self.analyzing {
                             self.status.clone()
                         } else {
