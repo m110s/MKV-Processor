@@ -2,16 +2,13 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 
 mod app;
-mod catalog;
-mod catalog_iso639_3;
-mod models;
-mod processing;
-mod apply_folder;
-mod queue_qc;
-mod settings;
 mod sidebar;
 mod ui;
 mod utils;
+
+// Logika bez UI-ja je u crates/mkv-core (deli je i Windows/gpui verzija);
+// ovi `use` čuvaju stare putanje `crate::processing::…`, `crate::models::…` itd.
+use mkv_core::{apply_folder, catalog, models, processing, queue_qc, settings};
 
 use app::MkvProcessorApp;
 

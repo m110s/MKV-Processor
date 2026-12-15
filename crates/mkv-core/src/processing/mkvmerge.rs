@@ -12,7 +12,6 @@
 //   advanced  — + eksterni SRT-ovi i eksterni audio (jezik, naziv, flagovi, delay);
 //               volume/format konverzija nije moguća (mkvmerge ne transkoduje)
 
-use std::process::Command;
 
 use crate::models::{AppState, Stream};
 
@@ -27,7 +26,7 @@ pub(crate) struct MkvIdentity {
 
 impl MkvIdentity {
     pub fn probe(input: &str) -> Result<Self, String> {
-        let out = Command::new("mkvmerge")
+        let out = super::tools::command("mkvmerge")
             .args(["-J", input])
             .output()
             .map_err(|e| format!("Could not run mkvmerge -J: {}", e))?;

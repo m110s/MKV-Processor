@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use crate::app::config::ConfigManager;
+use crate::processing::tools;
 use crate::models::AppState;
 use crate::processing::generate_output_filename;
 use crate::processing::runner::{run_tool, JobEvent, JobOutcome, Tool, ToolResult};
@@ -77,7 +77,7 @@ fn run(state: &AppState, cancel: &AtomicBool, events: &Sender<JobEvent>) -> JobO
     if tool == Tool::Ffmpeg {
         let edits = crate::processing::ffmpeg::bcp47_track_edits(state);
         if !edits.is_empty() {
-            if ConfigManager::is_engine_available("mkvpropedit") {
+            if tools::is_available("mkvpropedit") {
                 let _ = events.send(JobEvent::Phase("Finalizing language tags…".to_string()));
                 let mut pe_args = vec![output_file.clone()];
                 for (selector, tag) in &edits {
@@ -150,7 +150,7 @@ fn run_extract(state: &AppState, cancel: &AtomicBool, events: &Sender<JobEvent>)
     let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let matroska = matches!(ext.as_str(), "mkv" | "mka" | "mks" | "webm");
 
-    let (tool, args) = if matroska && ConfigManager::is_engine_available("mkvextract") {
+    let (tool, args) = if matroska && tools::is_available("mkvextract") {
         // mkvextract: sve trake u jednom prolazu
         let identity = match crate::processing::mkvmerge::MkvIdentity::probe(&input_file) {
             Ok(i) => i,

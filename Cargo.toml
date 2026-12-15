@@ -1,3 +1,8 @@
+[workspace]
+members = [".", "crates/mkv-core"]
+# windows/ = gpui verzija, ima svoj workspace (GPUI ne ulazi u Linux/Flatpak build)
+exclude = ["windows"]
+
 [package]
 name = "mkv-processor"
 version = "1.1.2"
@@ -7,12 +12,10 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/m110s/MKV-Processor"
 
 [dependencies]
+mkv-core = { path = "crates/mkv-core" }
 gtk4 = { version = "0.11", features = ["v4_22"] }
 libadwaita = { version = "0.9", features = ["v1_9"] }
 gdk4 = "0.11"
 regex = "1.0"
 dirs = "5.0"
-serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-chrono = { version = "0.4", features = ["serde"] }
-chardet = "0.2"

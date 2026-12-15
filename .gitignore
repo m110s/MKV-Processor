@@ -1,4 +1,5 @@
 /target
+/windows/target
 # Flatpak build (lokalno)
 /builddir
 /build-dir

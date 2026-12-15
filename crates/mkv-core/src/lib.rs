@@ -1,0 +1,12 @@
+//! mkv-core — sve što MKV Processor radi bez UI-ja: analiza fajla (ffprobe),
+//! modeli, podešavanja, katalozi jezika/encoding-a, pravljenje FFmpeg/MKVToolNix
+//! komandi i pokretanje poslova. Koriste ga i GTK (Linux) i gpui (Windows) UI.
+
+pub mod apply_folder;
+pub mod catalog;
+mod catalog_iso639_3;
+pub mod models;
+pub mod processing;
+pub mod queue_qc;
+pub mod settings;
+pub mod utils;

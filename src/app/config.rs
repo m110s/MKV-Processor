@@ -1,7 +1,5 @@
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::OnceLock;
 use libadwaita as adw;
 
 use crate::models::RecentFile;
@@ -184,16 +182,8 @@ impl ConfigManager {
 
     /// Da li je alat dostupan — proverava se jednom po pokretanju (keširano).
     pub fn is_engine_available(engine: &str) -> bool {
-        static FFMPEG: OnceLock<bool> = OnceLock::new();
-        static MKVMERGE: OnceLock<bool> = OnceLock::new();
-        static MKVPROPEDIT: OnceLock<bool> = OnceLock::new();
-        static MKVEXTRACT: OnceLock<bool> = OnceLock::new();
-        let probe = |bin: &str, arg: &str| Command::new(bin).arg(arg).output().is_ok();
         match engine {
-            "ffmpeg" => *FFMPEG.get_or_init(|| probe("ffmpeg", "-version")),
-            "mkvmerge" => *MKVMERGE.get_or_init(|| probe("mkvmerge", "--version")),
-            "mkvpropedit" => *MKVPROPEDIT.get_or_init(|| probe("mkvpropedit", "--version")),
-            "mkvextract" => *MKVEXTRACT.get_or_init(|| probe("mkvextract", "--version")),
+            "ffmpeg" | "mkvmerge" | "mkvpropedit" | "mkvextract" => crate::processing::tools::is_available(engine),
             _ => false,
         }
     }

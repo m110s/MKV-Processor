@@ -4,14 +4,12 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::process::Command;
 
 use crate::app::MkvProcessorApp;
-use crate::processing::parse_streams_with_duration;
+use crate::processing::probe::{analyze_with_ffmpeg, detect_audio_codec};
 use crate::utils::{get_filename_from_path, parse_mkv_title_from_filename, detect_srt_encoding, EncodingDetectionResult};
 use crate::app::config::ConfigManager;
 use crate::ui::catalog_combo;
-use crate::models::Stream;
 
 impl MkvProcessorApp {
     pub fn load_video_file(&mut self, file_path: String) {
@@ -720,27 +718,6 @@ impl MkvProcessorApp {
     }
 }
 
-// 🎯 EXISTING: FFmpeg analysis (rename for clarity)
-pub(crate) fn analyze_with_ffmpeg(file_path: &str) -> Result<(Vec<Stream>, Option<f64>), String> {
-    // Use existing ffprobe logic
-    match Command::new("ffprobe")
-        .args(&["-v", "quiet", "-show_streams", "-show_format", "-show_chapters", file_path])
-        .output()
-    {
-        Ok(output) => {
-            if output.status.success() {
-                let output_str = String::from_utf8_lossy(&output.stdout).to_string();
-                parse_streams_with_duration(&output_str)
-                    .map_err(|e| format!("FFmpeg parsing error: {:?}", e))
-            } else {
-                let error = String::from_utf8_lossy(&output.stderr);
-                Err(format!("FFprobe error: {}", error))
-            }
-        }
-        Err(e) => Err(format!("FFprobe launch error: {}", e))
-    }
-}
-
 // 🎯 HELPER: Update engine indicator from app instance
 pub fn update_engine_indicator_for_app(app: &MkvProcessorApp) {
     let engine = app.state.borrow().processing_engine.clone();
@@ -790,33 +767,6 @@ pub fn update_engine_indicator_for_app(app: &MkvProcessorApp) {
         }
     }
 }
-
-/// Detect audio codec from file extension
-pub(crate) fn detect_audio_codec(file_path: &str) -> String {
-    let extension = std::path::Path::new(file_path)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-
-    match extension.as_str() {
-        "aac" => "aac",
-        "ac3" => "ac3",
-        "eac3" | "ec3" => "eac3",
-        "dts" => "dts",
-        "mp3" => "mp3",
-        "opus" => "opus",
-        "ogg" => "vorbis",
-        "flac" => "flac",
-        "wav" => "pcm_s16le",
-        "m4a" => "aac",
-        "wma" => "wmav2",
-        "ape" => "ape",
-        "truehd" => "truehd",
-        _ => "unknown",
-    }.to_string()
-}
-
 /// Paneli sa podešavanjima izabranog eksternog stream-a (titl / audio).
 /// Vidljiv je najviše jedan — onaj čiji je stream izabran u listi.
 #[derive(Clone)]

@@ -605,17 +605,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "mkv-processor"
+name = "mkv-core"
 version = "1.1.2"
 dependencies = [
  "chardet",
  "chrono",
  "dirs",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mkv-processor"
+version = "1.1.2"
+dependencies = [
+ "dirs",
  "gdk4",
  "gtk4",
  "libadwaita",
+ "mkv-core",
  "regex",
- "serde",
  "serde_json",
 ]
 

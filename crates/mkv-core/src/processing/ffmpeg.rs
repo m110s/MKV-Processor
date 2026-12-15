@@ -937,7 +937,7 @@ fn attachment_and_chapter_args(state: &AppState, input: usize, explicit_metadata
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use crate::processing::tools;
 
     fn stream(index: usize, kind: &str, codec: &str, lang: &str, title: &str) -> Stream {
         let mut s = Stream::new(index, kind.into(), codec.into(), Some(lang.into()), Some(title.into()), false, false);
@@ -987,12 +987,12 @@ mod tests {
     }
 
     fn run(cmd: &str, args: &[&str]) {
-        let out = Command::new(cmd).args(args).output().unwrap();
+        let out = tools::command(cmd).args(args).output().unwrap();
         assert!(out.status.success(), "{cmd} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
     fn probe(file: &Path) -> serde_json::Value {
-        let out = Command::new("ffprobe")
+        let out = tools::command("ffprobe")
             .args(["-v", "error", "-show_streams", "-of", "json"])
             .arg(file)
             .output()
@@ -1001,7 +1001,7 @@ mod tests {
     }
 
     fn subtitle_text(file: &Path, n: usize) -> String {
-        let out = Command::new("ffmpeg")
+        let out = tools::command("ffmpeg")
             .args(["-v", "error", "-i"])
             .arg(file)
             .args(["-map", &format!("0:s:{n}"), "-f", "srt", "-"])
@@ -1074,10 +1074,15 @@ mod tests {
         let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         run("ffmpeg", &refs);
         check_output(&out);
+        if !tools::is_available("mkvpropedit") || !tools::is_available("mkvmerge") {
+            eprintln!("MKVToolNix not installed: skipping the mkvpropedit/mkvmerge part");
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
         for (sel, tag) in bcp47_track_edits(&st) {
             run("mkvpropedit", &[out.to_str().unwrap(), "--edit", &sel, "--set", &format!("language={tag}")]);
         }
-        let mk = Command::new("mkvmerge").arg("-J").arg(&out).output().unwrap();
+        let mk = tools::command("mkvmerge").arg("-J").arg(&out).output().unwrap();
         let mk: serde_json::Value = serde_json::from_slice(&mk.stdout).unwrap();
         assert_eq!(mk["tracks"][1]["properties"]["language_ietf"], "sr-Latn");
 
@@ -1085,7 +1090,7 @@ mod tests {
         let out = dir.join("mm.mkv");
         let args = crate::processing::mkvmerge::build_mkvmerge_args(&st, &src_s, out.to_str().unwrap()).unwrap();
         let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        let status = Command::new("mkvmerge").args(&refs).status().unwrap();
+        let status = tools::command("mkvmerge").args(&refs).status().unwrap();
         assert!(status.code().unwrap_or(2) < 2, "mkvmerge {refs:?}");
         check_output(&out);
         let _ = std::fs::remove_dir_all(&dir);

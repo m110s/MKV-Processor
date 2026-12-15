@@ -472,7 +472,7 @@ pub fn prepare(source: &AppState, candidate: Candidate) -> Prepared {
         return Prepared { candidate, state: Some(st), warnings: Vec::new(), notes: Vec::new(), error: None };
     }
     let path = candidate.video.to_string_lossy().to_string();
-    let (streams, duration) = match crate::app::file_operations::analyze_with_ffmpeg(&path) {
+    let (streams, duration) = match crate::processing::probe::analyze_with_ffmpeg(&path) {
         Ok(r) => r,
         Err(e) => return Prepared { candidate, state: None, warnings: Vec::new(), notes: Vec::new(), error: Some(e) },
     };
@@ -496,7 +496,7 @@ pub fn prepare(source: &AppState, candidate: Candidate) -> Prepared {
                     }
                 });
                 let codec = (m.kind == FileKind::Audio)
-                    .then(|| crate::app::file_operations::detect_audio_codec(&path_str));
+                    .then(|| crate::processing::probe::detect_audio_codec(&path_str));
                 ExternalFile { path: p.clone(), encoding, codec }
             });
             (m.source_index, file)

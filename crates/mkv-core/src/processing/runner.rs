@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -137,7 +137,7 @@ pub fn run_tool(
 ) -> ToolResult {
     println!("▶️ {} {:?}", tool.binary(), args);
 
-    let mut child = match Command::new(tool.binary())
+    let mut child = match super::tools::command(tool.binary())
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
