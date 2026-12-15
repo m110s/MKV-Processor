@@ -7,6 +7,7 @@
 
 mod track_panel;
 
+use crate::confirm;
 use crate::files::DraggedFiles;
 use crate::recent::{RecentList, recent_button};
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
@@ -24,6 +25,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mkv_core::models::app_state::ProcessingOptions;
 use mkv_core::models::{AppState, Stream};
+use mkv_core::process_check;
 use mkv_core::processing::runner::{JobEvent, JobOutcome};
 use mkv_core::processing::{job, probe};
 use mkv_core::utils::srt_check::{self, SrtCheck};
@@ -378,6 +380,34 @@ impl ProcessorView {
             JobKind::Extract => self.loaded() && self.state.streams.iter().any(|s| s.selected && !s.is_external()),
         };
         if self.busy() || !ready {
+            return;
+        }
+        // Izbor traka koji je skoro sigurno greška (npr. posle Extract-a ostao
+        // isključen video) — pitaj pre obrade; Extract se ne proverava
+        if kind == JobKind::Process {
+            let issues = process_check::check(&self.state);
+            if !issues.is_empty() {
+                let this = cx.entity().downgrade();
+                confirm::open_check(
+                    window,
+                    cx,
+                    confirm::Check {
+                        title: process_check::DIALOG_TITLE.into(),
+                        warnings: issues.iter().map(|i| (i.title().into(), i.detail().into())).collect(),
+                        ok_text: process_check::PROCEED_LABEL.into(),
+                    },
+                    move |window, cx| {
+                        let _ = this.update(cx, |this, cx| this.launch_job(kind, window, cx));
+                    },
+                );
+                return;
+            }
+        }
+        self.launch_job(kind, window, cx);
+    }
+
+    fn launch_job(&mut self, kind: JobKind, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
             return;
         }
         if !mkv_core::processing::tools::is_available("ffmpeg") {

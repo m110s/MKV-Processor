@@ -311,6 +311,27 @@ pub fn setup_process_button_handler(app_instance: Rc<RefCell<MkvProcessorApp>>, 
             return; // tek pokrenuto — Cancel se aktivira posle ~1s (sprečava dvoklik)
         }
 
+        // Izbor traka koji je skoro sigurno greška (npr. posle Extract-a ostao
+        // isključen video) — pitaj pre obrade
+        let issues = crate::process_check::check(&app_ref.state.borrow());
+        if !issues.is_empty() {
+            drop(app_ref);
+            let app_proceed = app_clone.clone();
+            crate::ui::check_dialog::present(
+                Some(button.upcast_ref()),
+                crate::process_check::DIALOG_TITLE,
+                &crate::process_check::format_markup(&issues),
+                crate::process_check::PROCEED_LABEL,
+                true,
+                move || {
+                    if let Ok(mut app_ref) = app_proceed.try_borrow_mut() {
+                        app_ref.start_processing_with_bash_progress();
+                    }
+                },
+            );
+            return;
+        }
+
         app_ref.start_processing_with_bash_progress();
     });
 }

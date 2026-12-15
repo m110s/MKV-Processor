@@ -4,11 +4,12 @@
 //! Here the buttons have one selection, shown with the Windows focus ring:
 //! Left/Right/Tab move it, Enter/Space press the selected button, Esc cancels.
 
-use crate::fluent::fluent;
+use crate::fluent::{fluent, glyph_sized, icon, s};
 use gpui_kit::component::{
     WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -44,8 +45,25 @@ pub struct Confirm {
     pub default: Default,
 }
 
+/// Provera pre obrade — isti raspored kao Linux dijalog (Queue Quality Check /
+/// Check Before Processing): naslov po sredini, upozorenja, dva jednaka dugmeta.
+pub struct Check {
+    pub title: SharedString,
+    /// (naslov, objašnjenje) po upozorenju
+    pub warnings: Vec<(SharedString, SharedString)>,
+    pub ok_text: SharedString,
+}
+
 const CANCEL: usize = 0;
 const OK: usize = 1;
+
+/// Linux #e66100 (⚠ u Pango tekstu provere)
+const WARN_COLOR: u32 = 0xe66100;
+
+enum Body {
+    Alert { title: SharedString, description: SharedString },
+    Check { title: SharedString, warnings: Vec<(SharedString, SharedString)> },
+}
 
 pub fn open(
     window: &mut Window,
@@ -53,7 +71,32 @@ pub fn open(
     spec: Confirm,
     on_ok: impl Fn(&mut Window, &mut App) + 'static,
 ) {
-    let selected = Rc::new(Cell::new(if spec.default == Default::Ok { OK } else { CANCEL }));
+    let body = Body::Alert { title: spec.title, description: spec.description };
+    open_with(window, cx, body, spec.ok_text, spec.danger, spec.default, on_ok);
+}
+
+/// Upozorenja pre obrade: Cancel je izabran (Enter ne potvrđuje slučajno)
+pub fn open_check(
+    window: &mut Window,
+    cx: &mut App,
+    spec: Check,
+    on_ok: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let body = Body::Check { title: spec.title, warnings: spec.warnings };
+    open_with(window, cx, body, spec.ok_text, true, Default::Cancel, on_ok);
+}
+
+fn open_with(
+    window: &mut Window,
+    cx: &mut App,
+    body: Body,
+    ok_text: SharedString,
+    danger: bool,
+    default: Default,
+    on_ok: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let selected = Rc::new(Cell::new(if default == Default::Ok { OK } else { CANCEL }));
+    let equal = matches!(body, Body::Check { .. });
     let focus = cx.focus_handle();
     let focused = Rc::new(Cell::new(false));
     let on_ok: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(on_ok);
@@ -80,6 +123,7 @@ pub fn open(
 
         let ring = |ix: usize, button: Button| {
             div()
+                .when(equal, |d| d.flex_1())
                 .p(px(2.))
                 .rounded(px(6.))
                 .border_2()
@@ -110,14 +154,16 @@ pub fn open(
                 Button::new("confirm-cancel")
                     .label("Cancel")
                     .min_w(px(96.))
+                    .when(equal, |b| b.w_full())
                     .on_click(move |_, window, cx| p2(CANCEL, window, cx)),
             ))
             .child(ring(
                 OK,
                 Button::new("confirm-ok")
-                    .label(spec.ok_text.clone())
+                    .label(ok_text.clone())
                     .min_w(px(96.))
-                    .with_variant(if spec.danger {
+                    .when(equal, |b| b.w_full())
+                    .with_variant(if danger {
                         ButtonVariant::Danger
                     } else {
                         ButtonVariant::Primary
@@ -128,9 +174,31 @@ pub fn open(
         // Enter that reaches the dialog itself (focus outside the buttons)
         // still follows the selection.
         let (sel_ok, on_ok) = (selected.clone(), on_ok.clone());
+        let alert = match &body {
+            Body::Alert { title, description } => alert.title(title.clone()).description(description.clone()),
+            Body::Check { title, warnings } => alert.child(
+                div().flex().flex_col()
+                    .w_full()
+                    .items_center()
+                    .gap(s(12.))
+                    .pt(s(8.))
+                    .child(div().text_size(s(20.)).font_weight(FontWeight::BOLD).text_color(f.text1).child(title.clone()))
+                    .children(warnings.iter().map(|(title, detail)| {
+                        div().flex().flex_col()
+                            .items_center()
+                            .gap(s(2.))
+                            .child(
+                                div().flex().flex_row()
+                                    .gap(s(6.))
+                                    .items_center()
+                                    .child(glyph_sized(icon::WARNING, 14.).text_color(rgb(WARN_COLOR)))
+                                    .child(div().font_weight(FontWeight::BOLD).text_color(f.text1).child(title.clone())),
+                            )
+                            .child(div().text_color(f.text2).child(detail.clone()))
+                    })),
+            ),
+        };
         alert
-            .title(spec.title.clone())
-            .description(spec.description.clone())
             .footer(footer)
             .on_ok(move |_, window, cx| {
                 if sel_ok.get() == OK {

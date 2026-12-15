@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod info;
 mod catalog_iso639_3;
 pub mod models;
+pub mod process_check;
 pub mod processing;
 pub mod queue_qc;
 pub mod recent;

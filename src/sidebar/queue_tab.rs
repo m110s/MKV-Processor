@@ -1,7 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Label, ListBox, ListBoxRow, Orientation, ScrolledWindow, PolicyType, Separator, Image};
 use libadwaita as adw;
-use libadwaita::prelude::AdwDialogExt;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -579,80 +578,16 @@ pub fn create_queue_tab(app_instance: Rc<RefCell<MkvProcessorApp>>) -> GtkBox {
                 let report = crate::queue_qc::run_checks(&entries_snapshot, &qc);
                 let body = crate::queue_qc::format_summary(&report, &qc);
 
-                // Build a custom adw::Dialog instead of AdwAlertDialog —
-                // AlertDialog has an internal clamp that ignores content_width,
-                // forcing narrow text wrap regardless of margins. adw::Dialog
-                // gives us a plain container that respects set_content_width.
-                let dialog = adw::Dialog::new();
-                dialog.set_title("Queue Quality Check");
-                dialog.set_can_close(true);
-                // Note: don't call set_content_width — when set, adw::Dialog
-                // treats it as a hard fixed width and ignores natural content size.
-                // Width is driven entirely by body_label's max_width_chars below.
-
-                let content = GtkBox::new(Orientation::Vertical, 12);
-                content.set_margin_start(24);
-                content.set_margin_end(24);
-                content.set_margin_top(24);
-                content.set_margin_bottom(12);
-
-                let heading = Label::new(Some("Queue Quality Check"));
-                heading.add_css_class("title-2");
-                heading.set_halign(gtk4::Align::Center);
-                content.append(&heading);
-
-                let body_label = Label::new(None);
-                body_label.set_markup(&body);
-                body_label.set_use_markup(true);
-                body_label.set_wrap(true);
-                body_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
-                // width_chars = minimum natural width the label requests
-                // max_width_chars = wrap threshold; dialog grows up to this for longer text
-                body_label.set_width_chars(50);
-                body_label.set_max_width_chars(80);
-                body_label.set_justify(gtk4::Justification::Center);
-                body_label.set_xalign(0.5);
-                body_label.set_halign(gtk4::Align::Center);
-                body_label.set_hexpand(true);
-                body_label.set_selectable(false);
-                content.append(&body_label);
-
-                let button_box = GtkBox::new(Orientation::Horizontal, 8);
-                button_box.set_margin_top(12);
-                button_box.set_homogeneous(true);
-
-                let cancel_btn = Button::with_label("Cancel");
-                cancel_btn.set_hexpand(true);
-
-                let proceed_btn = Button::with_label("Process Queue");
-                proceed_btn.set_hexpand(true);
-                if report.has_warnings() {
-                    proceed_btn.add_css_class("destructive-action");
-                } else {
-                    proceed_btn.add_css_class("suggested-action");
-                }
-
-                button_box.append(&cancel_btn);
-                button_box.append(&proceed_btn);
-                content.append(&button_box);
-
-                dialog.set_child(Some(&content));
-
-                let dialog_cancel = dialog.clone();
-                cancel_btn.connect_clicked(move |_| {
-                    dialog_cancel.close();
-                });
-
-                let dialog_proceed = dialog.clone();
                 let start_processing_cc = start_processing.clone();
                 let btn_clone = btn.clone();
-                proceed_btn.connect_clicked(move |_| {
-                    dialog_proceed.close();
-                    start_processing_cc(&btn_clone);
-                });
-
-                let parent = btn.root().and_then(|r| r.downcast::<gtk4::Window>().ok());
-                dialog.present(parent.as_ref());
+                crate::ui::check_dialog::present(
+                    Some(btn.upcast_ref()),
+                    "Queue Quality Check",
+                    &body,
+                    "Process Queue",
+                    report.has_warnings(),
+                    move || start_processing_cc(&btn_clone),
+                );
                 return;
             }
 
