@@ -6,20 +6,39 @@ All processing logic comes from `../crates/mkv-core`, which the Linux version al
 Processing uses FFmpeg, or MKVToolNix when it is installed and chosen in
 Preferences › Processing (or by clicking the engine label in the header).
 
-## Requirements
+## Install
 
-- Rust (MSVC toolchain)
-- FFmpeg: `winget install Gyan.FFmpeg`, or put `ffmpeg.exe` and `ffprobe.exe`
-  next to `mkv-processor.exe` (or in a `bin\` folder beside it)
-- Optional: [MKVToolNix](https://mkvtoolnix.download/) (found in `Program Files\MKVToolNix`)
+GitHub Actions builds the app on every push to `windows-gui` (Actions › Windows build ›
+Artifacts):
 
-## Build and run
+- `MKV-Processor-<version>-<commit>-setup` — installer. It installs for the current user
+  without administrator rights (or for all users), adds a Start menu entry and an
+  uninstaller.
+- `MKV-Processor-<version>-<commit>-portable` — the same files as a folder; run
+  `mkv-processor.exe` from it.
+
+Both include FFmpeg (ffmpeg, ffprobe) and MKVToolNix (mkvmerge, mkvpropedit, mkvextract)
+in `bin\`, with their licenses in `licenses\`. Nothing else needs to be installed.
+Settings are kept in `%APPDATA%\mkv-processor` and stay after uninstalling.
+
+## Build
+
+Requirements: Rust (MSVC toolchain) and Visual Studio Build Tools with the C++ workload
+and the Windows SDK. The app looks for its tools in `bin\` next to `mkv-processor.exe`,
+then next to it, then in `Program Files\MKVToolNix` / `Program Files\ffmpeg\bin`, the
+`winget install Gyan.FFmpeg` folder and `PATH`.
 
 ```powershell
 cd windows
 cargo run                 # debug, with a console for the log
 cargo build --release     # target\release\mkv-processor.exe, no console
 ```
+
+The installer: put `mkv-processor.exe`, `bin\` and `licenses\` in one folder and run
+[Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`iscc /DAppVersion=0.1.0 /DStageDir=<folder> windows\installer\mkv-processor.iss`),
+or see `.github/workflows/windows.yml`. The exe is linked with the static C runtime
+(`.cargo/config.toml`) and carries the icon and version info (`build.rs`).
 
 This folder is its own Cargo workspace with its own `Cargo.lock`, so the GPUI
 stack stays out of the Linux and Flatpak build.
@@ -52,4 +71,4 @@ overrides the theme and `MKVP_PREFS=0|1|2|3|add` opens Preferences on that page
 - [x] Preferences (Ctrl+,): General, Processing (FFmpeg / MKVMerge), Streams,
       Languages — the same settings as the Linux version
 - [ ] Keyboard Shortcuts and About
-- [ ] Installer and app icon
+- [x] Installer and app icon (GitHub Actions)

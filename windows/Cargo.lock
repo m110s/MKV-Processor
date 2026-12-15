@@ -4227,6 +4227,7 @@ dependencies = [
 name = "mkv-processor-windows"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "gpui-kit",
  "mkv-core",
  "notify 6.1.1",

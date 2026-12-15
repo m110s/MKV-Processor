@@ -21,6 +21,10 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 notify = "6"
 
+[build-dependencies]
+# Ikonica i VERSIONINFO u .exe (build.rs; na Linuxu ne radi ništa)
+embed-resource = "3"
+
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3", features = ["winuser", "winreg", "shellapi", "fileapi"] }
 

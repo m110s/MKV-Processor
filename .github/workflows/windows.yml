@@ -1,0 +1,138 @@
+name: Windows build
+
+# Windows verzija (windows/, GPUI): .exe + instalacija sa FFmpeg-om i MKVToolNix-om.
+# Rezultat je u Actions › run › Artifacts (setup .exe i portable folder).
+on:
+  push:
+    branches: [windows-gui]
+    paths:
+      - "windows/**"
+      - "crates/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Iste verzije kao u Flatpak-u; checksum sa sajta izdavača
+  FFMPEG_VERSION: "9.1"
+  FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+  MKVTOOLNIX_VERSION: "99.0"
+  MKVTOOLNIX_SHA256: b63eeabb46cecc6aee895f86156b373becd0effd54b804b46adcd286dd372a21
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows -> target
+
+      - name: Build mkv-processor.exe
+        working-directory: windows
+        run: cargo build --release --locked
+
+      - name: Download FFmpeg and MKVToolNix
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dl = "$env:RUNNER_TEMP\dl"
+          New-Item -ItemType Directory -Force $dl | Out-Null
+          function Get-Checked([string]$url, [string]$file, [string]$sha) {
+            Invoke-WebRequest -Uri $url -OutFile $file
+            $got = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            if ($got -ne $sha) { throw "Checksum mismatch for ${url}: $got" }
+          }
+          Get-Checked "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$env:FFMPEG_VERSION-essentials_build.zip" "$dl\ffmpeg.zip" $env:FFMPEG_SHA256
+          Get-Checked "https://mkvtoolnix.download/windows/releases/$env:MKVTOOLNIX_VERSION/mkvtoolnix-64-bit-$env:MKVTOOLNIX_VERSION.7z" "$dl\mkvtoolnix.7z" $env:MKVTOOLNIX_SHA256
+          7z x -y "-o$dl\ffmpeg" "$dl\ffmpeg.zip" | Out-Null
+          7z x -y "-o$dl\mkvtoolnix" "$dl\mkvtoolnix.7z" | Out-Null
+
+      - name: Stage files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dl = "$env:RUNNER_TEMP\dl"
+          $stage = "$env:RUNNER_TEMP\stage"
+          New-Item -ItemType Directory -Force "$stage\bin", "$stage\licenses\FFmpeg", "$stage\licenses\MKVToolNix" | Out-Null
+          Copy-Item windows\target\release\mkv-processor.exe $stage
+          Copy-Item LICENSE "$stage\licenses\MKV-Processor-LICENSE.txt"
+
+          $ff = Get-ChildItem "$dl\ffmpeg" -Directory | Select-Object -First 1
+          Copy-Item "$($ff.FullName)\bin\ffmpeg.exe", "$($ff.FullName)\bin\ffprobe.exe" "$stage\bin"
+          Copy-Item "$($ff.FullName)\LICENSE" "$stage\licenses\FFmpeg\LICENSE.txt"
+          Copy-Item "$($ff.FullName)\README.txt" "$stage\licenses\FFmpeg\README.txt"
+
+          $mkv = "$dl\mkvtoolnix\mkvtoolnix"
+          Copy-Item "$mkv\mkvmerge.exe", "$mkv\mkvpropedit.exe", "$mkv\mkvextract.exe" "$stage\bin"
+          Copy-Item "$mkv\doc\COPYING.txt" "$stage\licenses\MKVToolNix\COPYING.txt"
+          Copy-Item "$mkv\doc\licenses\*" "$stage\licenses\MKVToolNix"
+
+          @"
+          MKV Processor bundles these tools in the bin folder, unchanged:
+
+          FFmpeg $env:FFMPEG_VERSION (ffmpeg.exe, ffprobe.exe), GPL v3 build by gyan.dev
+            https://www.gyan.dev/ffmpeg/builds/  -  source: https://ffmpeg.org/download.html
+          MKVToolNix $env:MKVTOOLNIX_VERSION (mkvmerge.exe, mkvpropedit.exe, mkvextract.exe), GPL v2
+            https://mkvtoolnix.download/  -  source: https://codeberg.org/mbunkus/mkvtoolnix
+
+          Their licenses are in the FFmpeg and MKVToolNix folders.
+          "@ | Set-Content -Encoding utf8 "$stage\licenses\README.txt"
+
+          Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Check bundled tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = "$env:RUNNER_TEMP\stage\bin"
+          foreach ($t in 'ffmpeg', 'ffprobe', 'mkvmerge', 'mkvpropedit', 'mkvextract') {
+            $arg = if ($t.StartsWith('ff')) { '-version' } else { '--version' }
+            $out = & "$bin\$t.exe" $arg
+            if ($LASTEXITCODE -ne 0) { throw "$t.exe does not run (exit $LASTEXITCODE)" }
+            $out | Select-Object -First 1
+          }
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          $version = (Select-String -Path windows\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $tag = "$version-$($env:GITHUB_SHA.Substring(0, 7))"
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "BUILD_TAG=$tag" >> $env:GITHUB_ENV
+          & $iscc "/DAppVersion=$version" "/DBuildTag=$tag" "/DStageDir=$env:RUNNER_TEMP\stage" "/DOutputDir=$env:RUNNER_TEMP\dist" windows\installer\mkv-processor.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem "$env:RUNNER_TEMP\dist"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MKV-Processor-${{ env.BUILD_TAG }}-setup
+          path: ${{ runner.temp }}/dist/*.exe
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MKV-Processor-${{ env.BUILD_TAG }}-portable
+          path: ${{ runner.temp }}/stage
+
+  core-tests:
+    # mkv-core je zajednički sa Linux verzijom — da li testovi prolaze i na Windows-u
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: mkv-core tests
+        run: cargo test -p mkv-core
