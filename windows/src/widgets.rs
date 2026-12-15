@@ -1,6 +1,7 @@
 //! Small Fluent-style building blocks shared by the tabs.
 
 use crate::fluent::{Fluent, glyph, s};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -13,6 +14,21 @@ pub fn icon_label(icon: Div, label: impl Into<SharedString>) -> Div {
         .gap_2()
         .child(icon)
         .child(label.into())
+}
+
+/// Stavka menija sa tekstom od 14 px i višim redom, kao meniji u Windows 11.
+///
+/// gpui-component crta natpis stavke sa `text_sm` (0,875 rem = 12,25 px uz rem 14) i to
+/// ne može da se podesi spolja; zato je natpis sopstveni element (`ElementItem`).
+/// Ponaša se kao `PopupMenuItem::new`: `.action()` (prečica se vidi desno),
+/// `.on_click()`, `.disabled()`, `.checked()`.
+pub fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
+    let label: SharedString = label.into();
+    let text = label.clone();
+    PopupMenuItem::element(move |_, _| {
+        div().text_size(s(14.)).py(s(4.)).whitespace_nowrap().child(text.clone())
+    })
+    .accessibility_label(label)
 }
 
 /// Kartica (kao Adwaita .card u Linux verziji: radius 12 px, 1 px ivica).

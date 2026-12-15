@@ -18,13 +18,13 @@
 //! Fajl se može prevući na glavni panel (video se učitava, titl se dodaje).
 
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
-use crate::widgets::card;
+use crate::widgets::{card, menu_item};
 use crate::{confirm, shell};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState},
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _},
     notification::Notification,
     scroll::ScrollableElement as _,
 };
@@ -585,7 +585,7 @@ impl FilesView {
                         for d in shell::drives() {
                             let v = drives_view.clone();
                             let label = d.display().to_string();
-                            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                            menu = menu.item(menu_item(label).on_click(move |_, _, cx| {
                                 let d = d.clone();
                                 v.update(cx, |this, cx| this.navigate(d, None, cx)).ok();
                             }));
@@ -666,7 +666,7 @@ impl FilesView {
                 };
                 let item = |label: &str, enabled: bool, f: fn(&mut FilesView, &mut Window, &mut Context<FilesView>)| {
                     let v = view.clone();
-                    PopupMenuItem::new(label.to_string()).disabled(!enabled).on_click(move |_, window, cx| {
+                    menu_item(label.to_string()).disabled(!enabled).on_click(move |_, window, cx| {
                         v.update(cx, |this, cx| f(this, window, cx)).ok();
                     })
                 };
@@ -686,11 +686,11 @@ impl FilesView {
                     .item(item("Rename…", n == 1, |t, w, cx| t.rename(w, cx)))
                     .item(item("Copy Path", true, |t, w, cx| t.copy_path(w, cx)))
                     .item(item("New Folder…", true, |t, w, cx| t.new_folder(w, cx)))
-                    .item(PopupMenuItem::new("Add to Bookmarks").on_click(move |_, window, cx| {
+                    .item(menu_item("Add to Bookmarks").on_click(move |_, window, cx| {
                         let target = target.clone();
                         v_bm.update(cx, |this, cx| this.add_bookmark(target, window, cx)).ok();
                     }))
-                    .item(PopupMenuItem::new("Show in Explorer").on_click(move |_, _, _| shell::show_in_explorer(&reveal)))
+                    .item(menu_item("Show in Explorer").on_click(move |_, _, _| shell::show_in_explorer(&reveal)))
                     .separator()
                     .item(item("Move to Recycle Bin", n > 0, |t, w, cx| t.trash(w, cx)))
                     .item(item("Delete Permanently…", n > 0, |t, w, cx| t.delete_permanently(w, cx)))
@@ -821,14 +821,14 @@ impl FilesView {
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(open_path.clone(), None, cx)))
                 .context_menu(move |menu, _, _| {
                     let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
-                    menu.item(PopupMenuItem::new("Move Up").disabled(ix == 0).on_click(move |_, _, cx| {
+                    menu.item(menu_item("Move Up").disabled(ix == 0).on_click(move |_, _, cx| {
                         v1.update(cx, |this, cx| this.move_bookmark(ix, -1, cx)).ok();
                     }))
-                    .item(PopupMenuItem::new("Move Down").disabled(ix + 1 >= count).on_click(move |_, _, cx| {
+                    .item(menu_item("Move Down").disabled(ix + 1 >= count).on_click(move |_, _, cx| {
                         v2.update(cx, |this, cx| this.move_bookmark(ix, 1, cx)).ok();
                     }))
                     .separator()
-                    .item(PopupMenuItem::new("Remove").on_click(move |_, _, cx| {
+                    .item(menu_item("Remove").on_click(move |_, _, cx| {
                         v3.update(cx, |this, cx| this.remove_bookmark(ix, cx)).ok();
                     }))
                 })

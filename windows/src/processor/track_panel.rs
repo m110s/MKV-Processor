@@ -11,12 +11,12 @@
 
 use super::ProcessorView;
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::card;
+use crate::widgets::{card, menu_item};
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Input, NumberInput},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     switch::Switch,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -558,7 +558,7 @@ impl ProcessorView {
                 for (id, label) in &options {
                     let (v, on_pick, picked) = (view.clone(), on_pick.clone(), id.clone());
                     menu = menu.item(
-                        PopupMenuItem::new(label.clone()).checked(id.eq_ignore_ascii_case(&current)).on_click(
+                        menu_item(label.clone()).checked(id.eq_ignore_ascii_case(&current)).on_click(
                             move |_, window, cx| {
                                 let picked = picked.clone();
                                 v.update(cx, |this, cx| on_pick(this, picked, window, cx)).ok();

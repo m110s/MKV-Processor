@@ -40,7 +40,7 @@ use processor::ProcessorView;
 use queue::QueueView;
 use recent::{RecentEvent, RecentKind, RecentList, recent_button};
 use rename::{RenameEvent, RenamePanel};
-use widgets::{card, view_switcher};
+use widgets::{card, menu_item, view_switcher};
 
 actions!(
     mkv_processor,
@@ -59,6 +59,10 @@ struct AppView {
     rename: Entity<RenamePanel>,
     /// Rename Files panel (Linux: OverlaySplitView desno)
     rename_open: bool,
+    /// Panel se zatvara: još se crta dok ne izađe iz prozora (animacija)
+    rename_closing: bool,
+    /// Svako otvaranje / zatvaranje = nov ID animacije (GPUI je tada pokreće ispočetka)
+    rename_anim: usize,
     recent_videos: Entity<RecentList>,
     focus: FocusHandle,
     dark: bool,
@@ -113,7 +117,7 @@ impl AppView {
                 let _ = this.update(cx, |this, cx| this.open_preferences(Some(&page), window, cx));
             });
         }
-        Self { sidebar_tab, processor, files, queue, rename, rename_open: false, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
+        Self { sidebar_tab, processor, files, queue, rename, rename_open: false, rename_closing: false, rename_anim: 0, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
     }
 
     /// „Batch…“ / Ctrl+Shift+A: samo dok je video učitan (kao na Linuxu)
@@ -155,15 +159,35 @@ impl AppView {
             None => panel.rescan(cx),
         });
         self.rename_open = true;
+        self.rename_closing = false;
+        self.rename_anim += 1;
         let focus = self.rename.read(cx).focus.clone();
         focus.focus(window, cx);
         cx.notify();
     }
 
     fn close_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.rename_open {
+            return;
+        }
         self.rename_open = false;
+        self.rename_closing = true;
+        self.rename_anim += 1;
+        let anim = self.rename_anim;
         self.focus.focus(window, cx);
         cx.notify();
+        // Posle animacije panel više ne treba crtati (osim ako je u međuvremenu ponovo otvoren)
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RENAME_CLOSE).await;
+            this.update(cx, |this, cx| {
+                if this.rename_anim == anim {
+                    this.rename_closing = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Tema: MKVP_THEME (testiranje) > Preferences › Appearance > Windows
@@ -477,7 +501,17 @@ impl Render for AppView {
             )
             // Rename Files: preko sadržaja s desna, ispod title bar-a (dugmad
             // prozora ostaju dostupna); klik na zatamnjeni deo ga zatvara
-            .when(self.rename_open, |d| {
+            .when(self.rename_open || self.rename_closing, |d| {
+                // Panel klizi s desne ivice (WinUI: ulaz ease-out, izlaz brži, ubrzava);
+                // zatamnjenje prati isti tok
+                let open = self.rename_open;
+                let width = rename::PANEL_WIDTH;
+                let animation = if open {
+                    Animation::new(RENAME_OPEN).with_easing(ease_out_quint())
+                } else {
+                    Animation::new(RENAME_CLOSE).with_easing(|t: f32| t * t * t)
+                };
+                let progress = move |delta: f32| if open { delta } else { 1. - delta };
                 d.child(
                     div()
                         .id("rename-shade")
@@ -486,21 +520,29 @@ impl Render for AppView {
                         .left_0()
                         .right_0()
                         .bottom_0()
-                        .bg(black().opacity(0.25))
-                        .on_click(cx.listener(|this, _, window, cx| this.close_rename(window, cx))),
+                        .when(open, |d| d.on_click(cx.listener(|this, _, window, cx| this.close_rename(window, cx))))
+                        .with_animation(
+                            ElementId::NamedInteger("rename-shade".into(), self.rename_anim as u64),
+                            animation.clone(),
+                            move |d, delta| d.bg(black().opacity(0.25 * progress(delta))),
+                        ),
                 )
                 .child(
                     div()
                         .absolute()
                         .top(s(HEADER_HEIGHT))
-                        .right_0()
                         .bottom_0()
-                        .w(px(rename::PANEL_WIDTH))
+                        .w(px(width))
                         .border_l_1()
                         .border_color(f.stroke)
                         .shadow_lg()
-                        .occlude()
-                        .child(self.rename.clone()),
+                        .when(open, |d| d.occlude())
+                        .child(self.rename.clone())
+                        .with_animation(
+                            ElementId::NamedInteger("rename-panel".into(), self.rename_anim as u64),
+                            animation,
+                            move |d, delta| d.right(px(-width * (1. - progress(delta)))),
+                        ),
                 )
             })
     }
@@ -515,22 +557,26 @@ impl AppView {
             .tooltip("Main Menu")
             .child(glyph(icon::MENU))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                menu.min_w(px(240.))
+                menu.min_w(px(280.))
                     .action_context(focus.clone())
-                    .menu("Add Video", Box::new(OpenVideo))
-                    .menu("Add Audio", Box::new(AddAudio))
-                    .menu("Add Subtitle", Box::new(AddSubtitle))
+                    .item(menu_item("Add Video").action(Box::new(OpenVideo)))
+                    .item(menu_item("Add Audio").action(Box::new(AddAudio)))
+                    .item(menu_item("Add Subtitle").action(Box::new(AddSubtitle)))
                     .separator()
-                    .menu_with_disabled("Apply to Folder…", Box::new(ApplyToFolder), !loaded)
-                    .menu("Rename Processed Files…", Box::new(RenameProcessed))
+                    .item(menu_item("Apply to Folder…").action(Box::new(ApplyToFolder)).disabled(!loaded))
+                    .item(menu_item("Rename Processed Files…").action(Box::new(RenameProcessed)))
                     .separator()
-                    .menu("Preferences", Box::new(Preferences))
-                    .menu_with_disabled("Keyboard Shortcuts", Box::new(ShowShortcuts), true)
+                    .item(menu_item("Preferences").action(Box::new(Preferences)))
+                    .item(menu_item("Keyboard Shortcuts").action(Box::new(ShowShortcuts)).disabled(true))
                     .separator()
-                    .menu_with_disabled("About MKV Processor", Box::new(About), true)
+                    .item(menu_item("About MKV Processor").action(Box::new(About)).disabled(true))
             })
     }
 }
+
+/// Rename panel: trajanje klizanja pri otvaranju / zatvaranju
+const RENAME_OPEN: std::time::Duration = std::time::Duration::from_millis(250);
+const RENAME_CLOSE: std::time::Duration = std::time::Duration::from_millis(170);
 
 /// Dugme sa ikonicom u title bar-u. Reaguje na mouse down: u Windows title bar-u
 /// otpuštanje tastera „pojede“ petlja pomeranja prozora, pa on_click ne stigne.
@@ -627,6 +673,7 @@ fn main() {
             KeyBinding::new("ctrl-,", Preferences, None),
         ]);
         files::bind_keys(cx);
+        processor::bind_keys(cx);
         confirm::bind_keys(cx);
         queue::bind_keys(cx);
         rename::bind_keys(cx);

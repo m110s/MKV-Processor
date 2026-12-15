@@ -12,12 +12,12 @@
 //! katalog (+ proizvoljan BCP 47 tag). Logika je u mkv_core::prefs.
 
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{card, toggle_group, view_switcher};
+use crate::widgets::{card, menu_item, toggle_group, view_switcher};
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     radio::Radio,
     switch::Switch,
     tooltip::Tooltip,
@@ -668,7 +668,7 @@ impl PreferencesView {
                         menu = menu.min_w(px(220.));
                         for (value, label) in options {
                             let view = view.clone();
-                            menu = menu.item(PopupMenuItem::new(*label).checked(*value == current).on_click(
+                            menu = menu.item(menu_item(*label).checked(*value == current).on_click(
                                 move |_, _, cx| {
                                     view.update(cx, |this, cx| on_pick(this, value.to_string(), cx)).ok();
                                 },
@@ -863,7 +863,7 @@ impl PreferencesView {
         let view = cx.weak_entity();
         let item = move |label: &'static str, disabled: bool, change: Rc<dyn Fn(&mut Vec<String>) -> bool>| {
             let view = view.clone();
-            PopupMenuItem::new(label).disabled(disabled).on_click(move |_, _, cx| {
+            menu_item(label).disabled(disabled).on_click(move |_, _, cx| {
                 let change = change.clone();
                 view.update(cx, |this, cx| this.mutate(kind, |ids| change(ids), cx)).ok();
             })

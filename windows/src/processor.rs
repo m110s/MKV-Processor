@@ -11,13 +11,13 @@ use crate::confirm;
 use crate::files::DraggedFiles;
 use crate::recent::{RecentList, recent_button};
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{ActionKind, action_button, card};
+use crate::widgets::{ActionKind, action_button, card, menu_item};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu},
     notification::Notification,
     progress::Progress,
 };
@@ -40,6 +40,24 @@ use std::time::{Duration, Instant};
 const UI_TICK: Duration = Duration::from_millis(100);
 /// Dugme postaje "Cancel" tek posle ovoga — sprečava slučajan dvoklik
 const CANCEL_ARM_DELAY: Duration = Duration::from_millis(1000);
+
+// Tabela traka (Linux: stream_table.rs, akcije stream.*): Space = uključi / isključi,
+// Delete = ukloni dodatu traku, Alt+↑/↓ = pomeri, ↑/↓ = izbor reda
+actions!(streams, [ToggleStream, RemoveStream, MoveStreamUp, MoveStreamDown, SelectPrevStream, SelectNextStream]);
+
+const STREAMS_CONTEXT: &str = "StreamList";
+
+pub fn bind_keys(cx: &mut App) {
+    let ctx = Some(STREAMS_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("space", ToggleStream, ctx),
+        KeyBinding::new("delete", RemoveStream, ctx),
+        KeyBinding::new("alt-up", MoveStreamUp, ctx),
+        KeyBinding::new("alt-down", MoveStreamDown, ctx),
+        KeyBinding::new("up", SelectPrevStream, ctx),
+        KeyBinding::new("down", SelectNextStream, ctx),
+    ]);
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum JobKind {
@@ -75,6 +93,8 @@ pub struct ProcessorView {
     title: Entity<InputState>,
     /// Izabrana traka u tabeli (Stream.index) — panel trake ispod tabele
     selected_stream: Option<usize>,
+    /// Fokus tabele traka (prečice i kontekst meni rade nad izabranom trakom)
+    streams_focus: FocusHandle,
     /// Polje „Title“ u panelu izabrane trake
     track_title: Entity<InputState>,
     /// Provera preklapanja dodatih SRT-ova (putanja → rezultat)
@@ -131,6 +151,7 @@ impl ProcessorView {
             pending_extras: Vec::new(),
             title,
             selected_stream: None,
+            streams_focus: cx.focus_handle(),
             track_title,
             srt_checks: HashMap::new(),
             audio_delay,
@@ -634,8 +655,13 @@ impl ProcessorView {
     // ── Izmene traka ─────────────────────────────────────────────────────────
 
     fn toggle_selected(&mut self, stream_index: usize, on: bool, cx: &mut Context<Self>) {
-        if let Some(s) = self.state.streams.iter_mut().find(|s| s.index == stream_index) {
+        if let Some(s) = self.state.streams.iter_mut().find(|s| s.index == stream_index && !s.is_external()) {
             s.selected = on;
+            // Isključena traka ne može biti default / forced (kao Linux)
+            if !on {
+                s.user_default = false;
+                s.user_forced = false;
+            }
         }
         cx.notify();
     }
@@ -658,6 +684,85 @@ impl ProcessorView {
             self.selected_stream = None;
         }
         cx.notify();
+    }
+
+    /// Pozicija trake u redosledu prikaza i broj traka
+    fn display_position(&self, stream_index: usize) -> Option<(usize, usize)> {
+        let order = &self.state.streams_display_order;
+        let pos = order.iter().position(|&i| self.state.streams.get(i).is_some_and(|s| s.index == stream_index))?;
+        Some((pos, order.len()))
+    }
+
+    /// Alt+↑/↓ i kontekst meni: pomeri izabranu traku za jedno mesto
+    fn move_selected_stream(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some((pos, n)) = self.selected_stream.and_then(|ix| self.display_position(ix)) else { return };
+        let to = pos as isize + delta;
+        if to < 0 || to as usize >= n {
+            return;
+        }
+        self.state.move_stream_in_display_order(pos, to as usize);
+        cx.notify();
+    }
+
+    /// ↑/↓: izbor susednog reda (bez izbora: ↓ prvi, ↑ poslednji)
+    fn select_adjacent_stream(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let order: Vec<usize> = self.state.get_streams_in_display_order().iter().map(|s| s.index).collect();
+        if order.is_empty() {
+            return;
+        }
+        let pos = self.selected_stream.and_then(|ix| order.iter().position(|&i| i == ix));
+        let next = match pos {
+            None if delta > 0 => 0,
+            None => order.len() - 1,
+            Some(p) => (p as isize + delta).clamp(0, order.len() as isize - 1) as usize,
+        };
+        self.select_stream(order[next], window, cx);
+    }
+
+    /// Space: uključi / isključi izabranu traku; Delete: ukloni dodatu traku
+    fn toggle_selected_stream(&mut self, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(ix) = self.selected_stream else { return };
+        if let Some(on) = self.state.streams.iter().find(|s| s.index == ix && !s.is_external()).map(|s| !s.selected) {
+            self.toggle_selected(ix, on, cx);
+        }
+    }
+
+    fn remove_selected_stream(&mut self, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(ix) = self.selected_stream else { return };
+        if self.state.streams.iter().any(|s| s.index == ix && s.is_external()) {
+            self.remove_external(ix, cx);
+        }
+    }
+
+    /// Kontekst meni tabele (Linux: popup_menu u stream_table.rs)
+    fn stream_menu(&self, menu: PopupMenu) -> PopupMenu {
+        let locked = self.job.is_some();
+        let target = self.selected_stream.and_then(|ix| {
+            let st = self.state.streams.iter().find(|s| s.index == ix)?;
+            let (pos, n) = self.display_position(ix)?;
+            Some((st.is_external(), st.selected, pos, n))
+        });
+        let Some((external, selected, pos, n)) = target else { return menu };
+        let toggle = if external {
+            menu_item("Remove").action(Box::new(RemoveStream))
+        } else {
+            menu_item(if selected { "Exclude" } else { "Include" }).action(Box::new(ToggleStream))
+        };
+        menu.min_w(px(200.))
+            .action_context(self.streams_focus.clone())
+            .item(menu_item("Move Up").action(Box::new(MoveStreamUp)).disabled(locked || pos == 0))
+            .item(menu_item("Move Down").action(Box::new(MoveStreamDown)).disabled(locked || pos + 1 >= n))
+            .separator()
+            .item(toggle.disabled(locked))
     }
 
     fn select_stream(&mut self, stream_index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -846,12 +951,12 @@ impl ProcessorView {
                     .dropdown_menu(move |menu, _, _| {
                         let v = view.clone();
                         menu.min_w(px(160.))
-                            .item(PopupMenuItem::new("Subtitle…").on_click(move |_, window, cx| {
+                            .item(menu_item("Subtitle…").on_click(move |_, window, cx| {
                                 v.update(cx, |this, cx| this.pick_subtitles(window, cx)).ok();
                             }))
                             .item({
                                 let v = view.clone();
-                                PopupMenuItem::new("Audio Track…").on_click(move |_, window, cx| {
+                                menu_item("Audio Track…").on_click(move |_, window, cx| {
                                     v.update(cx, |this, cx| this.pick_audio(window, cx)).ok();
                                 })
                             })
@@ -887,12 +992,35 @@ impl ProcessorView {
             .overflow_hidden()
             .child(header)
             .child(div().px(s(9.)).child(columns))
-            .child(div().id("stream-rows").flex_1().min_h_0().px(s(9.)).pb(s(9.)).overflow_y_scroll().children(rows))
+            .child(
+                div()
+                    .id("stream-rows")
+                    .flex_1()
+                    .min_h_0()
+                    .px(s(9.))
+                    .pb(s(9.))
+                    .overflow_y_scroll()
+                    .key_context(STREAMS_CONTEXT)
+                    .track_focus(&self.streams_focus)
+                    .on_action(cx.listener(|this, _: &ToggleStream, _, cx| this.toggle_selected_stream(cx)))
+                    .on_action(cx.listener(|this, _: &RemoveStream, _, cx| this.remove_selected_stream(cx)))
+                    .on_action(cx.listener(|this, _: &MoveStreamUp, _, cx| this.move_selected_stream(-1, cx)))
+                    .on_action(cx.listener(|this, _: &MoveStreamDown, _, cx| this.move_selected_stream(1, cx)))
+                    .on_action(cx.listener(|this, _: &SelectPrevStream, w, cx| this.select_adjacent_stream(-1, w, cx)))
+                    .on_action(cx.listener(|this, _: &SelectNextStream, w, cx| this.select_adjacent_stream(1, w, cx)))
+                    .children(rows)
+                    .context_menu({
+                        let view = cx.weak_entity();
+                        move |menu, _, cx| match view.upgrade() {
+                            Some(this) => this.read(cx).stream_menu(menu),
+                            None => menu,
+                        }
+                    }),
+            )
     }
 
     fn render_stream_row(&self, st: &Stream, f: &Fluent, locked: bool, cx: &mut Context<Self>) -> AnyElement {
         let ix = st.index;
-        let mappable = st.is_mappable();
         let can_flag = matches!(st.stream_type.as_str(), "audio" | "audio_external" | "subtitle" | "srt_external");
         let can_force = matches!(st.stream_type.as_str(), "subtitle" | "srt_external");
         let selected_row = self.selected_stream == Some(ix);
@@ -912,7 +1040,7 @@ impl ProcessorView {
             col(56., false).child(
                 Checkbox::new(("sel", ix))
                     .checked(st.selected)
-                    .disabled(locked || !mappable)
+                    .disabled(locked)
                     .on_click(cx.listener(move |this, on: &bool, _, cx| this.toggle_selected(ix, *on, cx))),
             )
         };
@@ -925,7 +1053,17 @@ impl ProcessorView {
             .rounded(px(6.))
             .when(selected_row, |d| d.bg(f.accent.opacity(if f.dark { 0.22 } else { 0.15 })))
             .when(!selected_row, |d| d.hover(|s| s.bg(f.subtle_hover)))
-            .on_click(cx.listener(move |this, _, window, cx| this.select_stream(ix, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.streams_focus.focus(window, cx);
+                this.select_stream(ix, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    this.streams_focus.focus(window, cx);
+                    this.select_stream(ix, window, cx);
+                }),
+            )
             .child(select_cell)
             .child(
                 div()

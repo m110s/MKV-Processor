@@ -54,7 +54,8 @@ overrides the theme and `MKVP_PREFS=0|1|2|3|add` opens Preferences on that page
 ## Status
 
 - [x] Open or drop a video, analyze it with ffprobe, show the Info tab
-- [x] Edit the MKV title, select tracks, set default and forced flags
+- [x] Edit the MKV title, select tracks, set default and forced flags; right-click menu and
+      keys in the track list (Space include / exclude, Delete remove, Alt+↑/↓ move, ↑/↓ select)
 - [x] Add external SRT files (encoding is detected)
 - [x] Process with FFmpeg: progress, Cancel, result notification
 - [x] Layout and sizes match the Linux version (sidebar 30 %, 47 px headers, tabs, columns)
