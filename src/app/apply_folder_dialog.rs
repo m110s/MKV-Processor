@@ -11,7 +11,6 @@ use std::rc::Rc;
 
 use crate::app::MkvProcessorApp;
 use crate::apply_folder::{self, Prepared};
-use crate::utils::file_types::FileKind;
 
 fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
@@ -66,7 +65,7 @@ pub fn show(app_instance: Rc<RefCell<MkvProcessorApp>>) {
         .width_request(body_width)
         .build();
     let folder = gtk4::Label::builder()
-        .label(format!("{} — and its subfolders", display_path(&root)))
+        .label(apply_folder::folder_line(&display_path(&root)))
         .xalign(0.0)
         .ellipsize(gtk4::pango::EllipsizeMode::Start)
         .css_classes(["caption", "dimmed"])
@@ -86,7 +85,7 @@ pub fn show(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     loading.append(&spinner);
     loading.append(
         &gtk4::Label::builder()
-            .label(format!("Checking {} video{}…", others, if others == 1 { "" } else { "s" }))
+            .label(apply_folder::checking_text(others))
             .css_classes(["dimmed"])
             .build(),
     );
@@ -109,12 +108,8 @@ pub fn show(app_instance: Rc<RefCell<MkvProcessorApp>>) {
     body.append(&stack);
 
     let dialog = adw::AlertDialog::builder()
-        .heading("Apply to Folder")
-        .body(format!(
-            "The setup of “{source_name}” — selected tracks, Default and Forced, track edits, \
-             added subtitles and audio, and the engine. Each video keeps its own title; \
-             subtitle encodings are detected again."
-        ))
+        .heading(apply_folder::DIALOG_TITLE)
+        .body(apply_folder::dialog_body(&source_name))
         .extra_child(
             &adw::Clamp::builder()
                 .maximum_size(body_width)
@@ -138,14 +133,7 @@ pub fn show(app_instance: Rc<RefCell<MkvProcessorApp>>) {
         Rc::new(move || {
             let Some(dialog) = dialog.upgrade() else { return };
             let n = rows.borrow().iter().filter(|(c, _)| c.is_active()).count();
-            dialog.set_response_label(
-                "add",
-                &match n {
-                    0 => "_Add to Queue".to_string(),
-                    1 => "_Add 1 Video to Queue".to_string(),
-                    n => format!("_Add {n} Videos to Queue"),
-                },
-            );
+            dialog.set_response_label("add", &format!("_{}", apply_folder::add_button_label(n)));
             dialog.set_response_enabled("add", n > 0);
         })
     };
@@ -161,12 +149,7 @@ pub fn show(app_instance: Rc<RefCell<MkvProcessorApp>>) {
                 .filter_map(|(_, p)| p.state.clone())
                 .collect();
             let n = crate::sidebar::queue_tab::add_states(states);
-            let msg = match n {
-                0 => "Nothing was added — the queue is being processed".to_string(),
-                1 => "Added 1 video to the queue".to_string(),
-                n => format!("Added {n} videos to the queue"),
-            };
-            toasts.add_toast(adw::Toast::builder().title(msg).timeout(3).build());
+            toasts.add_toast(adw::Toast::builder().title(apply_folder::added_text(n)).timeout(3).build());
         });
     }
 
@@ -206,50 +189,14 @@ pub fn show(app_instance: Rc<RefCell<MkvProcessorApp>>) {
 /// Row: checkbox, video name (with its subfolder), what was found, what differs
 fn video_row(p: &Prepared, root: &Path, in_queue: bool) -> (gtk4::ListBoxRow, gtk4::CheckButton) {
     let video = &p.candidate.video;
-    let title = match video.parent().and_then(|d| d.strip_prefix(root).ok()).filter(|r| !r.as_os_str().is_empty()) {
-        Some(sub) => format!("{} › {}", sub.to_string_lossy(), file_name(video)),
-        None => file_name(video),
-    };
-
-    // (text, file line?) — file lines are shortened in the middle (the end
-    // "(same name)" stays visible), the rest wraps
-    let mut lines: Vec<(String, bool)> = Vec::new();
-    let mut problem = false;
-    if p.candidate.is_source {
-        lines.push(("This video, as set up".to_string(), false));
-    } else if let Some(err) = &p.error {
-        lines.push((format!("Could not read the video: {err}"), false));
-        problem = true;
-    } else {
-        for m in &p.candidate.externals {
-            let word = if m.kind == FileKind::Subtitle { "Subtitle" } else { "Audio" };
-            match &m.file {
-                Some((f, how)) => lines.push((format!("{word}: {} ({})", file_name(f), how.label()), true)),
-                None => {
-                    lines.push((format!("No matching {} found", word.to_lowercase()), false));
-                    problem = true;
-                }
-            }
-        }
-        for w in &p.warnings {
-            lines.push((w.clone(), false));
-            problem = true;
-        }
-        lines.extend(p.notes.iter().map(|n| (n.clone(), false)));
-        if lines.is_empty() {
-            lines.push(("Same tracks as the source".to_string(), false));
-        }
-    }
-    if in_queue {
-        lines.push(("Already in the queue".to_string(), false));
-    }
+    let apply_folder::RowText { title, lines, problem, checked, enabled } = apply_folder::row_text(p, root, in_queue);
 
     // Own row instead of AdwActionRow: its subtitle is one label, so a long file
     // name wrapped over several lines; here every line is its own label
     let check = gtk4::CheckButton::builder()
         .valign(gtk4::Align::Center)
-        .active(p.state.is_some() && !problem && !in_queue)
-        .sensitive(p.state.is_some())
+        .active(checked)
+        .sensitive(enabled)
         .build();
     let text = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(2).hexpand(true).valign(gtk4::Align::Center).build();
     text.append(
@@ -284,13 +231,13 @@ fn video_row(p: &Prepared, root: &Path, in_queue: bool) -> (gtk4::ListBoxRow, gt
                 .icon_name("dialog-warning-symbolic")
                 .css_classes(["warning"])
                 .valign(gtk4::Align::Center)
-                .tooltip_text("Not like the source — check it in the queue after adding")
+                .tooltip_text(apply_folder::PROBLEM_TOOLTIP)
                 .build(),
         );
     }
     let row = gtk4::ListBoxRow::builder()
         .child(&content)
-        .activatable(p.state.is_some())
+        .activatable(enabled)
         .tooltip_text(video.to_string_lossy().as_ref())
         .build();
     (row, check)

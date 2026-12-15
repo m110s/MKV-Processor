@@ -521,6 +521,108 @@ pub fn prepare_all(source: &AppState, candidates: Vec<Candidate>) -> Vec<Prepare
     out
 }
 
+// ── Dialog text (GTK and Windows show the same rows) ────────────────────────
+
+pub const DIALOG_TITLE: &str = "Apply to Folder";
+pub const BUTTON_TOOLTIP: &str = "Apply to Folder (Ctrl+Shift+A)\nUse this video's setup — tracks, flags, added subtitles — on the other videos in its folder and add them to the queue";
+pub const PROBLEM_TOOLTIP: &str = "Not like the source — check it in the queue after adding";
+
+/// Text under the title: what is applied
+pub fn dialog_body(source_name: &str) -> String {
+    format!(
+        "The setup of “{source_name}” — selected tracks, Default and Forced, track edits, \
+         added subtitles and audio, and the engine. Each video keeps its own title; \
+         subtitle encodings are detected again."
+    )
+}
+
+/// Folder line: `C:\Videos — and its subfolders`
+pub fn folder_line(root_display: &str) -> String {
+    format!("{root_display} — and its subfolders")
+}
+
+pub fn checking_text(others: usize) -> String {
+    format!("Checking {} video{}…", others, if others == 1 { "" } else { "s" })
+}
+
+/// Label of the confirm button for `n` checked videos
+pub fn add_button_label(n: usize) -> String {
+    match n {
+        0 => "Add to Queue".to_string(),
+        1 => "Add 1 Video to Queue".to_string(),
+        n => format!("Add {n} Videos to Queue"),
+    }
+}
+
+/// Toast after adding; `n` = how many the queue accepted
+pub fn added_text(n: usize) -> String {
+    match n {
+        0 => "Nothing was added — the queue is being processed".to_string(),
+        1 => "Added 1 video to the queue".to_string(),
+        n => format!("Added {n} videos to the queue"),
+    }
+}
+
+/// One row of the dialog list
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowText {
+    /// Video name, with its subfolder (`Season 2 › Show.S02E01.mkv`)
+    pub title: String,
+    /// (line, is a file line) — file lines are shortened in the middle, the rest wraps
+    pub lines: Vec<(String, bool)>,
+    /// Not like the source: warning icon, unchecked by default
+    pub problem: bool,
+    /// Checkbox state when the list appears
+    pub checked: bool,
+    /// The video can be added (it was analysed)
+    pub enabled: bool,
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+pub fn row_text(p: &Prepared, root: &Path, in_queue: bool) -> RowText {
+    let video = &p.candidate.video;
+    let title = match video.parent().and_then(|d| d.strip_prefix(root).ok()).filter(|r| !r.as_os_str().is_empty()) {
+        Some(sub) => format!("{} › {}", sub.to_string_lossy(), file_name(video)),
+        None => file_name(video),
+    };
+
+    let mut lines: Vec<(String, bool)> = Vec::new();
+    let mut problem = false;
+    if p.candidate.is_source {
+        lines.push(("This video, as set up".to_string(), false));
+    } else if let Some(err) = &p.error {
+        lines.push((format!("Could not read the video: {err}"), false));
+        problem = true;
+    } else {
+        for m in &p.candidate.externals {
+            let word = if m.kind == FileKind::Subtitle { "Subtitle" } else { "Audio" };
+            match &m.file {
+                Some((f, how)) => lines.push((format!("{word}: {} ({})", file_name(f), how.label()), true)),
+                None => {
+                    lines.push((format!("No matching {} found", word.to_lowercase()), false));
+                    problem = true;
+                }
+            }
+        }
+        for w in &p.warnings {
+            lines.push((w.clone(), false));
+            problem = true;
+        }
+        lines.extend(p.notes.iter().map(|n| (n.clone(), false)));
+        if lines.is_empty() {
+            lines.push(("Same tracks as the source".to_string(), false));
+        }
+    }
+    if in_queue {
+        lines.push(("Already in the queue".to_string(), false));
+    }
+    let enabled = p.state.is_some();
+    RowText { title, lines, problem, checked: enabled && !problem && !in_queue, enabled }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,5 +728,33 @@ mod tests {
         assert_eq!(t.warnings, vec!["Missing here: 1 audio track selected in the source".to_string()]);
         // No subtitle found → nothing external, remux
         assert_eq!(st.operation, "remux");
+    }
+
+    #[test]
+    fn row_text_lines() {
+        let root = p("/v");
+        let mut st = AppState::default();
+        st.input_file = Some("/v/S2/Show.S02E01.mkv".into());
+        let prepared = Prepared {
+            candidate: Candidate {
+                video: p("/v/S2/Show.S02E01.mkv"),
+                is_source: false,
+                externals: vec![
+                    ExternalMatch { source_index: 200, kind: FileKind::Subtitle, file: Some((p("/v/S2/Show.S02E01.srt"), MatchKind::Name)) },
+                    ExternalMatch { source_index: 201, kind: FileKind::Audio, file: None },
+                ],
+            },
+            state: Some(st),
+            warnings: vec![],
+            notes: vec!["note".into()],
+            error: None,
+        };
+        let r = row_text(&prepared, &root, false);
+        assert_eq!(r.title, format!("S2 › Show.S02E01.mkv"));
+        assert_eq!(r.lines[0], ("Subtitle: Show.S02E01.srt (same name)".to_string(), true));
+        assert_eq!(r.lines[1], ("No matching audio found".to_string(), false));
+        assert!(r.problem && !r.checked && r.enabled);
+        assert_eq!(add_button_label(3), "Add 3 Videos to Queue");
+        assert_eq!(checking_text(1), "Checking 1 video…");
     }
 }

@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 // fluent.rs i widgets.rs su zajednički sa ssh-manager-gpui; ne koristi se još sve
+mod apply_folder;
 mod confirm;
 mod files;
 #[allow(dead_code)]
@@ -23,7 +24,10 @@ mod window_state;
 
 use files::{FilesEvent, FilesView};
 use fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use gpui_kit::component::TitleBar;
+use gpui_kit::component::{
+    TitleBar,
+    button::{Button, ButtonVariants as _},
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use processor::ProcessorView;
@@ -31,7 +35,7 @@ use queue::QueueView;
 use recent::{RecentEvent, RecentKind, RecentList, recent_button};
 use widgets::{card, view_switcher};
 
-actions!(mkv_processor, [OpenVideo, AddSubtitle, AddAudio]);
+actions!(mkv_processor, [OpenVideo, AddSubtitle, AddAudio, ApplyToFolder]);
 
 const SIDEBAR_TABS: [(char, &str); 3] = [(icon::FOLDER, "Files"), (icon::INFO, "Info"), (icon::QUEUE, "Queue")];
 /// Adwaita HeaderBar
@@ -94,6 +98,31 @@ impl AppView {
         Self { sidebar_tab, processor, files, queue, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
     }
 
+    /// „Batch…“ / Ctrl+Shift+A: samo dok je video učitan (kao na Linuxu)
+    fn apply_to_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let processor = self.processor.read(cx);
+        if !processor.is_loaded() || processor.is_busy() {
+            return;
+        }
+        let source = processor.state().clone();
+        let this = cx.entity().downgrade();
+        apply_folder::open(
+            source,
+            self.queue.clone(),
+            move |added, _, cx| {
+                // Kao Linux add_states: prikaži Queue tab
+                if added > 0 {
+                    let _ = this.update(cx, |this, cx| {
+                        this.sidebar_tab = 2;
+                        cx.notify();
+                    });
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
     fn on_recent(&mut self, _: &Entity<RecentList>, event: &RecentEvent, window: &mut Window, cx: &mut Context<Self>) {
         let RecentEvent::Open(path) = event;
         self.processor.update(cx, |p, cx| p.open_paths(std::slice::from_ref(path), window, cx));
@@ -108,7 +137,8 @@ impl AppView {
 
     /// Dve header trake u jednom title bar-u: sidebar („MKV Processor“) i
     /// sadržaj („Processing“ u sredini, engine desno, pa dugmad prozora)
-    fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels) -> impl IntoElement {
+    fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+        let loaded = self.processor.read(cx).is_loaded();
         TitleBar::new()
             .pl_0()
             .bg(f.layer)
@@ -145,6 +175,27 @@ impl AppView {
                     )
                     // Linux: "Recent ▾" levo u zaglavlju sadržaja
                     .child(recent_button("recent-videos", "Recent videos", Anchor::TopLeft, &self.recent_videos))
+                    // Linux: „Batch…“ (Apply to Folder) odmah posle Recent, dok je video učitan
+                    // Na mouse down (kao Popover za Recent): u title bar-u Windows otpuštanje
+                    // tastera „pojede“ petlja pomeranja prozora, pa on_click ne stigne
+                    .when(loaded, |d| {
+                        d.child(
+                            div()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.apply_to_folder(window, cx);
+                                    }),
+                                )
+                                .child(
+                                    Button::new("batch")
+                                        .ghost()
+                                        .tooltip(mkv_core::apply_folder::BUTTON_TOOLTIP)
+                                        .child(div().text_base().font_weight(FontWeight::BOLD).child("Batch…")),
+                                ),
+                        )
+                    })
                     .child(div().flex_1())
                     .child(engine_indicator(f)),
             )
@@ -282,10 +333,11 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &AddAudio, window, cx| {
                 this.processor.update(cx, |p, cx| p.pick_audio(window, cx));
             }))
+            .on_action(cx.listener(|this, _: &ApplyToFolder, window, cx| this.apply_to_folder(window, cx)))
             .bg(f.layer)
             .font_family(fluent::ui_font())
             .text_color(f.text1)
-            .child(self.render_title_bar(&f, sidebar_w))
+            .child(self.render_title_bar(&f, sidebar_w, cx))
             .child(
                 div()
                     .flex()
@@ -353,6 +405,7 @@ fn main() {
             KeyBinding::new("ctrl-o", OpenVideo, None),
             KeyBinding::new("ctrl-t", AddSubtitle, None),
             KeyBinding::new("ctrl-m", AddAudio, None),
+            KeyBinding::new("ctrl-shift-a", ApplyToFolder, None),
         ]);
         files::bind_keys(cx);
         confirm::bind_keys(cx);

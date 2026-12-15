@@ -189,6 +189,10 @@ impl ProcessorView {
         }
     }
 
+    pub fn is_loaded(&self) -> bool {
+        self.loaded()
+    }
+
     fn loaded(&self) -> bool {
         self.state.input_file.is_some() && !self.state.streams.is_empty()
     }

@@ -313,7 +313,7 @@ impl MkvProcessorApp {
             let apply_button = Button::builder()
                 .label("Batch…")
                 .action_name("app.apply-to-folder")
-                .tooltip_text("Apply to Folder (Ctrl+Shift+A)\nUse this video's setup — tracks, flags, added subtitles — on the other videos in its folder and add them to the queue")
+                .tooltip_text(crate::apply_folder::BUTTON_TOOLTIP)
                 .css_classes(["flat"])
                 .visible(false)
                 .build();

@@ -58,6 +58,30 @@ impl QueueView {
         }
     }
 
+    pub fn is_processing(&self) -> bool {
+        self.processing
+    }
+
+    /// Ulazni fajlovi poslova koji nisu završeni (Apply to Folder: „Already in the queue“)
+    pub fn queued_inputs(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|e| e.status != QueueStatus::Completed)
+            .filter_map(|e| e.state_snapshot.input_file.clone())
+            .collect()
+    }
+
+    /// Apply to Folder: novi poslovi; vraća koliko je dodato (0 tokom obrade)
+    pub fn add_states(&mut self, states: Vec<mkv_core::models::AppState>, cx: &mut Context<Self>) -> usize {
+        if self.processing {
+            return 0;
+        }
+        let n = states.len();
+        self.entries.extend(states.iter().map(queue::make_entry));
+        cx.notify();
+        n
+    }
+
     fn add_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.processing {
             return;

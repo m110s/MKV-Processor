@@ -44,5 +44,6 @@ picks the theme.
       subtitles, Ctrl+T / Ctrl+M
 - [x] Queue: add, preview, Process / Cancel Queue, Summary, Queue Quality Check
 - [x] Check Before Processing (no video / no audio track checked)
+- [x] Batch… (Apply to Folder, Ctrl+Shift+A): the setup on the other videos of the folder → Queue
 - [ ] Rename, Preferences
 - [ ] Installer and app icon
