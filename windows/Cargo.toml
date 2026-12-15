@@ -1,0 +1,33 @@
+[package]
+name = "mkv-processor-windows"
+version = "0.1.0"
+edition = "2021"
+description = "MKV Processor for Windows (GPUI Kit UI over mkv-core)"
+license = "GPL-3.0-or-later"
+
+# Svoj workspace i svoj Cargo.lock: GPUI stek ne ulazi u Linux/Flatpak build
+[workspace]
+
+[[bin]]
+name = "mkv-processor"
+path = "src/main.rs"
+
+[dependencies]
+mkv-core = { path = "../crates/mkv-core" }
+# Pinned exactly: GPUI APIs move between releases (same as ssh-manager)
+gpui-kit = "=1.0.0"
+rfd = "0.15"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3", features = ["winuser", "winreg"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1

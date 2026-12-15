@@ -1,0 +1,41 @@
+# MKV Processor for Windows
+
+The same app as the GTK/libadwaita version, with a [GPUI Kit](https://gpui-kit.com) UI.
+All processing logic comes from `../crates/mkv-core`, which the Linux version also uses.
+
+This first Windows version uses **FFmpeg only**.
+
+## Requirements
+
+- Rust (MSVC toolchain)
+- FFmpeg: `winget install Gyan.FFmpeg`, or put `ffmpeg.exe` and `ffprobe.exe`
+  next to `mkv-processor.exe` (or in a `bin\` folder beside it)
+
+## Build and run
+
+```powershell
+cd windows
+cargo run                 # debug, with a console for the log
+cargo build --release     # target\release\mkv-processor.exe, no console
+```
+
+This folder is its own Cargo workspace with its own `Cargo.lock`, so the GPUI
+stack stays out of the Linux and Flatpak build.
+
+Pass files on the command line (`mkv-processor.exe movie.mkv movie.srt`) or drop
+them on the window. When a video and subtitles come together, the subtitles are
+added after the video has been analyzed.
+
+For testing: `MKVP_TAB=0|1|2` picks the sidebar tab and `MKVP_THEME=dark|light`
+picks the theme.
+
+## Status
+
+- [x] Open or drop a video, analyze it with ffprobe, show the Info tab
+- [x] Edit the MKV title, select tracks, set default and forced flags
+- [x] Add external SRT files (encoding is detected)
+- [x] Process with FFmpeg: progress, Cancel, result notification
+- [ ] File browser in the sidebar (from the ssh-manager file pane)
+- [ ] Track panel (language, title, subtitle encoding), external audio, extract
+- [ ] Queue, Rename, Preferences
+- [ ] Installer and app icon
