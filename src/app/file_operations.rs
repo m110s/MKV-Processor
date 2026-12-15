@@ -727,20 +727,10 @@ pub fn update_engine_indicator_for_app(app: &MkvProcessorApp) {
     label.set_text(if mkvmerge { "MKVMerge" } else { "FFmpeg" });
     label.remove_css_class(if mkvmerge { "engine-ffmpeg" } else { "engine-mkvmerge" });
     label.add_css_class(if mkvmerge { "engine-mkvmerge" } else { "engine-ffmpeg" });
-    label.set_tooltip_text(Some(if mkvmerge {
-        "Processing engine: MKVMerge (MKVToolNix)\n\
-         • Native Matroska muxing, full BCP 47 language tags\n\
-         • External audio is muxed as-is (no volume or format conversion)\n\n\
-         Click to switch to FFmpeg"
-    } else {
-        "Processing engine: FFmpeg\n\
-         • Universal format support\n\
-         • External audio volume and format conversion\n\n\
-         Click to switch to MKVMerge"
-    }));
+    label.set_tooltip_text(Some(mkv_core::prefs::engine_tooltip(&engine)));
 
     // mkvmerge ne transkoduje — konverzija eksternog audija je samo za FFmpeg
-    let tooltip = mkvmerge.then_some("Requires the FFmpeg engine (Preferences › General)");
+    let tooltip = mkvmerge.then_some(mkv_core::prefs::CONVERSION_NEEDS_FFMPEG);
     for combo in [
         &app.external_audio_volume_combo,
         &app.external_audio_quality_combo,

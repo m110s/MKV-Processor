@@ -25,6 +25,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mkv_core::models::app_state::ProcessingOptions;
 use mkv_core::models::{AppState, Stream};
+use mkv_core::prefs;
 use mkv_core::process_check;
 use mkv_core::processing::runner::{JobEvent, JobOutcome};
 use mkv_core::processing::{job, probe};
@@ -36,8 +37,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-/// Jedini engine u prvoj Windows verziji
-const ENGINE: &str = "ffmpeg";
 const UI_TICK: Duration = Duration::from_millis(100);
 /// Dugme postaje "Cancel" tek posle ovoga — sprečava slučajan dvoklik
 const CANCEL_ARM_DELAY: Duration = Duration::from_millis(1000);
@@ -57,6 +56,8 @@ struct Job {
     /// None = trajanje nepoznato
     fraction: Option<f64>,
     text: String,
+    /// "ffmpeg" | "mkvmerge" (za tekst napretka)
+    engine: String,
 }
 
 /// Za Queue tab: posao „Process file“ je završen (i ručni i iz reda)
@@ -122,7 +123,7 @@ impl ProcessorView {
             }),
         ];
         let mut state = AppState::default();
-        state.processing_engine = ENGINE.to_string();
+        state.processing_engine = prefs::effective_engine();
         Self {
             state,
             queue_locked: false,
@@ -139,6 +140,26 @@ impl ProcessorView {
             status: "Open a video to start".into(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Preferences su promenjene: engine i flagovi za NOVE titlove / audio važe
+    /// odmah i za učitan fajl (kao na Linuxu). MKVMerge ne konvertuje audio —
+    /// Volume / Quality / Format se vraćaju na "bez promene".
+    pub fn apply_preferences(&mut self, cx: &mut Context<Self>) {
+        let cfg = mkv_core::settings::get();
+        let st = &mut self.state;
+        st.processing_engine = prefs::effective_engine();
+        st.srt_default = cfg.srt_default;
+        st.srt_forced = cfg.srt_forced;
+        st.external_audio_default = cfg.external_audio_default;
+        if st.processing_engine == "mkvmerge" {
+            for s in st.streams.iter_mut().filter(|s| s.stream_type == "audio_external") {
+                s.external_volume = Some(1.0);
+                s.external_quality = Some("copy".into());
+                s.external_format = Some("copy".into());
+            }
+        }
+        cx.notify();
     }
 
     pub fn state(&self) -> &AppState {
@@ -356,7 +377,7 @@ impl ProcessorView {
         let ext = Path::new(&file).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
 
         let mut st = AppState::default();
-        st.processing_engine = ENGINE.to_string();
+        st.processing_engine = prefs::effective_engine();
         st.input_format = if ext == "mp4" { "mp4" } else { "mkv" }.to_string();
         st.input_file = Some(file);
         st.mkv_title = utils::parse_mkv_title_from_filename(&filename);
@@ -419,7 +440,7 @@ impl ProcessorView {
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut st = AppState::default();
-        st.processing_engine = ENGINE.to_string();
+        st.processing_engine = prefs::effective_engine();
         self.state = st;
         self.selected_stream = None;
         self.srt_checks.clear();
@@ -483,7 +504,12 @@ impl ProcessorView {
         st.refresh_operation();
         // Uvek trenutna podešavanja
         st.options = ProcessingOptions::from_settings();
-        st.processing_engine = ENGINE.to_string();
+        st.processing_engine = prefs::effective_engine();
+        // Preferences › Processing › Save To (važi i za poslove iz queue-a)
+        let cfg = mkv_core::settings::get();
+        st.output_location_mode = cfg.output_location_mode;
+        st.custom_output_path = cfg.custom_output_path;
+        let engine = st.processing_engine.clone();
 
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel::<JobEvent>();
@@ -494,8 +520,8 @@ impl ProcessorView {
                 JobKind::Extract => job::run_extract_job(st, cancel, tx),
             });
         }
-        let text = job_label(kind).to_string() + "…";
-        self.job = Some(Job { kind, cancel, started: Instant::now(), fraction: Some(0.), text: text.clone() });
+        let text = job_label(kind, &engine) + "…";
+        self.job = Some(Job { kind, cancel, started: Instant::now(), fraction: Some(0.), text: text.clone(), engine });
         self.status = text.into();
         cx.notify();
 
@@ -540,7 +566,7 @@ impl ProcessorView {
         match ev {
             JobEvent::Progress { fraction, speed, eta_secs } => {
                 job.fraction = fraction;
-                job.text = progress_text(job_label(job.kind), fraction, speed, eta_secs);
+                job.text = progress_text(&job_label(job.kind, &job.engine), fraction, speed, eta_secs);
             }
             JobEvent::Phase(text) => {
                 job.fraction = Some(1.);
@@ -1016,10 +1042,10 @@ impl Render for ProcessorView {
     }
 }
 
-fn job_label(kind: JobKind) -> &'static str {
+fn job_label(kind: JobKind, engine: &str) -> String {
     match kind {
-        JobKind::Process => "FFmpeg processing",
-        JobKind::Extract => "Extracting",
+        JobKind::Process => format!("{} processing", prefs::engine_title(engine)),
+        JobKind::Extract => "Extracting".to_string(),
     }
 }
 

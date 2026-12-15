@@ -18,6 +18,7 @@ use std::rc::Rc;
 use crate::app::prefs_lists;
 use crate::app::{config::ConfigManager, MkvProcessorApp};
 use crate::settings;
+use mkv_core::prefs;
 use crate::ui::catalog_combo::{self, CatalogKind};
 use crate::utils::open_folder_dialog;
 
@@ -328,14 +329,11 @@ fn fill_processing_page(page: &adw::PreferencesPage, app: App) {
     let engine = group("Engine", Some("Tool used to create the output file"));
     let current_engine = app.borrow().state.borrow().processing_engine.clone();
     let mut first_radio: Option<CheckButton> = None;
-    for (id, title, subtitle) in [
-        ("ffmpeg", "FFmpeg", "Universal; can change volume and convert external audio"),
-        ("mkvmerge", "MKVMerge", "MKVToolNix; native Matroska muxing and full language tags"),
-    ] {
+    for prefs::Engine { id, title, subtitle } in prefs::ENGINES {
         let available = ConfigManager::is_engine_available(id);
         let row = adw::ActionRow::builder()
             .title(title)
-            .subtitle(if available { subtitle } else { "Not installed" })
+            .subtitle(if available { subtitle } else { prefs::ENGINE_NOT_INSTALLED })
             .build();
         let radio = CheckButton::builder().valign(Align::Center).active(id == current_engine).build();
         if let Some(first) = &first_radio {
@@ -413,11 +411,8 @@ fn fill_processing_page(page: &adw::PreferencesPage, app: App) {
         let example_row = example_row.clone();
         let reset = reset.clone();
         move |text: &str| {
-            let pattern = settings::sanitize_name_pattern(text);
-            let first = crate::processing::render_name(&pattern, "Movie", 1);
-            let second = crate::processing::render_name(&pattern, "Movie", 2);
-            example_row.set_subtitle(&format!("{}.mkv, then {}.mkv", first, second));
-            reset.set_visible(pattern != settings::DEFAULT_OUTPUT_NAME_PATTERN);
+            example_row.set_subtitle(&prefs::name_example(text));
+            reset.set_visible(settings::sanitize_name_pattern(text) != settings::DEFAULT_OUTPUT_NAME_PATTERN);
         }
     };
     update_example(&cfg.output_name_pattern);
@@ -522,18 +517,9 @@ fn fill_streams_page(page: &adw::PreferencesPage, dialog: &adw::PreferencesDialo
     ));
     page.add(&auto);
 
-    page.add(&prefs_lists::create_sortable_group(
-        dialog,
-        CatalogKind::AutoSelectAudio,
-        "Audio Languages",
-        "Audio tracks in these languages are selected",
-    ));
-    page.add(&prefs_lists::create_sortable_group(
-        dialog,
-        CatalogKind::AutoSelectSubtitle,
-        "Subtitle Languages",
-        "Subtitle tracks in these languages are selected",
-    ));
+    for (kind, title, description) in prefs::AUTO_SELECT_GROUPS {
+        page.add(&prefs_lists::create_sortable_group(dialog, kind, title, description));
+    }
 }
 
 // ── Languages ──────────────────────────────────────────────────────────────
@@ -541,20 +527,9 @@ fn fill_streams_page(page: &adw::PreferencesPage, dialog: &adw::PreferencesDialo
 /// Jezici + encoding-i: liste sa redosledom (redosled = redosled u padajućem
 /// meniju, prvi = podrazumevani). Dodavanje ide preko podstranice sa pretragom.
 fn fill_languages_page(page: &adw::PreferencesPage, dialog: &adw::PreferencesDialog) {
-    page.add(&prefs_lists::create_sortable_group(
-        dialog,
-        CatalogKind::Language,
-        "Languages",
-        "Offered for external subtitles and audio, in this order. \
-         The first one is the default for new streams. Drag to reorder.",
-    ));
-    page.add(&prefs_lists::create_sortable_group(
-        dialog,
-        CatalogKind::SubtitleEncoding,
-        "Subtitle Encodings",
-        "Offered for external subtitle files. The first one is the fallback \
-         when automatic detection is not confident. Drag to reorder.",
-    ));
+    for (kind, title, description) in prefs::LANGUAGE_GROUPS {
+        page.add(&prefs_lists::create_sortable_group(dialog, kind, title, description));
+    }
 }
 
 /// Prozor "Keyboard Shortcuts" (Ctrl+?) — AdwShortcutsDialog (libadwaita 1.8)

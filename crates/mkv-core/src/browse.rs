@@ -85,7 +85,7 @@ pub fn breadcrumb(path: &Path) -> String {
     }
 }
 
-/// Poslednji folder iz podešavanja, pa Videos, pa Home
+/// Files Tab Start Folder iz Preferences, pa Videos, pa Home
 pub fn initial_path() -> PathBuf {
     crate::settings::get()
         .file_browser_initial_path
@@ -94,11 +94,6 @@ pub fn initial_path() -> PathBuf {
         .or_else(|| dirs::video_dir().filter(|p| p.is_dir()))
         .or_else(|| dirs::home_dir().filter(|p| p.is_dir()))
         .unwrap_or_else(|| PathBuf::from("/"))
-}
-
-pub fn remember_path(path: &Path) {
-    let p = path.to_string_lossy().to_string();
-    crate::settings::update(|s| s.file_browser_initial_path = Some(p));
 }
 
 /// Posebni folderi (za ikonice): Home / Videos / Downloads / Music

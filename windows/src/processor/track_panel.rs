@@ -393,6 +393,15 @@ impl ProcessorView {
         let format = s.external_format.clone().unwrap_or_else(|| "copy".into());
         let converted = volume != volume_id(1.0) || quality != "copy" || format != "copy";
         let open = self.conversion_open;
+        // MKVMerge ne konvertuje audio (Preferences › Processing › Engine)
+        let mkvmerge = self.state.processing_engine == "mkvmerge";
+        let conversion_note = if mkvmerge {
+            "Not available with MKVMerge"
+        } else if converted {
+            "Audio will be re-encoded"
+        } else {
+            "Keep original"
+        };
 
         let mut rows = vec![
             row(f)
@@ -418,7 +427,7 @@ impl ProcessorView {
                 .child(row_title(
                     f,
                     "Conversion",
-                    Some(if converted { "Audio will be re-encoded" } else { "Keep original" }.into()),
+                    Some(conversion_note.into()),
                     false,
                 ))
                 .child(
@@ -433,14 +442,24 @@ impl ProcessorView {
                 .into_any_element(),
         ];
         if open {
-            let nested = |title: &str| row(f).pl(crate::fluent::s(32.)).child(row_title(f, title, None, false));
+            let nested = |title: &str| {
+                row(f)
+                    .id(SharedString::from(format!("conv-{title}")))
+                    .pl(crate::fluent::s(32.))
+                    .child(row_title(f, title, None, false))
+                    .when(mkvmerge, |d| {
+                        d.tooltip(|window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(mkv_core::prefs::CONVERSION_NEEDS_FFMPEG).build(window, cx)
+                        })
+                    })
+            };
             rows.push(
                 nested("Volume")
                     .child(self.choice(
                         ("audio-volume", ix),
                         VOLUMES.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect(),
                         &volume,
-                        locked,
+                        locked || mkvmerge,
                         cx,
                         move |this, id, _, cx| this.set_audio_volume(ix, id, cx),
                     ))
@@ -452,7 +471,7 @@ impl ProcessorView {
                         ("audio-quality", ix),
                         fixed_options(&QUALITIES),
                         &quality,
-                        locked,
+                        locked || mkvmerge,
                         cx,
                         move |this, id, _, cx| this.set_audio_quality(ix, id, cx),
                     ))
@@ -464,7 +483,7 @@ impl ProcessorView {
                         ("audio-format", ix),
                         fixed_options(&FORMATS),
                         &format,
-                        locked,
+                        locked || mkvmerge,
                         cx,
                         move |this, id, _, cx| this.set_audio_format(ix, id, cx),
                     ))

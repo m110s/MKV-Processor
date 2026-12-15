@@ -14,6 +14,7 @@ mod files;
 #[allow(dead_code)]
 mod fluent;
 mod markup;
+mod preferences;
 mod processor;
 mod queue;
 mod recent;
@@ -26,12 +27,15 @@ mod window_state;
 use files::{FilesEvent, FilesView};
 use fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use gpui_kit::component::{
-    TitleBar,
+    TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
     menu::DropdownMenu as _,
+    notification::Notification,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use mkv_core::prefs;
+use preferences::PrefsChanged;
 use processor::ProcessorView;
 use queue::QueueView;
 use recent::{RecentEvent, RecentKind, RecentList, recent_button};
@@ -72,14 +76,8 @@ impl AppView {
         let rename = cx.new(RenamePanel::new);
         let subscriptions = vec![
             // Prati Windows light/dark podešavanje dok aplikacija radi
-            cx.observe_window_appearance(window, |this: &mut Self, window, cx| {
-                let dark = fluent::is_dark(window.appearance());
-                if std::env::var("MKVP_THEME").is_err() && dark != this.dark {
-                    this.dark = dark;
-                    fluent::apply(dark, this.mica, 14., cx);
-                    cx.refresh_windows();
-                }
-            }),
+            // (Preferences › Appearance › Auto)
+            cx.observe_window_appearance(window, |this: &mut Self, window, cx| this.apply_theme(window, cx)),
             // Info tab prikazuje trake učitanog fajla
             cx.observe(&processor, |_, _, cx| cx.notify()),
             // Files tab: dupli klik / Enter na video ili titl
@@ -108,6 +106,13 @@ impl AppView {
         }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        // MKVP_PREFS=0..3|add otvara Preferences (za screenshot-ove i testiranje)
+        if let Ok(page) = std::env::var("MKVP_PREFS") {
+            let this = cx.entity().downgrade();
+            window.defer(cx, move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.open_preferences(Some(&page), window, cx));
+            });
+        }
         Self { sidebar_tab, processor, files, queue, rename, rename_open: false, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
     }
 
@@ -158,6 +163,52 @@ impl AppView {
     fn close_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rename_open = false;
         self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Tema: MKVP_THEME (testiranje) > Preferences › Appearance > Windows
+    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dark = wants_dark(window.appearance());
+        if dark != self.dark {
+            self.dark = dark;
+            fluent::apply(dark, self.mica, 14., cx);
+            cx.refresh_windows();
+        }
+    }
+
+    /// Preferences (Ctrl+,): izmene koje moraju odmah da važe
+    fn open_preferences(&mut self, page: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        preferences::open(
+            page,
+            move |change, window, cx| {
+                let _ = this.update(cx, |this, cx| match change {
+                    PrefsChanged::Theme => this.apply_theme(window, cx),
+                    PrefsChanged::Engine | PrefsChanged::NewStreams => {
+                        this.processor.update(cx, |p, cx| p.apply_preferences(cx));
+                        cx.notify();
+                    }
+                    // Padajući meniji čitaju liste pri crtanju
+                    PrefsChanged::Lists => this.processor.update(cx, |_, cx| cx.notify()),
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Klik na oznaku engine-a: FFmpeg ↔ MKVMerge (kao Linux; isto kao Preferences › Processing)
+    fn toggle_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = prefs::other_engine(&prefs::effective_engine());
+        if !prefs::engine_available(next) {
+            window.push_notification(
+                Notification::warning(format!("{} is not installed", prefs::engine_title(next))),
+                cx,
+            );
+            return;
+        }
+        mkv_core::settings::update(|s| s.processing_engine = next.to_string());
+        self.processor.update(cx, |p, cx| p.apply_preferences(cx));
         cx.notify();
     }
 
@@ -262,7 +313,17 @@ impl AppView {
                         )
                     })
                     .child(div().flex_1())
-                    .child(engine_indicator(f)),
+                    .child(
+                        div()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_engine(window, cx);
+                                }),
+                            )
+                            .child(engine_indicator(f, &self.processor.read(cx).state().processing_engine)),
+                    ),
             )
     }
 
@@ -400,6 +461,7 @@ impl Render for AppView {
             }))
             .on_action(cx.listener(|this, _: &ApplyToFolder, window, cx| this.apply_to_folder(window, cx)))
             .on_action(cx.listener(|this, _: &RenameProcessed, window, cx| this.toggle_rename(window, cx)))
+            .on_action(cx.listener(|this, _: &Preferences, window, cx| this.open_preferences(None, window, cx)))
             .relative()
             .bg(f.layer)
             .font_family(fluent::ui_font())
@@ -462,7 +524,7 @@ impl AppView {
                     .menu_with_disabled("Apply to Folder…", Box::new(ApplyToFolder), !loaded)
                     .menu("Rename Processed Files…", Box::new(RenameProcessed))
                     .separator()
-                    .menu_with_disabled("Preferences", Box::new(Preferences), true)
+                    .menu("Preferences", Box::new(Preferences))
                     .menu_with_disabled("Keyboard Shortcuts", Box::new(ShowShortcuts), true)
                     .separator()
                     .menu_with_disabled("About MKV Processor", Box::new(About), true)
@@ -486,9 +548,13 @@ fn title_bar_button(
         .child(Button::new(id).ghost().tooltip(tooltip).child(glyph(ch)))
 }
 
-/// Oznaka engine-a u header-u (Linux: .engine-indicator .engine-ffmpeg)
-fn engine_indicator(f: &Fluent) -> impl IntoElement {
+/// Oznaka engine-a u header-u (Linux: .engine-indicator); klik prebacuje engine
+fn engine_indicator(f: &Fluent, engine: &str) -> impl IntoElement {
+    let tooltip = prefs::engine_tooltip(engine);
     div()
+        .id("engine-indicator")
+        .cursor_pointer()
+        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip).build(window, cx))
         .w(s(94.))
         .h(s(34.))
         .mr(s(8.))
@@ -502,7 +568,7 @@ fn engine_indicator(f: &Fluent) -> impl IntoElement {
         .text_color(f.accent)
         .text_size(s(12.5))
         .font_weight(FontWeight::MEDIUM)
-        .child("FFmpeg")
+        .child(prefs::engine_title(engine))
 }
 
 /// Kartica sa zaglavljem (ikonica, naslov, broj desno) — Info tab
@@ -535,6 +601,20 @@ fn placeholder(f: &Fluent, ch: char, title: &str, text: &str) -> impl IntoElemen
         .child(div().text_xs().text_color(f.text2).text_center().child(text.to_string()))
 }
 
+/// MKVP_THEME=dark|light (testiranje) > Preferences › Appearance > Windows
+fn wants_dark(system: WindowAppearance) -> bool {
+    match std::env::var("MKVP_THEME").as_deref() {
+        Ok("dark") => return true,
+        Ok("light") => return false,
+        _ => {}
+    }
+    match mkv_core::settings::get().theme.as_str() {
+        "dark" => true,
+        "light" => false,
+        _ => fluent::is_dark(system),
+    }
+}
+
 fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
@@ -544,17 +624,13 @@ fn main() {
             KeyBinding::new("ctrl-m", AddAudio, None),
             KeyBinding::new("ctrl-shift-a", ApplyToFolder, None),
             KeyBinding::new("ctrl-shift-r", RenameProcessed, None),
+            KeyBinding::new("ctrl-,", Preferences, None),
         ]);
         files::bind_keys(cx);
         confirm::bind_keys(cx);
         queue::bind_keys(cx);
         rename::bind_keys(cx);
-        // MKVP_THEME=dark|light za testiranje; inače prati Windows
-        let dark = match std::env::var("MKVP_THEME").as_deref() {
-            Ok("dark") => true,
-            Ok("light") => false,
-            _ => fluent::is_dark(cx.window_appearance()),
-        };
+        let dark = wants_dark(cx.window_appearance());
         let mica = fluent::mica_supported();
         fluent::apply(dark, mica, 14., cx);
 

@@ -3,13 +3,15 @@
 The same app as the GTK/libadwaita version, with a [GPUI Kit](https://gpui-kit.com) UI.
 All processing logic comes from `../crates/mkv-core`, which the Linux version also uses.
 
-This first Windows version uses **FFmpeg only**.
+Processing uses FFmpeg, or MKVToolNix when it is installed and chosen in
+Preferences › Processing (or by clicking the engine label in the header).
 
 ## Requirements
 
 - Rust (MSVC toolchain)
 - FFmpeg: `winget install Gyan.FFmpeg`, or put `ffmpeg.exe` and `ffprobe.exe`
   next to `mkv-processor.exe` (or in a `bin\` folder beside it)
+- Optional: [MKVToolNix](https://mkvtoolnix.download/) (found in `Program Files\MKVToolNix`)
 
 ## Build and run
 
@@ -26,8 +28,9 @@ Pass files on the command line (`mkv-processor.exe movie.mkv movie.srt`) or drop
 them on the window. When a video and subtitles come together, the subtitles are
 added after the video has been analyzed.
 
-For testing: `MKVP_TAB=0|1|2` picks the sidebar tab and `MKVP_THEME=dark|light`
-picks the theme.
+For testing: `MKVP_TAB=0|1|2` picks the sidebar tab, `MKVP_THEME=dark|light`
+overrides the theme and `MKVP_PREFS=0|1|2|3|add` opens Preferences on that page
+(`add` = the Add Language page).
 
 ## Status
 
@@ -45,5 +48,8 @@ picks the theme.
 - [x] Queue: add, preview, Process / Cancel Queue, Summary, Queue Quality Check
 - [x] Check Before Processing (no video / no audio track checked)
 - [x] Batch… (Apply to Folder, Ctrl+Shift+A): the setup on the other videos of the folder → Queue
-- [ ] Rename, Preferences
+- [x] Rename Processed Files (Ctrl+Shift+R)
+- [x] Preferences (Ctrl+,): General, Processing (FFmpeg / MKVMerge), Streams,
+      Languages — the same settings as the Linux version
+- [ ] Keyboard Shortcuts and About
 - [ ] Installer and app icon

@@ -113,26 +113,6 @@ impl ConfigManager {
         crate::recent::clear(kind);
     }
 
-    // ── Liste za padajuće menije (ID-jevi; redosled = redosled u meniju) ────
-    /// Jedna lista jezika za titlove i audio
-    pub fn load_languages() -> Vec<String> {
-        settings::get().languages
-    }
-
-    pub fn save_languages(tags: &[String]) {
-        let tags = tags.to_vec();
-        settings::update(|s| s.languages = tags);
-    }
-
-    pub fn load_subtitle_encodings() -> Vec<String> {
-        settings::get().subtitle_encodings
-    }
-
-    pub fn save_subtitle_encodings(ids: &[String]) {
-        let ids = ids.to_vec();
-        settings::update(|s| s.subtitle_encodings = ids);
-    }
-
     // ── Processing engine ──────────────────────────────────────────────────
     pub fn save_processing_engine(engine: &str) {
         let engine = engine.to_string();

@@ -156,6 +156,45 @@ pub fn view_switcher(
         }))
 }
 
+/// AdwToggleGroup bez ikonica (Preferences › Appearance: Light / Auto / Dark):
+/// isti izgled kao `view_switcher` — puna širina, 40 px
+pub fn toggle_group(
+    id: impl Into<SharedString>,
+    f: &Fluent,
+    labels: &[&str],
+    selected: usize,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let id: SharedString = id.into();
+    let on_select = Rc::new(on_select);
+    div()
+        .w_full()
+        .flex()
+        .h(s(40.))
+        .p(px(3.))
+        .gap(px(3.))
+        .rounded(px(9.))
+        .bg(f.text1.opacity(0.07))
+        .children(labels.iter().enumerate().map(|(ix, label)| {
+            let on_select = on_select.clone();
+            let is_sel = ix == selected;
+            div()
+                .id(SharedString::from(format!("{id}-{ix}")))
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .font_weight(FontWeight::BOLD)
+                .when(is_sel, |d| d.bg(f.card).shadow_xs())
+                .when(!is_sel, |d| d.hover(|s| s.bg(f.subtle_hover)))
+                .child(label.to_string())
+                .on_click(move |_, window, cx| on_select(ix, window, cx))
+        }))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
     /// Adwaita "suggested-action": puna accent boja

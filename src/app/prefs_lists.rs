@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use crate::catalog;
+use mkv_core::prefs;
 use crate::ui::catalog_combo::CatalogKind;
 
 /// Maksimalna visina liste pre nego što pređe na scroll (~5.5 redova — vidi se
@@ -43,10 +44,7 @@ struct SortableList {
 impl SortableList {
     fn texts(&self) -> (&'static str, &'static str, &'static str) {
         // (naslov Add stranice, placeholder pretrage, imenica za tooltip)
-        match self.kind {
-            CatalogKind::SubtitleEncoding => ("Add Encoding", "Search encodings", "encoding"),
-            _ => ("Add Language", "Search languages or type a BCP 47 tag", "language"),
-        }
+        (self.kind.add_title(), self.kind.search_placeholder(), self.kind.noun())
     }
 
     /// Izmeni listu, snimi i (odloženo) ponovo iscrtaj.
@@ -68,29 +66,22 @@ impl SortableList {
 
     fn move_item(self: &Rc<Self>, from: usize, to: usize) {
         self.mutate(|ids| {
-            if from < ids.len() && to < ids.len() && from != to {
-                let item = ids.remove(from);
-                ids.insert(to, item);
-            }
+            prefs::move_item(ids, from, to);
         });
     }
 
     fn remove_item(self: &Rc<Self>, index: usize) {
+        let kind = self.kind;
         self.mutate(|ids| {
             // Liste sa redosledom moraju imati bar jednu stavku (podrazumevanu)
-            let min = if self.kind.ordered() { 1 } else { 0 };
-            if ids.len() > min && index < ids.len() {
-                ids.remove(index);
-            }
+            prefs::remove_item(kind, ids, index);
         });
     }
 
     fn add_item(self: &Rc<Self>, id: String) {
         self.scroll_to_end.set(true);
         self.mutate(|ids| {
-            if !ids.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
-                ids.push(id);
-            }
+            prefs::add_item(ids, &id);
         });
     }
 
@@ -396,7 +387,6 @@ impl SortableList {
         let (title, placeholder, _) = self.texts();
         let kind = self.kind;
         let active = self.ids.borrow().clone();
-        let is_active = |id: &str| active.iter().any(|a| a.eq_ignore_ascii_case(id));
 
         let entry = SearchEntry::builder().placeholder_text(placeholder).hexpand(true).build();
         let search_bar = SearchBar::builder().search_mode_enabled(true).show_close_button(false).build();
@@ -439,9 +429,7 @@ impl SortableList {
         // Svi iz kataloga koji još nisu aktivni
         let mut rows: Vec<(adw::ActionRow, String, String)> = Vec::new();
         // Sortirano po nazivu — varijante ("Serbian (Latin)") stoje uz osnovni jezik
-        let mut candidates: Vec<String> = kind.all_ids().into_iter().filter(|id| !is_active(id)).collect();
-        candidates.sort_by_key(|id| kind.row_title(id).to_lowercase());
-        for id in candidates {
+        for id in kind.add_candidates(&active) {
             let row = adw::ActionRow::builder()
                 .title(kind.row_title(&id))
                 .subtitle(id.as_str())
@@ -474,11 +462,7 @@ impl SortableList {
         let empty = adw::StatusPage::builder()
             .icon_name("edit-find-symbolic")
             .title("No Results")
-            .description(if kind.is_language() {
-                "Try a different name, or type a BCP 47 tag such as sr-Latn"
-            } else {
-                "Try a different name"
-            })
+            .description(kind.no_results_text())
             .vexpand(true)
             .build();
 
@@ -494,10 +478,10 @@ impl SortableList {
             let stack = stack.clone();
             let active = active.clone();
             entry.connect_search_changed(move |e| {
-                let query = e.text().trim().to_lowercase();
+                let query = e.text();
                 let mut visible = 0;
                 for (row, haystack, _) in rows.iter() {
-                    let show = query.is_empty() || query.split_whitespace().all(|w| haystack.contains(w));
+                    let show = prefs::matches(haystack, &query);
                     row.set_visible(show);
                     if show {
                         visible += 1;
@@ -505,13 +489,7 @@ impl SortableList {
                 }
 
                 // Proizvoljan tag: validan BCP 47, nije u katalogu i nije već aktivan
-                let custom = if kind.is_language() {
-                    catalog::canonicalize_tag(e.text().trim())
-                        .filter(|t| catalog::find_language(t).is_none())
-                        .filter(|t| !active.iter().any(|a| a.eq_ignore_ascii_case(t)))
-                } else {
-                    None
-                };
+                let custom = kind.custom_tag(&query, &active);
                 match &custom {
                     Some(tag) => {
                         custom_row.set_title(&format!("Use custom tag “{}”", tag));
@@ -574,7 +552,7 @@ pub fn create_sortable_group(
     list.add_css_class("boxed-list");
     list.add_css_class("sortable-list");
     if !kind.ordered() {
-        let empty = Label::new(Some("None — no tracks are selected by language"));
+        let empty = Label::new(Some(prefs::EMPTY_AUTO_SELECT));
         empty.add_css_class("dim-label");
         empty.set_margin_top(14);
         empty.set_margin_bottom(14);

@@ -39,6 +39,10 @@ pub mod icon {
     pub const CHEVRON_RIGHT: char = '\u{E76C}';
     pub const FOLDER_OPEN: char = '\u{E838}';
     pub const HARD_DRIVE: char = '\u{EDA2}';
+    pub const GLOBE: char = '\u{E774}';
+    pub const BACK: char = '\u{E72B}';
+    /// Ručka za prevlačenje (GripperBarHorizontal)
+    pub const GRIPPER: char = '\u{E76F}';
 }
 
 /// Colors the component theme has no slot for.

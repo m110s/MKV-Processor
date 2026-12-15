@@ -214,7 +214,6 @@ impl FilesView {
         self.reload(select);
         self.scroll.scroll_to_item(self.selected.first().copied().unwrap_or(0), ScrollStrategy::Top);
         self.start_watcher();
-        browse::remember_path(&self.cwd);
         cx.notify();
     }
 
