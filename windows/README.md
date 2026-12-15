@@ -35,7 +35,9 @@ picks the theme.
 - [x] Edit the MKV title, select tracks, set default and forced flags
 - [x] Add external SRT files (encoding is detected)
 - [x] Process with FFmpeg: progress, Cancel, result notification
-- [ ] File browser in the sidebar (from the ssh-manager file pane)
+- [x] Layout and sizes match the Linux version (sidebar 30 %, 47 px headers, tabs, columns)
+- [x] Files tab: browser with bookmarks, drag to the main panel, rename, new folder,
+      cut/copy/paste, Recycle Bin, Shift+Delete, drives, folder watcher
 - [ ] Track panel (language, title, subtitle encoding), external audio, extract
 - [ ] Queue, Rename, Preferences
 - [ ] Installer and app icon

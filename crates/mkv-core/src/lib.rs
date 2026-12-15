@@ -3,7 +3,9 @@
 //! komandi i pokretanje poslova. Koriste ga i GTK (Linux) i gpui (Windows) UI.
 
 pub mod apply_folder;
+pub mod browse;
 pub mod catalog;
+pub mod info;
 mod catalog_iso639_3;
 pub mod models;
 pub mod processing;

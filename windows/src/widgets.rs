@@ -15,10 +15,10 @@ pub fn icon_label(icon: Div, label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
-/// Rounded content card (WinUI card: 8 px radius, 1 px stroke).
+/// Kartica (kao Adwaita .card u Linux verziji: radius 12 px, 1 px ivica).
 pub fn card(f: &Fluent) -> Div {
     div()
-        .rounded(px(8.))
+        .rounded(px(12.))
         .border_1()
         .border_color(f.stroke)
         .bg(f.card)
@@ -113,4 +113,81 @@ pub fn setting_row(
 
 pub fn section_title(text: impl Into<SharedString>) -> Div {
     div().pt_3().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(text.into())
+}
+
+/// Tabovi sidebara (kao AdwInlineViewSwitcher u Linux verziji): puna širina,
+/// grupa visoka 40 px (3 px padding + 34 px tab), ikonica u accent boji.
+pub fn view_switcher(
+    id: impl Into<SharedString>,
+    f: &Fluent,
+    items: &[(char, &str)],
+    selected: usize,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let id: SharedString = id.into();
+    let on_select = Rc::new(on_select);
+    div()
+        .w_full()
+        .flex()
+        .h(s(40.))
+        .p(px(3.))
+        .gap(px(3.))
+        .rounded(px(9.))
+        .bg(f.text1.opacity(0.07))
+        .children(items.iter().enumerate().map(|(ix, (ch, label))| {
+            let on_select = on_select.clone();
+            let is_sel = ix == selected;
+            div()
+                .id(SharedString::from(format!("{id}-{ix}")))
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .font_weight(FontWeight::BOLD)
+                .when(is_sel, |d| d.bg(f.card).shadow_xs())
+                .when(!is_sel, |d| d.hover(|s| s.bg(f.subtle_hover)))
+                .child(glyph(*ch).text_color(f.accent))
+                .child(label.to_string())
+                .on_click(move |_, window, cx| on_select(ix, window, cx))
+        }))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActionKind {
+    /// Adwaita "suggested-action": puna accent boja
+    Suggested,
+    /// Adwaita "destructive-action": crvena
+    Destructive,
+}
+
+/// Veliko dugme na dnu glavnog panela (Remove file / Process file): 250×40
+pub fn action_button(
+    id: impl Into<ElementId>,
+    f: &Fluent,
+    kind: ActionKind,
+    label: impl Into<SharedString>,
+    disabled: bool,
+) -> Stateful<Div> {
+    let (bg, fg, hover) = match kind {
+        ActionKind::Suggested => (f.accent, f.on_accent, f.accent.opacity(0.88)),
+        ActionKind::Destructive => (f.critical.opacity(0.16), f.critical, f.critical.opacity(0.24)),
+    };
+    div()
+        .id(id.into())
+        .w(s(250.))
+        .h(s(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .bg(bg)
+        .text_color(fg)
+        .font_weight(FontWeight::BOLD)
+        .child(label.into())
+        .when(disabled, |d| d.opacity(0.45))
+        .when(!disabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
 }

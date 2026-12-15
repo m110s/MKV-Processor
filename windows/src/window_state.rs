@@ -7,7 +7,8 @@ use mkv_core::settings;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_SIZE: (f32, f32) = (1100., 720.);
+/// Kao Linux screenshot-ovi (sidebar 365 + glavni panel)
+const DEFAULT_SIZE: (f32, f32) = (1200., 900.);
 const MIN_VISIBLE: f32 = 80.;
 
 #[derive(Serialize, Deserialize)]

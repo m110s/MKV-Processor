@@ -5,13 +5,15 @@
 //! Posao šalje `JobEvent`-e kroz kanal; jedan tajmer ih obrađuje redom i staje
 //! na `Finished` (isto kao GTK verzija).
 
+use crate::files::DraggedFiles;
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{card, icon_label};
+use crate::widgets::{ActionKind, action_button, card};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     notification::Notification,
     progress::Progress,
 };
@@ -33,7 +35,16 @@ const UI_TICK: Duration = Duration::from_millis(100);
 /// Dugme postaje "Cancel" tek posle ovoga — sprečava slučajan dvoklik
 const CANCEL_ARM_DELAY: Duration = Duration::from_millis(1000);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JobKind {
+    /// Remux / Embed SRT / Advanced → jedan MKV
+    Process,
+    /// Čekirane trake → zasebni fajlovi
+    Extract,
+}
+
 struct Job {
+    kind: JobKind,
     cancel: Arc<AtomicBool>,
     started: Instant,
     /// None = trajanje nepoznato
@@ -47,6 +58,8 @@ pub struct ProcessorView {
     /// Titlovi prevučeni zajedno sa videom: dodaju se posle analize
     pending_subtitles: Vec<PathBuf>,
     title: Entity<InputState>,
+    /// Izabrana traka u tabeli (Stream.index) — panel trake ispod tabele
+    selected_stream: Option<usize>,
     job: Option<Job>,
     status: SharedString,
     _subscriptions: Vec<Subscription>,
@@ -68,6 +81,7 @@ impl ProcessorView {
             analyzing: false,
             pending_subtitles: Vec::new(),
             title,
+            selected_stream: None,
             job: None,
             status: "Open a video to start".into(),
             _subscriptions: subscriptions,
@@ -113,7 +127,7 @@ impl ProcessorView {
         cx.notify();
     }
 
-    fn pick_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn pick_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let exts: Vec<String> = file_types::video_patterns()
             .iter()
             .map(|p| p.trim_start_matches("*.").to_string())
@@ -200,6 +214,7 @@ impl ProcessorView {
         st.initialize_display_order();
         st.normalize_defaults();
         self.state = st;
+        self.selected_stream = None;
 
         let title = self.state.mkv_title.clone();
         self.title.update(cx, |input, cx| input.set_value(title, window, cx));
@@ -233,6 +248,7 @@ impl ProcessorView {
         let mut st = AppState::default();
         st.processing_engine = ENGINE.to_string();
         self.state = st;
+        self.selected_stream = None;
         self.title.update(cx, |input, cx| input.set_value("", window, cx));
         self.status = "Open a video to start".into();
         cx.notify();
@@ -240,8 +256,12 @@ impl ProcessorView {
 
     // ── Obrada ───────────────────────────────────────────────────────────────
 
-    fn start_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() || !self.state.is_ready_for_processing() {
+    fn start_job(&mut self, kind: JobKind, window: &mut Window, cx: &mut Context<Self>) {
+        let ready = match kind {
+            JobKind::Process => self.state.is_ready_for_processing(),
+            JobKind::Extract => self.loaded() && self.state.streams.iter().any(|s| s.selected && !s.is_external()),
+        };
+        if self.busy() || !ready {
             return;
         }
         if !mkv_core::processing::tools::is_available("ffmpeg") {
@@ -263,10 +283,14 @@ impl ProcessorView {
         let (tx, rx) = mpsc::channel::<JobEvent>();
         {
             let cancel = cancel.clone();
-            std::thread::spawn(move || job::run_job(st, cancel, tx));
+            std::thread::spawn(move || match kind {
+                JobKind::Process => job::run_job(st, cancel, tx),
+                JobKind::Extract => job::run_extract_job(st, cancel, tx),
+            });
         }
-        self.job = Some(Job { cancel, started: Instant::now(), fraction: Some(0.), text: "FFmpeg processing…".into() });
-        self.status = "FFmpeg processing…".into();
+        let text = job_label(kind).to_string() + "…";
+        self.job = Some(Job { kind, cancel, started: Instant::now(), fraction: Some(0.), text: text.clone() });
+        self.status = text.into();
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -309,7 +333,7 @@ impl ProcessorView {
         match ev {
             JobEvent::Progress { fraction, speed, eta_secs } => {
                 job.fraction = fraction;
-                job.text = progress_text(fraction, speed, eta_secs);
+                job.text = progress_text(job_label(job.kind), fraction, speed, eta_secs);
             }
             JobEvent::Phase(text) => {
                 job.fraction = Some(1.);
@@ -320,8 +344,11 @@ impl ProcessorView {
                 self.job = None;
                 match outcome {
                     JobOutcome::Success { output_files, warnings } => {
-                        let name = output_files.first().map(|f| utils::get_filename_from_path(f)).unwrap_or_default();
-                        self.status = format!("Created: {} ({})", name, elapsed).into();
+                        let name = match output_files.as_slice() {
+                            [one] => utils::get_filename_from_path(one),
+                            many => format!("{} files", many.len()),
+                        };
+                        self.status = format!("✅ Created: {} ({})", name, elapsed).into();
                         let mut note = Notification::success(format!("File created in {}: {}", elapsed, name));
                         if !warnings.is_empty() {
                             note = Notification::warning(format!(
@@ -383,39 +410,114 @@ impl ProcessorView {
 
     fn remove_external(&mut self, stream_index: usize, cx: &mut Context<Self>) {
         self.state.remove_external_stream_by_index(stream_index);
+        if self.selected_stream == Some(stream_index) {
+            self.selected_stream = None;
+        }
         cx.notify();
     }
 
-    // ── Prikaz ───────────────────────────────────────────────────────────────
+    fn select_stream(&mut self, stream_index: usize, cx: &mut Context<Self>) {
+        self.selected_stream = Some(stream_index);
+        cx.notify();
+    }
 
-    fn render_drop_zone(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
-        let (main, sub): (SharedString, SharedString) = match &self.state.input_file {
-            Some(file) => (utils::get_filename_from_path(file).into(), file.clone().into()),
-            None => ("Drop a video here or click to open".into(), "MKV, MP4, AVI, M2TS… · SRT subtitles can be dropped too".into()),
-        };
+    /// ↺ uz naslov: vrati naslov iz imena fajla
+    fn reset_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = self.state.input_file.clone() else { return };
+        let title = utils::parse_mkv_title_from_filename(&utils::get_filename_from_path(&file));
+        self.state.mkv_title = title.clone();
+        self.state.mkv_title_custom = false;
+        self.title.update(cx, |input, cx| input.set_value(title, window, cx));
+        cx.notify();
+    }
+
+
+    // ── Prikaz (mere kao u Linux/GTK verziji) ────────────────────────────────
+
+    /// Početna stranica (Linux: create_drag_drop_page): velika zona za prevlačenje
+    fn render_start_page(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = f.accent;
+        div().size_full().p(s(12.)).child(
+            div()
+                .id("start-zone")
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(s(24.))
+                .py(s(36.))
+                .rounded(px(12.))
+                .border(px(3.))
+                .border_dashed()
+                .border_color(f.text3.opacity(0.5))
+                .hover(move |s| s.border_color(accent).bg(accent.opacity(0.08)))
+                .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent).bg(accent.opacity(0.15)))
+                .drag_over::<DraggedFiles>(move |style, _, _, _| style.border_color(accent).bg(accent.opacity(0.15)))
+                .child(
+                    div()
+                        .max_w(s(560.))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(s(12.))
+                        .child(glyph_sized(icon::VIDEO, 96.).mb(s(12.)).text_color(f.accent))
+                        .child(div().text_size(s(26.)).font_weight(FontWeight::EXTRA_BOLD).text_center().child("Drop a Video Here"))
+                        .child(dim_label(f).text_center().child(if self.analyzing {
+                            self.status.clone()
+                        } else {
+                            "MKV, MP4, MOV, AVI, WebM, TS and more".into()
+                        }))
+                        .child(
+                            div()
+                                .mt(s(18.))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(s(6.))
+                                .child(
+                                    action_button("open-video", f, ActionKind::Suggested, "Open Video…", self.analyzing)
+                                        .w(s(170.))
+                                        .h(s(34.))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            if !this.busy() {
+                                                this.pick_video(window, cx);
+                                            }
+                                        })),
+                                )
+                                .child(div().text_xs().text_color(f.text2).child("Ctrl+O opens a video")),
+                        ),
+                ),
+        )
+    }
+
+    /// Ime fajla u isprekidanom okviru (Linux: .file-drop-area, margin 8)
+    fn render_file_area(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+        let file = self.state.input_file.clone().unwrap_or_default();
         let accent = f.accent;
         div()
-            .id("drop-zone")
-            .w_full()
-            .min_h(s(88.))
-            .px_4()
-            .py_3()
+            .id("file-area")
+            .mx(s(8.))
+            .min_h(s(40.))
+            .p(s(16.))
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
-            .gap_1()
-            .rounded(px(8.))
-            .border_2()
+            .rounded(px(12.))
+            .border(px(3.))
             .border_dashed()
-            .border_color(f.stroke)
-            .bg(f.card)
+            .border_color(f.text3.opacity(0.3))
             .cursor_pointer()
-            .hover(|s| s.bg(f.subtle_hover))
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent))
-            .when(self.state.input_file.is_none(), |d| d.child(glyph_sized(icon::OPEN_FILE, 24.).text_color(f.text2)))
-            .child(div().text_base().font_weight(FontWeight::SEMIBOLD).truncate().child(main))
-            .child(div().text_xs().text_color(f.text2).truncate().child(sub))
+            .hover(move |s| s.border_color(accent).bg(accent.opacity(0.05)))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent).bg(accent.opacity(0.12)))
+            .drag_over::<DraggedFiles>(move |style, _, _, _| style.border_color(accent).bg(accent.opacity(0.12)))
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(file.clone()).build(window, cx))
+            .child(
+                div()
+                    .text_size(s(15.5))
+                    .font_weight(FontWeight::BOLD)
+                    .truncate()
+                    .child(utils::get_filename_from_path(self.state.input_file.as_deref().unwrap_or(""))),
+            )
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.busy() {
                     this.pick_video(window, cx);
@@ -423,56 +525,94 @@ impl ProcessorView {
             }))
     }
 
-    fn render_title(&self, f: &Fluent) -> impl IntoElement {
+    /// MKV naslov (Linux: AdwEntryRow „Title“ u boxed-list, ↺ kad je ručno menjan)
+    fn render_title(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         card(f)
-            .px_4()
-            .py_3()
+            .mx(s(8.))
+            .min_h(s(54.))
+            .pl(s(12.))
+            .pr(s(8.))
             .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().text_xs().text_color(f.text2).child("Title"))
-            .child(Input::new(&self.title).appearance(false).disabled(self.job.is_some()))
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_xs().text_color(f.text2).child("Title"))
+                    .child(Input::new(&self.title).appearance(false).disabled(self.job.is_some())),
+            )
+            .when(self.state.mkv_title_custom, |d| {
+                d.child(
+                    Button::new("title-reset")
+                        .ghost()
+                        .small()
+                        .tooltip("Reset to title from file name")
+                        .child(glyph(icon::UNDO))
+                        .on_click(cx.listener(|this, _, window, cx| this.reset_title(window, cx))),
+                )
+            })
+            .when(!self.state.mkv_title_custom, |d| d.child(div().px_2().child(glyph(icon::EDIT).text_color(f.text2))))
     }
 
+    /// Kartica „Streams“: zaglavlje (Extract…, Add ▾) + tabela; zauzima slobodan prostor
     fn render_streams(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         let locked = self.job.is_some();
+        let can_extract = self.state.streams.iter().any(|s| s.selected && !s.is_external());
+        let view = cx.weak_entity();
         let header = div()
             .flex()
             .items_center()
-            .gap_2()
-            .px_4()
-            .pt_3()
-            .pb_2()
-            .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child("Streams"))
+            .gap(s(6.))
+            .mt(s(8.))
+            .mb(s(4.))
+            .ml(s(12.))
+            .mr(s(8.))
+            .child(div().flex_1().text_size(s(15.)).font_weight(FontWeight::BOLD).child("Streams"))
             .child(
-                Button::new("add-srt")
+                Button::new("extract")
                     .ghost()
-                    .small()
+                    .disabled(locked || !can_extract)
+                    .tooltip("Extract checked streams to separate files")
+                    .child(div().font_weight(FontWeight::BOLD).child("Extract…"))
+                    .on_click(cx.listener(|this, _, window, cx| this.start_job(JobKind::Extract, window, cx))),
+            )
+            .child(
+                Button::new("add")
+                    .ghost()
                     .disabled(locked)
-                    .child(icon_label(glyph(icon::SUBTITLE), "Add subtitles…"))
-                    .on_click(cx.listener(|this, _, window, cx| this.pick_subtitles(window, cx))),
+                    .tooltip("Add subtitle or audio track (or drop files on the window)")
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Add")
+                            .child(glyph_sized(icon::CHEVRON_DOWN, 10.)),
+                    )
+                    .dropdown_menu(move |menu, _, _| {
+                        let v = view.clone();
+                        menu.min_w(px(160.))
+                            .item(PopupMenuItem::new("Subtitle…").on_click(move |_, window, cx| {
+                                v.update(cx, |this, cx| this.pick_subtitles(window, cx)).ok();
+                            }))
+                            .item(PopupMenuItem::new("Audio Track…").disabled(true))
+                    }),
             );
 
+        // Linija ispod naslova kolona ne ide do samih ivica (kao u GTK tabeli)
         let columns = div()
             .flex()
             .items_center()
-            .gap_2()
-            .px_4()
-            .h(s(30.))
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(f.text2)
+            .h(s(36.))
+            .mx(s(9.))
             .border_b_1()
-            .border_color(f.divider)
-            .child(col_select().child("Select"))
-            .child(col_index().child("Index"))
-            .child(col_type().child("Type"))
-            .child(col_codec().child("Codec"))
-            .child(col_language().child("Language"))
-            .child(col_title().child("Title"))
-            .child(col_flag().child("Default"))
-            .child(col_flag().child("Forced"))
-            .child(col_remove());
+            .border_color(f.text1.opacity(0.85))
+            .font_weight(FontWeight::BOLD)
+            .children(COLUMNS.iter().map(|(name, w, grow)| col(*w, *grow).child(*name)));
 
         let rows: Vec<AnyElement> = self
             .state
@@ -482,14 +622,17 @@ impl ProcessorView {
             .collect();
 
         card(f)
-            .w_full()
+            .id("streams-card")
+            .mx(s(8.))
+            .my(s(4.))
+            .flex_1()
+            .min_h(s(160.))
             .flex()
             .flex_col()
             .overflow_hidden()
             .child(header)
-            .child(columns)
-            .children(rows)
-            .child(div().h_2())
+            .child(div().px(s(9.)).child(columns))
+            .child(div().id("stream-rows").flex_1().min_h_0().px(s(9.)).pb(s(9.)).overflow_y_scroll().children(rows))
     }
 
     fn render_stream_row(&self, st: &Stream, f: &Fluent, locked: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -497,118 +640,110 @@ impl ProcessorView {
         let mappable = st.is_mappable();
         let can_flag = matches!(st.stream_type.as_str(), "audio" | "audio_external" | "subtitle" | "srt_external");
         let can_force = matches!(st.stream_type.as_str(), "subtitle" | "srt_external");
-        let type_icon = match st.stream_type.as_str() {
-            "video" | "cover_art" => icon::VIDEO,
-            "audio" | "audio_external" => icon::AUDIO,
-            "subtitle" | "srt_external" => icon::SUBTITLE,
-            "attachment" => icon::ATTACHMENT,
-            _ => icon::DOCUMENT,
-        };
+        let selected_row = self.selected_stream == Some(ix);
         let title = st.output_title();
         let language = mkv_core::models::format_language(&st.output_language());
+        let text = |t: String| div().min_w_0().truncate().child(t);
+
+        let select_cell = if st.is_external() {
+            // Dodata (eksterna) traka: plavi krug sa ✕ umesto checkbox-a
+            col(56., false).child(remove_dot(("rm", ix), f).when(!locked, |d| {
+                d.on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.remove_external(ix, cx);
+                }))
+            }))
+        } else {
+            col(56., false).child(
+                Checkbox::new(("sel", ix))
+                    .checked(st.selected)
+                    .disabled(locked || !mappable)
+                    .on_click(cx.listener(move |this, on: &bool, _, cx| this.toggle_selected(ix, *on, cx))),
+            )
+        };
 
         div()
             .id(("stream", ix))
             .flex()
             .items_center()
-            .gap_2()
-            .px_4()
-            .h(s(38.))
-            .text_sm()
-            .border_b_1()
-            .border_color(f.divider)
-            .hover(|s| s.bg(f.subtle_hover))
-            .when(!st.selected, |d| d.text_color(f.text3))
+            .h(s(36.))
+            .rounded(px(6.))
+            .when(selected_row, |d| d.bg(f.accent.opacity(if f.dark { 0.22 } else { 0.15 })))
+            .when(!selected_row, |d| d.hover(|s| s.bg(f.subtle_hover)))
+            .on_click(cx.listener(move |this, _, _, cx| this.select_stream(ix, cx)))
+            .child(select_cell)
             .child(
-                col_select().child(
-                    Checkbox::new(("sel", ix))
-                        .checked(st.selected)
-                        .disabled(locked || !mappable)
-                        .on_click(cx.listener(move |this, on: &bool, _, cx| this.toggle_selected(ix, *on, cx))),
-                ),
-            )
-            .child(col_index().child(ix.to_string()))
-            .child(
-                col_type()
+                div()
                     .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
                     .items_center()
-                    .gap_1p5()
-                    .child(glyph_sized(type_icon, 14.).text_color(f.text2))
-                    .child(mkv_core::models::format_stream_type(&st.stream_type).to_string()),
+                    .when(!st.selected && !st.is_external(), |d| d.opacity(0.55))
+                    .child(col(50., true).child(text(ix.to_string())))
+                    .child(col(70., true).child(text(mkv_core::models::format_stream_type(&st.stream_type).to_string())))
+                    .child(col(80., true).child(text(st.codec.clone())))
+                    .child(col(80., true).child(text(language)))
+                    .child(col(120., true).child(text(if title.is_empty() { "—".to_string() } else { title })))
+                    .child(col(50., false).when(can_flag, |d| {
+                        d.child(flag_dot(("def", ix), st.user_default, f).when(!locked, |d| {
+                            d.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_default(ix, cx);
+                            }))
+                        }))
+                    }))
+                    .child(col(60., false).when(can_force, |d| {
+                        d.child(flag_dot(("frc", ix), st.user_forced, f).when(!locked, |d| {
+                            d.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_forced(ix, cx);
+                            }))
+                        }))
+                    })),
             )
-            .child(col_codec().truncate().child(st.codec.clone()))
-            .child(col_language().truncate().child(language))
-            .child(col_title().truncate().child(if title.is_empty() { "—".to_string() } else { title }))
-            .child(col_flag().when(can_flag, |d| {
-                d.child(flag_dot(("def", ix), st.user_default, f).when(!locked, |d| {
-                    d.on_click(cx.listener(move |this, _, _, cx| this.toggle_default(ix, cx)))
-                }))
-            }))
-            .child(col_flag().when(can_force, |d| {
-                d.child(flag_dot(("frc", ix), st.user_forced, f).when(!locked, |d| {
-                    d.on_click(cx.listener(move |this, _, _, cx| this.toggle_forced(ix, cx)))
-                }))
-            }))
-            .child(col_remove().when(st.is_external() && !locked, |d| {
-                d.child(
-                    Button::new(("rm", ix))
-                        .ghost()
-                        .xsmall()
-                        .child(glyph_sized(icon::CANCEL, 11.))
-                        .tooltip("Remove this external track")
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_external(ix, cx))),
-                )
-            }))
             .into_any_element()
     }
 
+    /// Napredak, status i dugmad Remove file / Process file (250×40, razmak 16)
     fn render_footer(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.state.is_ready_for_processing() && !self.analyzing;
         let process = match &self.job {
             Some(job) => {
                 let armed = job.started.elapsed() >= CANCEL_ARM_DELAY;
-                Button::new("process")
-                    .danger()
-                    .disabled(!armed)
-                    .child(icon_label(glyph(icon::CANCEL), "Cancel"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.cancel_job();
-                        cx.notify();
-                    }))
+                action_button("process", f, ActionKind::Destructive, "Cancel", !armed).on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel_job();
+                    cx.notify();
+                }))
             }
-            None => Button::new("process")
-                .primary()
-                .disabled(!ready)
-                .child(icon_label(glyph(icon::PLAY), "Process file"))
-                .on_click(cx.listener(|this, _, window, cx| this.start_job(window, cx))),
+            None => action_button("process", f, ActionKind::Suggested, "Process file", !ready)
+                .when(ready, |d| d.on_click(cx.listener(|this, _, window, cx| this.start_job(JobKind::Process, window, cx)))),
         };
         let status = match &self.job {
             Some(job) => job.text.clone().into(),
             None => self.status.clone(),
         };
+        let can_remove = !self.busy();
 
         div()
             .flex()
             .flex_col()
-            .items_center()
-            .gap_2()
-            .pt_2()
+            .gap(s(16.))
             .when_some(self.job.as_ref(), |d, job| {
-                // Nepoznato trajanje: traka stoji na sredini (nema "pulse" u komponenti)
+                // Nepoznato trajanje: traka stoji na sredini (komponenta nema "pulse")
                 let value = job.fraction.map(|f| (f * 100.) as f32).unwrap_or(50.);
-                d.child(div().w(s(420.)).child(Progress::new("job-progress").value(value)))
+                d.child(div().mx(s(8.)).child(Progress::new("job-progress").value(value)))
             })
-            .child(div().text_xs().text_color(f.text2).child(status))
+            .child(dim_label(f).text_center().child(status))
             .child(
                 div()
+                    .mt(s(8.))
                     .flex()
-                    .gap_3()
+                    .justify_center()
+                    .gap(s(16.))
                     .child(
-                        Button::new("clear")
-                            .outline()
-                            .disabled(self.busy() || self.state.input_file.is_none())
-                            .child(icon_label(glyph(icon::DELETE), "Remove file"))
-                            .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
+                        action_button("clear", f, ActionKind::Destructive, "Remove file", !can_remove)
+                            .when(can_remove, |d| d.on_click(cx.listener(|this, _, window, cx| this.clear(window, cx)))),
                     )
                     .child(process),
             )
@@ -618,72 +753,103 @@ impl ProcessorView {
 impl Render for ProcessorView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        div()
+        let root = div()
             .id("processor")
             .size_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .overflow_y_scroll()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.open_paths(paths.paths(), window, cx);
             }))
-            .child(self.render_drop_zone(&f, cx))
-            .when(self.loaded(), |d| d.child(self.render_title(&f)).child(self.render_streams(&f, cx)))
-            .when(self.analyzing, |d| d.child(div().text_sm().text_color(f.text2).child("Analyzing streams…")))
-            .child(div().flex_1())
-            .child(self.render_footer(&f, cx))
+            .on_drop(cx.listener(|this, dragged: &DraggedFiles, window, cx| {
+                this.open_paths(&dragged.paths, window, cx);
+            }));
+        if !self.loaded() {
+            return root.child(self.render_start_page(&f, cx));
+        }
+        // Linux: processing_page — margine 16, razmak 16
+        root.child(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .p(s(16.))
+                .gap(s(16.))
+                .child(self.render_file_area(&f, cx))
+                .child(self.render_title(&f, cx))
+                .child(self.render_streams(&f, cx))
+                .child(self.render_footer(&f, cx)),
+        )
     }
 }
 
-// ── Kolone tabele (iste širine u zaglavlju i redovima) ──────────────────────
-
-fn col_select() -> Div {
-    div().w(s(52.)).flex_none().flex().justify_center()
-}
-fn col_index() -> Div {
-    div().w(s(48.)).flex_none().text_center()
-}
-fn col_type() -> Div {
-    div().w(s(108.)).flex_none()
-}
-fn col_codec() -> Div {
-    div().w(s(84.)).flex_none()
-}
-fn col_language() -> Div {
-    div().w(s(120.)).flex_none()
-}
-fn col_title() -> Div {
-    div().flex_1().min_w_0()
-}
-fn col_flag() -> Div {
-    div().w(s(58.)).flex_none().flex().justify_center()
-}
-fn col_remove() -> Div {
-    div().w(s(28.)).flex_none().flex().justify_center()
+fn job_label(kind: JobKind) -> &'static str {
+    match kind {
+        JobKind::Process => "FFmpeg processing",
+        JobKind::Extract => "Extracting",
+    }
 }
 
-/// Radio-tačka za Default/Forced
+// ── Tabela traka: kolone kao u GTK verziji (stream_table.rs) ────────────────
+
+/// (naslov, širina u px, širi se): Select/Default/Forced fiksne, ostale dele višak
+const COLUMNS: [(&str, f32, bool); 8] = [
+    ("Select", 56., false),
+    ("Index", 50., true),
+    ("Type", 70., true),
+    ("Codec", 80., true),
+    ("Language", 80., true),
+    ("Title", 120., true),
+    ("Default", 50., false),
+    ("Forced", 60., false),
+];
+
+fn col(width: f32, grow: bool) -> Div {
+    let d = div().h_full().flex().items_center().justify_center().overflow_hidden().px(px(2.));
+    if grow {
+        d.flex_grow(1.).flex_shrink(1.).flex_basis(s(width)).min_w(s(width))
+    } else {
+        d.flex_none().w(s(width))
+    }
+}
+
+fn dim_label(f: &Fluent) -> Div {
+    div().text_size(s(12.6)).text_color(f.text2)
+}
+
+/// Radio-tačka za Default/Forced (14 px kao u GTK tabeli)
 fn flag_dot(id: impl Into<ElementId>, on: bool, f: &Fluent) -> Stateful<Div> {
     div()
         .id(id.into())
-        .size(s(18.))
+        .size(s(16.))
         .flex()
         .items_center()
         .justify_center()
         .rounded_full()
-        .border_1()
-        .border_color(if on { f.accent } else { f.text3 })
         .cursor_pointer()
-        .hover(|s| s.border_color(f.accent))
-        .when(on, |d| d.child(div().size(s(8.)).rounded_full().bg(f.accent)))
+        .when(on, |d| d.bg(f.accent).child(div().size(s(6.)).rounded_full().bg(f.on_accent)))
+        .when(!on, |d| d.border_1().border_color(f.text3).hover(|s| s.border_color(f.accent)))
 }
 
-fn progress_text(fraction: Option<f64>, speed: Option<f64>, eta_secs: Option<u64>) -> String {
+/// ✕ za dodatu traku: accent krug, crven na hover
+fn remove_dot(id: impl Into<ElementId>, f: &Fluent) -> Stateful<Div> {
+    let critical = f.critical;
+    div()
+        .id(id.into())
+        .size(s(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(f.accent)
+        .text_color(f.on_accent)
+        .cursor_pointer()
+        .hover(move |s| s.bg(critical))
+        .child(glyph_sized(icon::CANCEL, 8.))
+}
+
+fn progress_text(engine: &str, fraction: Option<f64>, speed: Option<f64>, eta_secs: Option<u64>) -> String {
     let mut parts = vec![match fraction {
-        Some(f) => format!("FFmpeg processing… {}%", (f * 100.).floor() as u32),
-        None => "FFmpeg processing…".to_string(),
+        Some(f) => format!("{}… {}%", engine, (f * 100.).floor() as u32),
+        None => format!("{}…", engine),
     }];
     if let Some(s) = speed.filter(|s| *s > 0.) {
         parts.push(if s >= 10. { format!("{:.0}×", s) } else { format!("{:.1}×", s) });
@@ -702,4 +868,3 @@ fn format_duration(d: Duration) -> String {
         format!("{:.1}s", d.as_secs_f64())
     }
 }
-

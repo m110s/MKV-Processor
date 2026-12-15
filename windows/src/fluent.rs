@@ -20,9 +20,20 @@ pub mod icon {
     pub const CANCEL: char = '\u{E711}';
     pub const DELETE: char = '\u{E74D}';
     pub const EDIT: char = '\u{E70F}';
+    pub const UNDO: char = '\u{E7A7}';
+    pub const STAR: char = '\u{E734}';
+    pub const ADD: char = '\u{E710}';
+    pub const HOME: char = '\u{E80F}';
+    pub const DOWNLOAD: char = '\u{E896}';
+    pub const SEARCH: char = '\u{E721}';
+    pub const REFRESH: char = '\u{E72C}';
+    pub const MORE: char = '\u{E712}';
+    pub const MENU: char = '\u{E700}';
+    pub const RENAME: char = '\u{E8AC}';
     pub const SETTINGS: char = '\u{E713}';
     pub const UP: char = '\u{E74A}';
     pub const CHEVRON_DOWN: char = '\u{E70D}';
+    pub const HARD_DRIVE: char = '\u{EDA2}';
 }
 
 /// Colors the component theme has no slot for.

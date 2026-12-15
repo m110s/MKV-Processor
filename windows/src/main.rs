@@ -1,29 +1,42 @@
 //! MKV Processor za Windows: GPUI Kit UI nad mkv-core (ista logika kao GTK verzija).
 //!
-//! Prva verzija: samo FFmpeg engine. Izgled (Fluent tema, title bar, kartice)
-//! je preuzet iz ssh-manager-gpui.
+//! Raspored i mere prate Linux verziju (libadwaita): sidebar 30 % prozora
+//! (365–600 px) sa svojom header trakom i tabovima Files / Info / Queue, desno
+//! header „Processing“ i glavni panel. Fluent boje i title bar su iz ssh-manager-gpui.
+//! Prva verzija: samo FFmpeg engine.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 // fluent.rs i widgets.rs su zajednički sa ssh-manager-gpui; ne koristi se još sve
+mod confirm;
+mod files;
 #[allow(dead_code)]
 mod fluent;
 mod processor;
+mod shell;
 #[allow(dead_code)]
 mod widgets;
 mod window_state;
 
-use fluent::{Fluent, fluent, glyph_sized, icon, s};
+use files::{FilesEvent, FilesView};
+use fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use gpui_kit::component::TitleBar;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use processor::ProcessorView;
-use widgets::{card, segmented};
+use widgets::{card, view_switcher};
 
-const SIDEBAR_TABS: [&str; 3] = ["Files", "Info", "Queue"];
+actions!(mkv_processor, [OpenVideo]);
+
+const SIDEBAR_TABS: [(char, &str); 3] = [(icon::FOLDER, "Files"), (icon::INFO, "Info"), (icon::QUEUE, "Queue")];
+/// Adwaita HeaderBar
+const HEADER_HEIGHT: f32 = 47.;
 
 struct AppView {
     sidebar_tab: usize,
     processor: Entity<ProcessorView>,
+    files: Entity<FilesView>,
+    focus: FocusHandle,
     dark: bool,
     mica: bool,
     _subscriptions: Vec<Subscription>,
@@ -32,11 +45,12 @@ struct AppView {
 impl AppView {
     fn new(dark: bool, mica: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let processor = cx.new(|cx| ProcessorView::new(window, cx));
+        let files = cx.new(|cx| FilesView::new(window, cx));
         let subscriptions = vec![
             // Prati Windows light/dark podešavanje dok aplikacija radi
             cx.observe_window_appearance(window, |this: &mut Self, window, cx| {
                 let dark = fluent::is_dark(window.appearance());
-                if dark != this.dark {
+                if std::env::var("MKVP_THEME").is_err() && dark != this.dark {
                     this.dark = dark;
                     fluent::apply(dark, this.mica, 14., cx);
                     cx.refresh_windows();
@@ -44,6 +58,12 @@ impl AppView {
             }),
             // Info tab prikazuje trake učitanog fajla
             cx.observe(&processor, |_, _, cx| cx.notify()),
+            // Files tab: dupli klik / Enter na video ili titl
+            cx.subscribe_in(&files, window, |this, _, event: &FilesEvent, window, cx| match event {
+                FilesEvent::Open(paths) => {
+                    this.processor.update(cx, |p, cx| p.open_paths(paths, window, cx));
+                }
+            }),
         ];
         // MKVP_TAB=0|1|2 bira početni tab (za screenshot-ove i testiranje)
         let sidebar_tab = std::env::var("MKVP_TAB")
@@ -56,162 +76,241 @@ impl AppView {
         if !args.is_empty() {
             processor.update(cx, |p, cx| p.open_paths(&args, window, cx));
         }
-        Self { sidebar_tab, processor, dark, mica, _subscriptions: subscriptions }
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Self { sidebar_tab, processor, files, focus, dark, mica, _subscriptions: subscriptions }
     }
 
-    fn render_title_bar(&self, f: &Fluent) -> impl IntoElement {
-        TitleBar::new().bg(f.chrome).h(s(44.)).child(
-            div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .h_full()
-                .gap_3()
-                .pr_3()
-                .child(glyph_sized(icon::VIDEO, 18.).text_color(f.accent))
-                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("MKV Processor"))
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .px_2()
-                        .py(px(2.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(f.stroke)
-                        .bg(f.card)
-                        .text_xs()
-                        .text_color(f.text2)
-                        .child("FFmpeg"),
-                ),
-        )
+    /// Kao Linux: NavigationSplitView, 30 % širine, najmanje 365, najviše 600 px
+    fn sidebar_width(window: &Window) -> Pixels {
+        let w = f32::from(window.viewport_size().width);
+        px((w * 0.3).clamp(365., 600.))
     }
 
-    fn render_sidebar(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Dve header trake u jednom title bar-u: sidebar („MKV Processor“) i
+    /// sadržaj („Processing“ u sredini, engine desno, pa dugmad prozora)
+    fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels) -> impl IntoElement {
+        TitleBar::new()
+            .pl_0()
+            .bg(f.layer)
+            .h(s(HEADER_HEIGHT))
+            .child(
+                div()
+                    .w(sidebar_w)
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(f.chrome)
+                    .border_r_1()
+                    .border_color(f.stroke)
+                    .child(div().text_base().font_weight(FontWeight::BOLD).child("MKV Processor")),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .px(s(12.))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().text_base().child("Processing")),
+                    )
+                    .child(div().flex_1())
+                    .child(engine_indicator(f)),
+            )
+    }
+
+    fn render_sidebar(&self, f: &Fluent, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let content = match self.sidebar_tab {
-            0 => placeholder(
-                f,
-                icon::FOLDER,
-                "File browser",
-                "Coming next (based on the ssh-manager file pane). Until then, drag files from Explorer or click the drop area.",
-            ),
+            0 => self.files.clone().into_any_element(),
             1 => self.render_info(f, cx),
-            _ => placeholder(f, icon::QUEUE, "Queue", "Batch processing comes after the file browser."),
+            _ => div()
+                .size_full()
+                .px(s(12.))
+                .pb(s(12.))
+                .child(placeholder(f, icon::QUEUE, "Queue", "Batch processing comes after the file browser."))
+                .into_any_element(),
         };
         div()
-            .w(s(320.))
+            .w(width)
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_3()
+            .bg(f.chrome)
             .border_r_1()
             .border_color(f.stroke)
-            .child(
-                div().flex().justify_center().child(segmented("sidebar-tabs", f, &SIDEBAR_TABS, self.sidebar_tab, move |ix, _, cx| {
-                    this.update(cx, |this, cx| {
-                        this.sidebar_tab = ix;
-                        cx.notify();
-                    })
-                    .ok();
-                })),
-            )
+            .child(div().p(s(12.)).child(view_switcher("sidebar-tabs", f, &SIDEBAR_TABS, self.sidebar_tab, move |ix, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.sidebar_tab = ix;
+                    cx.notify();
+                })
+                .ok();
+            })))
             .child(div().flex_1().min_h_0().child(content))
     }
 
-    /// Info tab: kontejner i detalji traka učitanog fajla
+    /// Info tab (Linux: sidebar/info_tab.rs): fajl, brojke traka, Source, Audio, Subtitles
     fn render_info(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
-        let st = self.processor.read(cx).state();
-        let Some(file) = st.input_file.clone() else {
-            return placeholder(f, icon::INFO, "No file", "Open a video to see its streams here.");
+        let Some(info) = mkv_core::info::summary(self.processor.read(cx).state()) else {
+            return div()
+                .size_full()
+                .px(s(12.))
+                .pb(s(12.))
+                .child(placeholder(f, icon::INFO, "No File Loaded", "Open a video to see its details here."))
+                .into_any_element();
         };
-        let duration = st
-            .video_duration
-            .map(|d| format!("{}:{:02}:{:02}", (d as u64) / 3600, (d as u64) / 60 % 60, (d as u64) % 60))
-            .unwrap_or_else(|| "—".into());
-        let size = std::fs::metadata(&file).map(|m| human_size(m.len())).unwrap_or_default();
 
-        let streams: Vec<AnyElement> = st
-            .get_streams_in_display_order()
-            .into_iter()
-            .map(|s| {
-                let mut details: Vec<String> = Vec::new();
-                if let (Some(w), Some(h)) = (s.width, s.height) {
-                    details.push(format!("{}×{}", w, h));
-                }
-                details.extend(s.frame_rate.clone());
-                details.extend(s.channels.clone().map(|c| format!("{} ch", c)));
-                details.extend(s.sample_rate.clone());
-                details.extend(s.bitrate.clone());
+        let file_card = card(f)
+            .px(s(12.))
+            .py(s(14.))
+            .flex()
+            .items_center()
+            .gap(s(12.))
+            .child(glyph_sized(icon::VIDEO, 18.).text_color(f.accent))
+            .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .py_1p5()
-                    .border_b_1()
-                    .border_color(f.divider)
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(format!("#{} {} · {}", s.index, mkv_core::models::format_stream_type(&s.stream_type), s.codec)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(f.text2)
-                            .child(format!(
-                                "{}{}{}",
-                                mkv_core::models::format_language(&s.output_language()),
-                                if details.is_empty() { "" } else { " · " },
-                                details.join(" · ")
-                            )),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+                    .child(div().font_weight(FontWeight::BOLD).truncate().child(info.file_name.clone()))
+                    .child(div().text_xs().text_color(f.text2).truncate().child(info.folder.clone())),
+            );
 
-        card(f)
+        let counts = div().flex().gap(s(12.)).children(info.counts.iter().map(|(n, label, _)| {
+            card(f)
+                .flex_1()
+                .py(s(10.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(s(20.))
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .text_color(if *n > 0 { f.accent } else { f.text3 })
+                        .child(n.to_string()),
+                )
+                .child(div().text_xs().text_color(f.text2).child(*label))
+        }));
+
+        let source = info_card(f, icon::INFO, "Source", None).child(
+            div().px(s(12.)).pt(s(6.)).pb(s(12.)).flex().flex_col().gap(s(4.)).children(info.source.iter().map(|(k, v)| {
+                div()
+                    .flex()
+                    .gap(s(12.))
+                    .child(div().w(s(88.)).flex_none().text_color(f.text2).child(*k))
+                    .child(div().flex_1().min_w_0().child(v.clone()))
+            })),
+        );
+
+        let tracks = |ch: char, title: &str, rows: &[(String, String)]| {
+            info_card(f, ch, title, Some(rows.len())).children(rows.iter().map(|(t, sub)| {
+                div()
+                    .mx(s(12.))
+                    .py(s(9.))
+                    .border_t_1()
+                    .border_color(f.divider)
+                    .flex()
+                    .flex_col()
+                    .child(div().child(t.clone()))
+                    .child(div().text_xs().text_color(f.text2).child(sub.clone()))
+            }))
+        };
+
+        div()
             .id("info")
             .size_full()
-            .p_3()
+            .px(s(12.))
+            .pb(s(12.))
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(s(18.))
             .overflow_y_scroll()
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(mkv_core::utils::get_filename_from_path(&file)))
-            .child(div().text_xs().text_color(f.text2).child(format!("{} · {} · {}", st.input_format.to_uppercase(), duration, size)))
-            .child(div().h_2())
-            .children(streams)
+            .child(file_card)
+            .child(counts)
+            .child(source)
+            .when(!info.audio.is_empty(), |d| d.child(tracks(icon::AUDIO, "Audio", &info.audio)))
+            .when(!info.subtitles.is_empty(), |d| d.child(tracks(icon::SUBTITLE, "Subtitles", &info.subtitles)))
             .into_any_element()
     }
 }
 
 impl Render for AppView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
+        let sidebar_w = Self::sidebar_width(window);
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(f.chrome)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &OpenVideo, window, cx| {
+                this.processor.update(cx, |p, cx| p.pick_video(window, cx));
+            }))
+            .bg(f.layer)
             .font_family(fluent::ui_font())
             .text_color(f.text1)
-            .child(self.render_title_bar(&f))
+            .child(self.render_title_bar(&f, sidebar_w))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .bg(f.layer)
-                    .border_t_1()
-                    .border_color(f.stroke)
-                    .child(self.render_sidebar(&f, cx))
+                    .child(self.render_sidebar(&f, sidebar_w, cx))
                     .child(div().flex_1().min_w_0().h_full().child(self.processor.clone())),
             )
     }
 }
 
-fn placeholder(f: &Fluent, ch: char, title: &str, text: &str) -> AnyElement {
+/// Oznaka engine-a u header-u (Linux: .engine-indicator .engine-ffmpeg)
+fn engine_indicator(f: &Fluent) -> impl IntoElement {
+    div()
+        .w(s(94.))
+        .h(s(34.))
+        .mr(s(8.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(f.accent.opacity(0.3))
+        .bg(f.accent.opacity(0.12))
+        .text_color(f.accent)
+        .text_size(s(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .child("FFmpeg")
+}
+
+/// Kartica sa zaglavljem (ikonica, naslov, broj desno) — Info tab
+fn info_card(f: &Fluent, ch: char, title: &str, count: Option<usize>) -> Div {
+    card(f).flex().flex_col().child(
+        div()
+            .flex()
+            .items_center()
+            .gap(s(8.))
+            .px(s(12.))
+            .pt(s(12.))
+            .pb(s(8.))
+            .child(glyph(ch).text_color(f.accent))
+            .child(div().flex_1().font_weight(FontWeight::BOLD).child(title.to_string()))
+            .when_some(count, |d, n| d.child(div().text_xs().text_color(f.text2).child(n.to_string()))),
+    )
+}
+
+fn placeholder(f: &Fluent, ch: char, title: &str, text: &str) -> impl IntoElement {
     card(f)
         .size_full()
         .p_6()
@@ -220,26 +319,17 @@ fn placeholder(f: &Fluent, ch: char, title: &str, text: &str) -> AnyElement {
         .items_center()
         .justify_center()
         .gap_2()
-        .child(glyph_sized(ch, 28.).text_color(f.text3))
-        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
+        .child(glyph_sized(ch, 32.).text_color(f.text3))
+        .child(div().text_sm().font_weight(FontWeight::BOLD).child(title.to_string()))
         .child(div().text_xs().text_color(f.text2).text_center().child(text.to_string()))
-        .into_any_element()
-}
-
-fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = bytes as f64;
-    let mut unit = 0;
-    while v >= 1024. && unit < UNITS.len() - 1 {
-        v /= 1024.;
-        unit += 1;
-    }
-    if unit == 0 { format!("{} B", bytes) } else { format!("{:.1} {}", v, UNITS[unit]) }
 }
 
 fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        cx.bind_keys([KeyBinding::new("ctrl-o", OpenVideo, None)]);
+        files::bind_keys(cx);
+        confirm::bind_keys(cx);
         // MKVP_THEME=dark|light za testiranje; inače prati Windows
         let dark = match std::env::var("MKVP_THEME").as_deref() {
             Ok("dark") => true,
@@ -258,7 +348,7 @@ fn main() {
 
         let options = WindowOptions {
             window_bounds: Some(window_state::restore(cx)),
-            window_min_size: Some(size(px(900.), px(560.))),
+            window_min_size: Some(size(px(960.), px(640.))),
             window_background: if mica {
                 WindowBackgroundAppearance::MicaBackdrop
             } else {
@@ -276,4 +366,3 @@ fn main() {
         .detach_and_log_err(cx);
     });
 }
-
