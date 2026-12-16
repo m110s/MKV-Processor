@@ -346,10 +346,13 @@ fn light_palette(mica: bool) -> Fluent {
     Fluent {
         dark: false,
         scale: 1.,
-        chrome: if mica { ca(0xf3f3f3, 0.) } else { c(0xf3f3f3) },
-        layer: if mica { ca(0xffffff, 0.5) } else { c(0xf9f9f9) },
-        chrome_solid: c(0xf3f3f3),
-        layer_solid: c(0xf9f9f9),
+        // Grey base under white cards (like Argus / rustyfiles). Light Mica
+        // comes out almost white, so it only tints the grey (85 % opaque:
+        // ~#f0f0f0 sidebar and ~#f5f5f5 content over white Mica).
+        chrome: if mica { ca(0xededed, 0.85) } else { c(0xf0f0f0) },
+        layer: if mica { ca(0xf3f3f3, 0.85) } else { c(0xf5f5f5) },
+        chrome_solid: c(0xf0f0f0),
+        layer_solid: c(0xf5f5f5),
         card: c(0xffffff),
         stroke: c(0xe5e5e5),
         divider: c(0xf0f0f0),
