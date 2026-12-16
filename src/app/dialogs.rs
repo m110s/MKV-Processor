@@ -289,6 +289,12 @@ fn create_general_page(app: App) -> adw::PreferencesPage {
     }
     files.add(&rename_combo);
     files.add(&rename_folder);
+    files.add(&switch_row(
+        crate::rename::PERMANENT_PREF_TITLE,
+        &crate::rename::permanent_pref_subtitle(),
+        cfg.rename_delete_permanently,
+        |v| settings::update(|s| s.rename_delete_permanently = v),
+    ));
     page.add(&files);
 
     // Queue Quality Check

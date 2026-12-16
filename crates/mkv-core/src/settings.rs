@@ -62,6 +62,8 @@ pub struct Settings {
     pub file_browser_initial_path: Option<String>,
     pub rename_folder_mode: String, // "sidebar" | "video" | "custom"
     pub rename_custom_folder: Option<String>,
+    /// Rename Files: delete originals instead of moving them to the Trash / Recycle Bin
+    pub rename_delete_permanently: bool,
 
     // Liste za padajuće menije — redosled = redosled u meniju, prvi = podrazumevani
     // Jedna lista jezika za titlove i audio (BCP 47 tagovi).
@@ -99,6 +101,7 @@ impl Default for Settings {
             file_browser_initial_path: None,
             rename_folder_mode: "sidebar".to_string(),
             rename_custom_folder: None,
+            rename_delete_permanently: false,
             languages: to_vec(catalog::DEFAULT_LANGUAGES),
             subtitle_encodings: to_vec(catalog::DEFAULT_SUBTITLE_ENCODINGS),
             queue_qc: Default::default(),

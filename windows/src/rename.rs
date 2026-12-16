@@ -131,19 +131,24 @@ impl RenamePanel {
             return;
         }
         let this = cx.entity().downgrade();
+        let permanent = rename::deletes_permanently();
         confirm::open(
             window,
             cx,
             confirm::Confirm {
                 title: rename::CONFIRM_TITLE.into(),
-                description: rename::confirm_text(&self.pairs).into(),
+                description: rename::confirm_text(&self.pairs, permanent).into(),
                 ok_text: rename::CONFIRM_BUTTON.into(),
-                danger: true,
+                danger: permanent,
                 default: confirm::Default::Cancel,
             },
             move |window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    let outcome = rename::apply(&this.pairs);
+                    let outcome = if permanent {
+                        rename::apply(&this.pairs, rename::delete_permanently)
+                    } else {
+                        rename::apply(&this.pairs, |p| crate::shell::move_to_recycle_bin(&[p.to_path_buf()]))
+                    };
                     let note = if outcome.errors.is_empty() {
                         Notification::success(outcome.text())
                     } else {

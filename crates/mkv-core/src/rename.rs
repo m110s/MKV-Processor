@@ -96,24 +96,33 @@ pub fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
-/// Body of the confirmation dialog
-pub fn confirm_text(pairs: &[RenamePair]) -> String {
+/// Trash on Linux, Recycle Bin on Windows
+pub const BIN: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
+
+/// Preferences › Files switch
+pub const PERMANENT_PREF_TITLE: &str = "Delete Originals Permanently";
+
+pub fn permanent_pref_subtitle() -> String {
+    format!("Rename Files deletes original files instead of moving them to the {BIN}")
+}
+
+/// Body of the confirmation dialog; `permanent` = Preferences › Delete Originals Permanently
+pub fn confirm_text(pairs: &[RenamePair], permanent: bool) -> String {
     let deletes = pairs.iter().filter(|p| p.target_name.is_some() && p.original_path.is_some()).count();
     let renames = actionable(pairs);
     let s = |n: usize| if n == 1 { "" } else { "s" };
-    if deletes == renames {
-        format!(
-            "This will delete {deletes} original file{} and rename the processed file{}.\n\nThis cannot be undone.",
-            s(deletes),
-            s(deletes)
-        )
+    let action = if permanent {
+        format!("delete {deletes} original file{}", s(deletes))
     } else {
-        format!(
-            "This will delete {deletes} original file{} and rename {renames} processed file{}.\n\nThis cannot be undone.",
-            s(deletes),
-            s(renames)
-        )
-    }
+        format!("move {deletes} original file{} to the {BIN}", s(deletes))
+    };
+    let rename = if deletes == renames {
+        format!("rename the processed file{}", s(deletes))
+    } else {
+        format!("rename {renames} processed file{}", s(renames))
+    };
+    let tail = if permanent { "\n\nThis cannot be undone." } else { "" };
+    format!("This will {action} and {rename}.{tail}")
 }
 
 /// Typed target name: Ok, or why it can't be used
@@ -167,9 +176,10 @@ impl RenameOutcome {
     }
 }
 
-/// Delete originals and rename. A row whose target name is taken by another
-/// file is skipped before anything is deleted (fs::rename would overwrite it).
-pub fn apply(pairs: &[RenamePair]) -> RenameOutcome {
+/// Remove originals with `remove` (Trash / Recycle Bin, or `delete_permanently`)
+/// and rename. A row whose target name is taken by another file is skipped
+/// before anything is removed (fs::rename would overwrite it).
+pub fn apply(pairs: &[RenamePair], remove: impl Fn(&Path) -> Result<(), String>) -> RenameOutcome {
     let mut out = RenameOutcome::default();
     for pair in pairs {
         let Some(target_name) = &pair.target_name else { continue };
@@ -181,8 +191,8 @@ pub fn apply(pairs: &[RenamePair]) -> RenameOutcome {
         let target = pair.processed_path.parent().unwrap_or(Path::new("/")).join(target_name.trim());
         if let Some(orig) = &pair.original_path {
             if orig.exists() {
-                if let Err(e) = std::fs::remove_file(orig) {
-                    out.errors.push(format!("Delete {}: {}", file_name(orig), e));
+                if let Err(e) = remove(orig) {
+                    out.errors.push(format!("{}: {}", file_name(orig), e));
                     continue;
                 }
             }
@@ -193,6 +203,16 @@ pub fn apply(pairs: &[RenamePair]) -> RenameOutcome {
         }
     }
     out
+}
+
+/// Permanent removal (Preferences › Delete Originals Permanently)
+pub fn delete_permanently(path: &Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|e| e.to_string())
+}
+
+/// Preferences › Delete Originals Permanently
+pub fn deletes_permanently() -> bool {
+    crate::settings::get().rename_delete_permanently
 }
 
 /// Folder scanned when the panel opens (Preferences › Rename Panel Folder):
@@ -237,7 +257,7 @@ mod tests {
         assert_eq!(summary_text(&pairs), "1 matched, 2 unmatched");
         assert_eq!(actionable(&pairs), 1);
 
-        let out = apply(&pairs);
+        let out = apply(&pairs, delete_permanently);
         assert_eq!(out, RenameOutcome { renamed: 1, errors: vec![] });
         assert_eq!(std::fs::read_to_string(d.join("Movie.mkv")).unwrap(), "new");
         assert!(!d.join("Movie_(2).mkv").exists());
@@ -253,7 +273,7 @@ mod tests {
         touch(&d, "Movie-_(1).mkv", "new");
         let pairs = find_processed_pairs(&d);
         assert_eq!(pairs[0].target_name.as_deref(), Some("Movie.mkv"));
-        let out = apply(&pairs);
+        let out = apply(&pairs, delete_permanently);
         assert_eq!(out.renamed, 0);
         assert_eq!(out.errors.len(), 1);
         // Nothing deleted, nothing overwritten
@@ -273,8 +293,12 @@ mod tests {
         let path = pairs[0].processed_path.clone();
         set_target(&mut pairs, &path, "Clip.mkv");
         assert_eq!(actionable(&pairs), 1);
-        assert_eq!(confirm_text(&pairs), "This will delete 0 original files and rename 1 processed file.\n\nThis cannot be undone.");
-        assert_eq!(apply(&pairs).text(), "Renamed 1 file");
+        assert_eq!(confirm_text(&pairs, true), "This will delete 0 original files and rename 1 processed file.\n\nThis cannot be undone.");
+        assert_eq!(
+            confirm_text(&pairs, false),
+            format!("This will move 0 original files to the {BIN} and rename 1 processed file.")
+        );
+        assert_eq!(apply(&pairs, delete_permanently).text(), "Renamed 1 file");
         assert!(d.join("Clip.mkv").exists());
         let _ = std::fs::remove_dir_all(&d);
     }

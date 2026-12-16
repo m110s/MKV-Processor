@@ -227,10 +227,12 @@ impl RenamePanel {
                     return;
                 }
 
-                // Confirm dialog
+                // Confirm dialog — originals go to the Trash unless
+                // Preferences › Delete Originals Permanently is on
+                let permanent = rename::deletes_permanently();
                 let dialog = adw::AlertDialog::builder()
                     .heading(rename::CONFIRM_TITLE)
-                    .body(rename::confirm_text(&pairs_ref))
+                    .body(rename::confirm_text(&pairs_ref, permanent))
                     .build();
                 drop(pairs_ref);
                 dialog.add_response("cancel", "Cancel");
@@ -256,7 +258,15 @@ impl RenamePanel {
 
                     // Ime zauzeto drugim fajlom → red se preskače pre brisanja
                     // (ranije je fs::rename prepisivao taj fajl)
-                    let outcome = rename::apply(&pairs_cc.borrow());
+                    let outcome = if permanent {
+                        rename::apply(&pairs_cc.borrow(), rename::delete_permanently)
+                    } else {
+                        rename::apply(&pairs_cc.borrow(), |p| {
+                            gtk4::gio::File::for_path(p)
+                                .trash(gtk4::gio::Cancellable::NONE)
+                                .map_err(|e| format!("Couldn't move to Trash: {}", e.message()))
+                        })
+                    };
                     println!("✅ {}", outcome.text());
                     if !outcome.errors.is_empty() {
                         eprintln!("Rename errors: {:?}", outcome.errors);
