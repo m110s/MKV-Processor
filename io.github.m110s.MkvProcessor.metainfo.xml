@@ -46,6 +46,15 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.0" date="2026-12-18">
+      <description>
+        <ul>
+          <li>Rename Processed Files moves the original files to the Trash; Preferences › General › Delete Originals Permanently brings back permanent deletion</li>
+          <li>Process file warns when no video or audio track is checked (for example after extracting a single track)</li>
+          <li>Fixed: changing the volume or quality of an added audio track while keeping its original format made FFmpeg fail</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.2" date="2026-12-09">
       <description>
         <ul>

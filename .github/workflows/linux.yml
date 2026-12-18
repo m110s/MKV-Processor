@@ -1,0 +1,107 @@
+name: Linux build
+
+# Linux verzija (GTK4 / libadwaita): provera kompajliranja + Flatpak bundle
+# (isti manifest kao flatpak/build.sh). Rezultat je u Actions › run › Artifacts.
+# Tag v* (npr. v1.2.0) pravi i GitHub release sa mkv-processor.flatpak;
+# beleške su iz <release> u io.github.m110s.MkvProcessor.metainfo.xml.
+on:
+  push:
+    branches: [master, windows-gui]
+    tags: ["v*"]
+    paths:
+      - "src/**"
+      - "crates/**"
+      - "data/**"
+      - "flatpak/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "io.github.m110s.MkvProcessor.*"
+      - ".github/workflows/linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    # Fedora ima GTK 4.22+ i libadwaita 1.9+ (Ubuntu runner je stariji)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: GTK4 / libadwaita / Rust
+        run: dnf install -y --setopt=install_weak_deps=False gcc cargo rust clippy pkgconf-pkg-config gtk4-devel libadwaita-devel
+
+      - name: Versions
+        run: |
+          rustc --version
+          pkg-config --modversion gtk4 libadwaita-1
+
+      - name: cargo check (GTK app + mkv-core)
+        run: cargo check --locked --workspace --all-targets
+
+  flatpak:
+    needs: check
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+        with:
+          bundle: mkv-processor.flatpak
+          manifest-path: flatpak/io.github.m110s.MkvProcessor.json
+          cache-key: flatpak-builder-${{ hashFiles('flatpak/io.github.m110s.MkvProcessor.json', 'flatpak/mkvtoolnix-install.sh') }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: flatpak
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: mkv-processor.flatpak-x86_64
+          path: dist
+
+      - name: Release notes from metainfo
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'EOF'
+          import os, xml.etree.ElementTree as ET
+          version = os.environ["TAG"].removeprefix("v")
+          root = ET.parse("io.github.m110s.MkvProcessor.metainfo.xml").getroot()
+          release = next(r for r in root.iter("release") if r.get("version") == version)
+          items = ["- " + " ".join("".join(li.itertext()).split()) for li in release.iter("li")]
+          notes = [
+              "**Install / update:** download `mkv-processor.flatpak` below, then run",
+              "",
+              "```",
+              "flatpak install --user mkv-processor.flatpak",
+              "```",
+              "",
+              "### Changes",
+              "",
+              *items,
+              "",
+              "The GNOME 51 runtime comes from Flathub (see the [v1.0.0 notes](https://github.com/m110s/MKV-Processor/releases/tag/v1.0.0) if Flathub is not set up). The Flatpak includes FFmpeg 9.1 and MKVToolNix 99.0.",
+          ]
+          open("notes.md", "w").write("\n".join(notes) + "\n")
+          EOF
+          cat notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          body_path: notes.md
+          files: dist/mkv-processor.flatpak

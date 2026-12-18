@@ -5,7 +5,7 @@ exclude = ["windows"]
 
 [package]
 name = "mkv-processor"
-version = "1.1.2"
+version = "1.2.0"
 edition = "2021"
 description = "Remux MKV and MP4 files: pick tracks, add subtitles and audio, fix languages and titles (GTK4 / libadwaita)"
 license = "GPL-3.0-or-later"
