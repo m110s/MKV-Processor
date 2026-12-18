@@ -42,7 +42,7 @@ use processor::ProcessorView;
 use queue::QueueView;
 use recent::{RecentEvent, RecentKind, RecentList, recent_button};
 use rename::{RenameEvent, RenamePanel};
-use widgets::{card, menu_item, view_switcher};
+use widgets::{Tip as _, card, menu_item, view_switcher};
 
 actions!(
     mkv_processor,
@@ -391,6 +391,8 @@ impl AppView {
         };
 
         let file_card = card(f)
+            .id("info-file")
+            .tip(format!("{}\n{}", info.file_name, info.folder))
             .px(s(12.))
             .py(s(14.))
             .flex()
@@ -407,8 +409,10 @@ impl AppView {
                     .child(div().text_xs().text_color(f.text2).truncate().child(info.folder.clone())),
             );
 
-        let counts = div().flex().gap(s(12.)).children(info.counts.iter().map(|(n, label, _)| {
+        let counts = div().flex().gap(s(12.)).children(info.counts.iter().map(|(n, label, tip)| {
             card(f)
+                .id(*label)
+                .tip(*tip)
                 .flex_1()
                 .py(s(10.))
                 .flex()

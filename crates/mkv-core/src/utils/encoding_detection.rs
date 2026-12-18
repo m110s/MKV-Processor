@@ -40,6 +40,28 @@ impl EncodingDetectionResult {
             algorithms_used: algorithms.iter().map(|s| s.to_string()).collect(),
         }
     }
+
+    /// Kratka poruka posle detekcije (toast na Linuxu, status na Windowsu)
+    pub fn summary(&self) -> String {
+        let label = crate::catalog::encoding_label(&self.encoding);
+        match self.confidence {
+            c if c > 0.8 => format!("Subtitle encoding: {}", label),
+            c if c > 0.5 => format!("Subtitle encoding: {} (probably)", label),
+            _ => format!("Subtitle encoding not recognized — using {}", label),
+        }
+    }
+
+    /// Objašnjenje detekcije — tooltip izbora kodne strane
+    pub fn tooltip(&self) -> String {
+        let algorithms = if self.algorithms_used.is_empty() { "—".to_string() } else { self.algorithms_used.join(", ") };
+        format!(
+            "Encoding: {}\nDetection method: {}\nConfidence: {:.0}%\nAlgorithms used: {}\nClick to change manually",
+            crate::catalog::encoding_label(&self.encoding),
+            self.method,
+            self.confidence * 100.0,
+            algorithms
+        )
+    }
 }
 
 /// Detekcija za fajl; redosled kodnih strana iz Preferences služi za nerešene slučajeve.

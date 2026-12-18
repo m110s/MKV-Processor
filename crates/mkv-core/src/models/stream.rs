@@ -219,7 +219,31 @@ impl Stream {
     pub fn output_title(&self) -> String {
         self.user_title.clone().unwrap_or_else(|| self.source_title())
     }
+
+    /// Tooltip ćelije Language u tabeli traka (ručna izmena pokazuje i jezik iz fajla)
+    pub fn language_tooltip(&self) -> Option<String> {
+        match &self.user_language {
+            Some(tag) => Some(format!("{} — changed, the file has {}", tag, self.language.as_deref().unwrap_or("und"))),
+            None => self.language.clone(),
+        }
+    }
+
+    /// Tooltip ćelije Title: ceo naslov, putanja dodatog fajla ili naslov iz fajla
+    pub fn title_tooltip(&self) -> Option<String> {
+        let title = self.output_title();
+        match (&self.external_file, self.user_title.is_some() && !self.is_external()) {
+            (Some(file), _) => Some(if title.is_empty() { file.clone() } else { format!("{}\n{}", title, file) }),
+            (None, true) => Some(format!("{} — changed, the file has “{}”", title, self.source_title())),
+            (None, false) => (!title.is_empty()).then_some(title),
+        }
+    }
 }
+
+/// Tooltipovi tabele traka (isti u GTK i Windows verziji)
+pub const INCLUDE_TOOLTIP: &str = "Include in output (Space)";
+pub const REMOVE_TOOLTIP: &str = "Remove (Delete)";
+pub const DEFAULT_TOOLTIP: &str = "Default track — one audio and one subtitle";
+pub const FORCED_TOOLTIP: &str = "Forced subtitle — shown even when subtitles are off (one subtitle)";
 
 
 /// Format stream type for display

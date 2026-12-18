@@ -12,7 +12,7 @@
 //! katalog (+ proizvoljan BCP 47 tag). Logika je u mkv_core::prefs.
 
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{card, menu_item, toggle_group, view_switcher};
+use crate::widgets::{Tip as _, card, menu_item, toggle_group, view_switcher};
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -827,7 +827,7 @@ impl PreferencesView {
                 .when(ordered, |d| {
                     let dragged = DraggedItem { kind, from: i, label: title.clone() };
                     d.cursor_grab()
-                        .child(glyph(icon::GRIPPER).text_color(f.text2))
+                        .child(div().id(SharedString::from(format!("grip-{key}"))).child(glyph(icon::GRIPPER).text_color(f.text2)).tip("Drag to reorder"))
                         .on_drag(dragged, |item, _, _, cx| {
                             let label = item.label.clone();
                             cx.new(|_| DragPreview { label })
@@ -841,7 +841,9 @@ impl PreferencesView {
                         }))
                 })
                 .child(row_title(f, &title, Some(&id)))
-                .when(ordered && i == 0, |d| d.child(default_badge(f)))
+                .when(ordered && i == 0, |d| {
+                    d.child(div().id(SharedString::from(format!("badge-{key}"))).child(default_badge(f)).tip("Selected automatically for new streams"))
+                })
                 .child(if ordered {
                     self.row_menu(kind, i, n, &key, cx).into_any_element()
                 } else {

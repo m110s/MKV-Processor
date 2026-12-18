@@ -11,7 +11,7 @@
 
 use super::ProcessorView;
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{card, menu_item};
+use crate::widgets::{Tip as _, card, menu_item};
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -360,6 +360,7 @@ impl ProcessorView {
             .get(&file)
             .map(|c| c.describe())
             .unwrap_or_else(|| "Could not read file".to_string());
+        let encoding_tip = self.encoding_tips.get(&file).cloned().unwrap_or_else(|| "Choose subtitle encoding".to_string());
 
         let rows = vec![
             row(f)
@@ -371,9 +372,15 @@ impl ProcessorView {
             self.title_row(s, None, f, locked, cx),
             row(f)
                 .child(row_title(f, "Encoding", None, false))
-                .child(self.choice(("srt-enc", ix), Catalog::Encoding.options(&encoding), &encoding, locked, cx, move |this, id, _, cx| {
-                    this.set_srt_encoding(ix, id, cx)
-                }))
+                .child(
+                    // Kako je kodna strana prepoznata (Linux: tooltip encoding_combo-a)
+                    div()
+                        .id(("srt-enc-tip", ix))
+                        .tip(encoding_tip)
+                        .child(self.choice(("srt-enc", ix), Catalog::Encoding.options(&encoding), &encoding, locked, cx, move |this, id, _, cx| {
+                            this.set_srt_encoding(ix, id, cx)
+                        })),
+                )
                 .into_any_element(),
             row(f)
                 .child(row_title(f, "Overlaps", None, false))

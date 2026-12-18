@@ -6,6 +6,26 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
+/// Tooltip na elementu sa id-jem (kao GTK `set_tooltip_text`)
+pub trait Tip: Sized {
+    fn tip(self, text: impl Into<SharedString>) -> Self;
+
+    /// `None` → bez tooltipa
+    fn tip_opt(self, text: Option<impl Into<SharedString>>) -> Self {
+        match text {
+            Some(t) => self.tip(t),
+            None => self,
+        }
+    }
+}
+
+impl<E: StatefulInteractiveElement> Tip for E {
+    fn tip(self, text: impl Into<SharedString>) -> Self {
+        let text: SharedString = text.into();
+        self.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx))
+    }
+}
+
 /// Button content in WinUI order: icon, then label.
 pub fn icon_label(icon: Div, label: impl Into<SharedString>) -> Div {
     div()

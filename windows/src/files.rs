@@ -18,7 +18,7 @@
 //! Fajl se može prevući na glavni panel (video se učitava, titl se dodaje).
 
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
-use crate::widgets::{card, menu_item};
+use crate::widgets::{Tip as _, card, menu_item};
 use crate::{confirm, shell};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
@@ -568,11 +568,13 @@ impl FilesView {
             .child(glyph(folder_glyph(&self.cwd)).text_color(f.accent))
             .child(
                 div()
+                    .id("breadcrumb")
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::BOLD)
-                    .child(browse::breadcrumb(&self.cwd)),
+                    .child(browse::breadcrumb(&self.cwd))
+                    .tip(self.cwd.display().to_string()),
             )
             .child(
                 Button::new("drives")
@@ -731,8 +733,17 @@ impl FilesView {
                     many => format!("{} items", many.len()).into(),
                 };
                 let draggable = !is_parent;
+                // Linux: ime (skraćeno u redu), za fajl i veličina; ".." bez tooltipa
+                let tip = if is_parent {
+                    None
+                } else if row.is_dir {
+                    Some(row.name.clone())
+                } else {
+                    Some(format!("{}\n\nSize: {}", row.name, browse::format_size(row.size)))
+                };
                 div()
                     .id(("file-row", ix))
+                    .tip_opt(tip)
                     .w_full()
                     .px(s(6.))
                     .child(

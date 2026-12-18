@@ -4,7 +4,7 @@
 
 use crate::confirm;
 use crate::fluent::{fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{ActionKind, action_button, card};
+use crate::widgets::{ActionKind, Tip as _, action_button, card};
 use gpui_kit::component::{
     Sizable as _, TitleBar, WindowExt as _,
     input::{Input, InputEvent, InputState},
@@ -170,7 +170,18 @@ impl RenamePanel {
         let editing = self.editing.as_ref().filter(|e| e.processed == pair.processed_path);
         let valid = editing.is_none() || self.edit_value(cx).is_some();
         let line = |ch: char, color: Hsla| div().flex().items_center().gap(s(6.)).child(glyph_sized(ch, 12.).text_color(color));
-        let name = |text: String| div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_middle().child(text);
+        // Ime skraćeno u sredini; ceo naziv u tooltipu (kao GTK labele)
+        let name = |id: &'static str, text: String| {
+            div()
+                .id((id, ix))
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_middle()
+                .child(text.clone())
+                .tip(text)
+        };
 
         div()
             .id(("rename-row", ix))
@@ -189,14 +200,14 @@ impl RenamePanel {
                     line(icon::CANCEL, f.critical)
                         .mb(s(6.))
                         .text_color(f.text2)
-                        .child(name(rename::file_name(orig)).line_through()),
+                        .child(name("rn-orig", rename::file_name(orig)).line_through()),
                 )
             })
             // Obrađen fajl
             .child(
                 line(icon::CHEVRON_RIGHT, if pair.is_matched { f.accent } else { f.text3 })
                     .text_color(f.text2)
-                    .child(name(processed)),
+                    .child(name("rn-processed", processed)),
             )
             // Novo ime + izmena
             .child(
@@ -213,7 +224,7 @@ impl RenamePanel {
                     })
                     .when(editing.is_none(), |d| {
                         d.child(
-                            name(target)
+                            name("rn-target", target)
                                 .when(renamed, |d| d.font_weight(FontWeight::BOLD).text_color(f.accent))
                                 .when(!renamed, |d| d.text_color(warning)),
                         )

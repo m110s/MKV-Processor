@@ -322,36 +322,26 @@ impl StreamTable {
             "Language",
             80,
             |s| format_language(&s.output_language()),
-            |s| match &s.user_language {
-                Some(tag) => Some(format!("{} — changed, the file has {}", tag, s.language.as_deref().unwrap_or("und"))),
-                None => s.language.clone(),
-            },
+            |s| s.language_tooltip(),
             |s| s.user_language.is_some(),
         );
         self.add_label_column(
             "Title",
             120,
             |s| s.output_title(),
-            |s| {
-                let title = s.output_title();
-                match (&s.external_file, s.user_title.is_some() && !s.is_external()) {
-                    (Some(file), _) => Some(if title.is_empty() { file.clone() } else { format!("{}\n{}", title, file) }),
-                    (None, true) => Some(format!("{} — changed, the file has “{}”", title, s.source_title())),
-                    (None, false) => (!title.is_empty()).then_some(title),
-                }
-            },
+            |s| s.title_tooltip(),
             |s| s.user_title.is_some(),
         );
         self.add_radio_column(
             "Default",
-            "Default track — one audio and one subtitle",
+            mkv_core::models::DEFAULT_TOOLTIP,
             |s| matches!(s.stream_type.as_str(), "audio" | "subtitle" | "audio_external" | "srt_external"),
             |s| s.user_default,
             AppState::set_default,
         );
         self.add_radio_column(
             "Forced",
-            "Forced subtitle — shown even when subtitles are off (one subtitle)",
+            mkv_core::models::FORCED_TOOLTIP,
             |s| matches!(s.stream_type.as_str(), "subtitle" | "srt_external"),
             |s| s.user_forced,
             AppState::set_forced,
@@ -482,7 +472,7 @@ impl StreamTable {
                 let check = gtk4::CheckButton::new();
                 check.set_halign(gtk4::Align::Center);
                 check.set_valign(gtk4::Align::Center);
-                check.set_tooltip_text(Some("Include in output (Space)"));
+                check.set_tooltip_text(Some(mkv_core::models::INCLUDE_TOOLTIP));
                 let weak = Rc::downgrade(table);
                 let cell_weak = cell.downgrade();
                 check.connect_toggled(move |cb| {
@@ -497,7 +487,7 @@ impl StreamTable {
                 remove.add_css_class("stream-remove-btn");
                 remove.set_halign(gtk4::Align::Center);
                 remove.set_valign(gtk4::Align::Center);
-                remove.set_tooltip_text(Some("Remove (Delete)"));
+                remove.set_tooltip_text(Some(mkv_core::models::REMOVE_TOOLTIP));
                 let weak = Rc::downgrade(table);
                 let cell_weak = cell.downgrade();
                 remove.connect_clicked(move |_| {

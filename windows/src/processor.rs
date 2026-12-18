@@ -11,7 +11,7 @@ use crate::confirm;
 use crate::files::DraggedFiles;
 use crate::recent::{RecentList, recent_button};
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{ActionKind, action_button, card, menu_item};
+use crate::widgets::{ActionKind, Tip as _, action_button, card, menu_item};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -103,6 +103,8 @@ pub struct ProcessorView {
     track_title: Entity<InputState>,
     /// Provera preklapanja dodatih SRT-ova (putanja → rezultat)
     srt_checks: HashMap<String, SrtCheck>,
+    /// Objašnjenje detekcije kodne strane dodatih titlova (putanja → tooltip)
+    encoding_tips: HashMap<String, String>,
     /// Delay (ms) izabranog eksternog audija
     audio_delay: Entity<InputState>,
     /// Conversion u panelu eksternog audija (sklopljeno kao na Linuxu)
@@ -111,6 +113,9 @@ pub struct ProcessorView {
     recent_subtitles: Entity<RecentList>,
     job: Option<Job>,
     status: SharedString,
+    /// Tooltip statusa posle posla (izlazni fajlovi, upozorenja ili greška) —
+    /// važi dok je status isti kao kad je postavljen (Linux: status_label tooltip)
+    status_tip: Option<(SharedString, String)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -160,11 +165,13 @@ impl ProcessorView {
             drop_enter: 0,
             track_title,
             srt_checks: HashMap::new(),
+            encoding_tips: HashMap::new(),
             audio_delay,
             conversion_open: false,
             recent_subtitles,
             job: None,
             status: "Open a video to start".into(),
+            status_tip: None,
             _subscriptions: subscriptions,
         }
     }
@@ -430,6 +437,7 @@ impl ProcessorView {
         self.state = st;
         self.selected_stream = None;
         self.srt_checks.clear();
+        self.encoding_tips.clear();
 
         let title = self.state.mkv_title.clone();
         self.title.update(cx, |input, cx| input.set_value(title, window, cx));
@@ -459,7 +467,8 @@ impl ProcessorView {
         let encoding = mkv_core::catalog::normalize_encoding(&detected.encoding);
         self.state
             .update_external_stream_settings(idx, None, None, Some(&encoding), None, None, None, None);
-        self.status = format!("Added {} ({})", filename, mkv_core::catalog::encoding_label(&encoding)).into();
+        self.status = format!("Added {} — {}", filename, detected.summary()).into();
+        self.encoding_tips.insert(file.clone(), detected.tooltip());
         if let Ok(check) = srt_check::check_file(&file) {
             self.srt_checks.insert(file.clone(), check);
         }
@@ -483,6 +492,7 @@ impl ProcessorView {
         self.state = st;
         self.selected_stream = None;
         self.srt_checks.clear();
+        self.encoding_tips.clear();
         self.title.update(cx, |input, cx| input.set_value("", window, cx));
         self.status = "Open a video to start".into();
         cx.notify();
@@ -625,6 +635,8 @@ impl ProcessorView {
                             many => format!("{} files", many.len()),
                         };
                         self.status = format!("✅ Created: {} ({})", name, elapsed).into();
+                        let tip = if warnings.is_empty() { output_files.join("\n") } else { warnings.join("\n") };
+                        self.status_tip = Some((self.status.clone(), tip));
                         let mut note = Notification::success(format!("File created in {}: {}", elapsed, name));
                         if !warnings.is_empty() {
                             note = Notification::warning(format!(
@@ -638,6 +650,7 @@ impl ProcessorView {
                     }
                     JobOutcome::Failed { message, details } => {
                         self.status = format!("Failed: {}", message).into();
+                        self.status_tip = Some((self.status.clone(), message.clone()));
                         let tail: Vec<&str> = details.lines().rev().take(4).collect();
                         let text = if tail.is_empty() {
                             message
@@ -1100,11 +1113,14 @@ impl ProcessorView {
         let selected_row = self.selected_stream == Some(ix);
         let title = st.output_title();
         let language = mkv_core::models::format_language(&st.output_language());
-        let text = |t: String| div().min_w_0().truncate().child(t);
+        // Ćelija sa skraćenim tekstom; tooltip kao u GTK tabeli (stream_table.rs)
+        let text = |name: &'static str, t: String, tip: Option<String>| {
+            div().id((name, ix)).min_w_0().truncate().child(t).tip_opt(tip)
+        };
 
         let select_cell = if st.is_external() {
             // Dodata (eksterna) traka: plavi krug sa ✕ umesto checkbox-a
-            col(56., false).child(remove_dot(("rm", ix), f).when(!locked, |d| {
+            col(56., false).child(remove_dot(("rm", ix), f).tip(mkv_core::models::REMOVE_TOOLTIP).when(!locked, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.remove_external(ix, cx);
@@ -1112,10 +1128,12 @@ impl ProcessorView {
             }))
         } else {
             col(56., false).child(
-                Checkbox::new(("sel", ix))
-                    .checked(st.selected)
-                    .disabled(locked)
-                    .on_click(cx.listener(move |this, on: &bool, _, cx| this.toggle_selected(ix, *on, cx))),
+                div().id(("sel-tip", ix)).tip(mkv_core::models::INCLUDE_TOOLTIP).child(
+                    Checkbox::new(("sel", ix))
+                        .checked(st.selected)
+                        .disabled(locked)
+                        .on_click(cx.listener(move |this, on: &bool, _, cx| this.toggle_selected(ix, *on, cx))),
+                ),
             )
         };
 
@@ -1147,13 +1165,21 @@ impl ProcessorView {
                     .h_full()
                     .items_center()
                     .when(!st.selected && !st.is_external(), |d| d.opacity(0.55))
-                    .child(col(50., true).child(text(ix.to_string())))
-                    .child(col(70., true).child(text(mkv_core::models::format_stream_type(&st.stream_type).to_string())))
-                    .child(col(80., true).child(text(st.codec.clone())))
-                    .child(col(80., true).child(text(language)))
-                    .child(col(120., true).child(text(if title.is_empty() { "—".to_string() } else { title })))
+                    .child(col(50., true).child(text("c-ix", ix.to_string(), None)))
+                    .child(col(70., true).child(text(
+                        "c-type",
+                        mkv_core::models::format_stream_type(&st.stream_type).to_string(),
+                        None,
+                    )))
+                    .child(col(80., true).child(text("c-codec", st.codec.clone(), Some(st.codec.clone()))))
+                    .child(col(80., true).child(text("c-lang", language, st.language_tooltip())))
+                    .child(col(120., true).child(text(
+                        "c-title",
+                        if title.is_empty() { "—".to_string() } else { title },
+                        st.title_tooltip(),
+                    )))
                     .child(col(50., false).when(can_flag, |d| {
-                        d.child(flag_dot(("def", ix), st.user_default, f).when(!locked, |d| {
+                        d.child(flag_dot(("def", ix), st.user_default, f).tip(mkv_core::models::DEFAULT_TOOLTIP).when(!locked, |d| {
                             d.on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.toggle_default(ix, cx);
@@ -1161,7 +1187,7 @@ impl ProcessorView {
                         }))
                     }))
                     .child(col(60., false).when(can_force, |d| {
-                        d.child(flag_dot(("frc", ix), st.user_forced, f).when(!locked, |d| {
+                        d.child(flag_dot(("frc", ix), st.user_forced, f).tip(mkv_core::models::FORCED_TOOLTIP).when(!locked, |d| {
                             d.on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.toggle_forced(ix, cx);
@@ -1186,10 +1212,11 @@ impl ProcessorView {
             None => action_button("process", f, ActionKind::Suggested, "Process file", !ready)
                 .when(ready, |d| d.on_click(cx.listener(|this, _, window, cx| this.start_job(JobKind::Process, window, cx)))),
         };
-        let status = match &self.job {
+        let status: SharedString = match &self.job {
             Some(job) => job.text.clone().into(),
             None => self.status.clone(),
         };
+        let status_tip = self.status_tip.as_ref().filter(|(shown, _)| *shown == status).map(|(_, tip)| tip.clone());
         let can_remove = !self.busy() && !self.queue_locked;
 
         div()
@@ -1201,7 +1228,7 @@ impl ProcessorView {
                 let value = job.fraction.map(|f| (f * 100.) as f32).unwrap_or(50.);
                 d.child(div().mx(s(8.)).child(Progress::new("job-progress").value(value)))
             })
-            .child(dim_label(f).text_center().child(status))
+            .child(dim_label(f).id("status").text_center().child(status).tip_opt(status_tip))
             .child(
                 div()
                     .mt(s(8.))
