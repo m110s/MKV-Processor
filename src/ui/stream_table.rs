@@ -921,6 +921,15 @@ impl StreamTable {
         self.view.add_controller(drag);
 
         let drop = gtk4::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
+        // Samo naše prevlačenje traka. Prevučen fajl (Files tab, Nautilus) GTK nudi
+        // i kao tekst (text/plain = putanja), pa bi ga ovaj target preuzeo i odbio —
+        // a setup_streams_drop na okviru tabele ga nikad ne bi dobio.
+        drop.connect_accept(|_, drop| {
+            drop.drag()
+                .and_then(|d| d.content().value(String::static_type()).ok())
+                .and_then(|v| v.get::<String>().ok())
+                .is_some_and(|s| s.starts_with(DRAG_PREFIX))
+        });
         let weak = Rc::downgrade(self);
         drop.connect_motion(move |_, x, y| {
             let Some(t) = weak.upgrade() else { return gdk::DragAction::empty() };
