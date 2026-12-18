@@ -194,6 +194,7 @@ pub fn open(
         let (view_add, queue_add, on_added) = (view.clone(), queue.clone(), on_added.clone());
         let root_tip = root_tip.clone();
         dialog
+            .bg(f.card)
             .title(apply_folder::DIALOG_TITLE)
             .w(px(640.))
             .child(

@@ -929,6 +929,7 @@ fn name_dialog(
         let (ok, message) = browse::validate_name(&name, current.as_deref(), &dir);
         let submit = submit.clone();
         dialog
+            .bg(f.card)
             .title(title)
             .w(px(420.))
             .child(

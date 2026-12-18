@@ -1086,8 +1086,9 @@ pub fn open(
     window
         .subscribe(&view, cx, move |_, e: &PrefsChanged, window, cx| on_change(*e, window, cx))
         .detach();
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         dialog
+            .bg(crate::fluent::fluent(cx).card)
             .title("Preferences")
             .w(px(650.))
             // Enter pripada poljima (šablon imena, pretraga): ne zatvara dijalog

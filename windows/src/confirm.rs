@@ -208,6 +208,8 @@ fn open_with(
             ),
         };
         alert
+            // The theme background is clear over Mica; dialogs stay solid.
+            .bg(f.card)
             .footer(footer)
             .on_ok(move |_, window, cx| {
                 if sel_ok.get() == OK {

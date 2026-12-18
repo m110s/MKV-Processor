@@ -268,7 +268,10 @@ pub fn apply(dark: bool, mica: bool, font_size: f32, cx: &mut App) {
         // Windows 11: the scrollbar shows while the pointer is over the area.
         t.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
 
-        t.background = f.card;
+        // gpui-kit's Root paints this under the whole window: over Mica it must
+        // be clear or the backdrop never shows (the window looked plain white).
+        // Surfaces that use it (dialogs) set `f.card` themselves.
+        t.background = if mica { transparent } else { f.card };
         t.foreground = f.text1;
         t.muted = control_hover;
         t.muted_foreground = f.text2;
@@ -346,13 +349,10 @@ fn light_palette(mica: bool) -> Fluent {
     Fluent {
         dark: false,
         scale: 1.,
-        // Grey base under white cards (like Argus / rustyfiles). Light Mica
-        // comes out almost white, so it only tints the grey (85 % opaque:
-        // ~#f0f0f0 sidebar and ~#f5f5f5 content over white Mica).
-        chrome: if mica { ca(0xededed, 0.85) } else { c(0xf0f0f0) },
-        layer: if mica { ca(0xf3f3f3, 0.85) } else { c(0xf5f5f5) },
-        chrome_solid: c(0xf0f0f0),
-        layer_solid: c(0xf5f5f5),
+        chrome: if mica { ca(0xf3f3f3, 0.) } else { c(0xf3f3f3) },
+        layer: if mica { ca(0xffffff, 0.5) } else { c(0xf9f9f9) },
+        chrome_solid: c(0xf3f3f3),
+        layer_solid: c(0xf9f9f9),
         card: c(0xffffff),
         stroke: c(0xe5e5e5),
         divider: c(0xf0f0f0),
