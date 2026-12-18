@@ -1,6 +1,6 @@
 [package]
 name = "mkv-processor-windows"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 description = "MKV Processor for Windows (GPUI Kit UI over mkv-core)"
 license = "GPL-3.0-or-later"

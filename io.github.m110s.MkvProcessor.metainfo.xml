@@ -46,6 +46,13 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.1" date="2026-12-18">
+      <description>
+        <ul>
+          <li>Fixed: a subtitle or audio file dragged from the Files tab onto the streams table was sometimes ignored; it is now added wherever it is dropped</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-18">
       <description>
         <ul>
