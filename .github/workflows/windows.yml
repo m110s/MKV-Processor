@@ -2,12 +2,11 @@ name: Windows build
 
 # Windows verzija (windows/, GPUI): .exe + instalacija sa FFmpeg-om i MKVToolNix-om.
 # Rezultat je u Actions › run › Artifacts (setup .exe i portable folder).
-# Tag windows-v* (npr. windows-v0.1.1) pravi i GitHub release (pre-release)
-# sa setup .exe i portable .zip-om.
+# Release (zajedno sa Linux-om) pravi release.yml na tag v* — poziva ovaj workflow.
 on:
+  workflow_call:
   push:
     branches: [master, windows-gui]
-    tags: ["windows-v*"]
     paths:
       - "windows/**"
       - "crates/**"
@@ -117,7 +116,8 @@ jobs:
             choco install innosetup -y --no-progress | Out-Null
           }
           $version = (Select-String -Path windows\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          $tag = "$version-$($env:GITHUB_SHA.Substring(0, 7))"
+          # Release (tag v*): samo verzija; inače verzija-commit
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/v*') { $version } else { "$version-$($env:GITHUB_SHA.Substring(0, 7))" }
           "VERSION=$version" >> $env:GITHUB_ENV
           "BUILD_TAG=$tag" >> $env:GITHUB_ENV
           "version=$version" >> $env:GITHUB_OUTPUT
@@ -146,35 +146,3 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: mkv-core tests
         run: cargo test -p mkv-core
-
-  release:
-    # Samo za tag windows-v*: setup .exe + portable .zip kao GitHub release
-    if: startsWith(github.ref, 'refs/tags/windows-v')
-    needs: [installer, core-tests]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      BUILD_TAG: ${{ needs.installer.outputs.build_tag }}
-      VERSION: ${{ needs.installer.outputs.version }}
-    steps:
-      - uses: actions/download-artifact@v5
-        with:
-          path: dl
-
-      - name: Package
-        run: |
-          set -euo pipefail
-          echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-          mkdir dist
-          cp dl/MKV-Processor-$BUILD_TAG-setup/*.exe dist/
-          mv dl/MKV-Processor-$BUILD_TAG-portable "MKV-Processor-$BUILD_TAG-portable"
-          zip -r -9 "dist/MKV-Processor-$BUILD_TAG-portable.zip" "MKV-Processor-$BUILD_TAG-portable"
-          ls -l dist
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          name: Windows preview ${{ env.VERSION }} (${{ env.SHORT_SHA }})
-          prerelease: true
-          generate_release_notes: true
-          files: dist/*
