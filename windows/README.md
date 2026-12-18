@@ -71,5 +71,5 @@ overrides the theme and `MKVP_PREFS=0|1|2|3|add` opens Preferences on that page
 - [x] Rename Processed Files (Ctrl+Shift+R)
 - [x] Preferences (Ctrl+,): General, Processing (FFmpeg / MKVMerge), Streams,
       Languages — the same settings as the Linux version
-- [ ] Keyboard Shortcuts and About
+- [x] Keyboard Shortcuts (Ctrl+?) and About
 - [x] Installer and app icon (GitHub Actions)

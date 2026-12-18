@@ -996,7 +996,7 @@ impl PreferencesView {
 // ── Pomoćni elementi ─────────────────────────────────────────────────────────
 
 /// Adwaita PreferencesGroup: naslov (+ dugme desno), opis, redovi u kartici
-fn group(
+pub(crate) fn group(
     f: &Fluent,
     title: &str,
     description: Option<&str>,
@@ -1033,11 +1033,11 @@ fn group(
     div().flex().flex_col().gap(s(12.)).child(header).child(body)
 }
 
-fn row() -> Div {
+pub(crate) fn row() -> Div {
     div().min_h(s(ROW_HEIGHT)).pl(s(12.)).pr(s(8.)).flex().items_center().gap(s(12.))
 }
 
-fn row_title(f: &Fluent, title: &str, subtitle: Option<&str>) -> Div {
+pub(crate) fn row_title(f: &Fluent, title: &str, subtitle: Option<&str>) -> Div {
     div()
         .flex_1()
         .min_w_0()
