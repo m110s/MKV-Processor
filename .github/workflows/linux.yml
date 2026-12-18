@@ -68,10 +68,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Artifact flatpak-builder akcije: mkv-processor-x86_64.flatpak
       - uses: actions/download-artifact@v5
         with:
-          name: mkv-processor.flatpak-x86_64
-          path: dist
+          pattern: "*.flatpak"
+          path: artifact
+
+      - name: Bundle as mkv-processor.flatpak
+        run: |
+          mkdir -p dist
+          find artifact -type f -name '*.flatpak' -exec mv {} dist/mkv-processor.flatpak \;
+          ls -l dist
+          test -s dist/mkv-processor.flatpak
 
       - name: Release notes from metainfo
         env:
@@ -96,7 +104,7 @@ jobs:
               "",
               "The GNOME 51 runtime comes from Flathub (see the [v1.0.0 notes](https://github.com/m110s/MKV-Processor/releases/tag/v1.0.0) if Flathub is not set up). The Flatpak includes FFmpeg 9.1 and MKVToolNix 99.0.",
           ]
-          open("notes.md", "w").write("\n".join(notes) + "\n")
+          open("notes.md", "w", encoding="utf-8").write("\n".join(notes) + "\n")
           EOF
           cat notes.md
 
