@@ -290,6 +290,16 @@ impl ProcessorView {
         cx.notify();
     }
 
+    /// Video spušten na gornju oblast (filtrirano u `can_drop`)
+    fn drop_video(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_hover = false;
+        if let [video] = paths {
+            if !self.busy() && file_types::is_video(video) {
+                self.load_video(video.clone(), window, cx);
+            }
+        }
+    }
+
     /// Dodaj titlove / audio; poslednji dodat je izabran (panel ispod tabele)
     fn add_extras(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         let mut last = None;
@@ -921,6 +931,12 @@ impl ProcessorView {
             .hover(move |s| s.border_color(accent).bg(accent.opacity(0.05)))
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent).bg(accent.opacity(0.12)))
             .drag_over::<DraggedFiles>(move |style, _, _, _| style.border_color(accent).bg(accent.opacity(0.12)))
+            // Linux (setup_file_section_drag_and_drop): samo jedan video, koji
+            // zamenjuje trenutni. Sve ostalo se odbija (bez isticanja, bez
+            // dodavanja titla); titlovi i audio idu na Streams.
+            .can_drop(|value, _, _| dropped_single_video(value).is_some())
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_video(paths.paths(), window, cx)))
+            .on_drop(cx.listener(|this, dragged: &DraggedFiles, window, cx| this.drop_video(&dragged.paths, window, cx)))
             .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(file.clone()).build(window, cx))
             .child(
                 div()
@@ -1198,6 +1214,21 @@ impl ProcessorView {
                     )
                     .child(process),
             )
+    }
+}
+
+/// Prevučen tačno jedan video fajl (iz Explorera ili Files taba)
+fn dropped_single_video(value: &dyn std::any::Any) -> Option<&Path> {
+    let paths: &[PathBuf] = if let Some(p) = value.downcast_ref::<ExternalPaths>() {
+        p.paths()
+    } else if let Some(d) = value.downcast_ref::<DraggedFiles>() {
+        &d.paths
+    } else {
+        return None;
+    };
+    match paths {
+        [one] if file_types::is_video(one) => Some(one.as_path()),
+        _ => None,
     }
 }
 
