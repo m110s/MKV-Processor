@@ -272,16 +272,18 @@ impl Render for RenamePanel {
             .flex()
             .flex_col()
             .bg(f.layer_solid)
-            // Header „Rename Files“ (Linux: HeaderBar panela preko cele aplikacije).
-            // Panel pokriva i title bar prozora, pa je header sopstveni TitleBar:
-            // dugmad prozora i pomeranje prozora rade i dok je panel otvoren.
-            // Naslov je centriran na ceo panel (preklop bez hitbox-a, ne smeta dugmadi).
+            // Header „Rename Files“ (Linux: HeaderBar panela preko cele aplikacije,
+            // bez dugmadi prozora). Panel pokriva i dugmad prozora: ✕ u panelu bi
+            // izgledao kao zatvaranje panela, a zatvorio bi celu aplikaciju.
+            // Header je TitleBar samo zbog pomeranja prozora.
+            // Naslov je centriran na ceo panel (preklop bez hitbox-a).
             .child(
                 div()
                     .relative()
                     .flex_none()
                     .child(
                         TitleBar::new()
+                            .window_controls(false)
                             .pl_0()
                             .h(s(47.))
                             .bg(f.chrome_solid)
