@@ -369,6 +369,16 @@ impl PreferencesView {
                 |this, p, cx| this.set(|s| s.rename_custom_folder = Some(p), None, cx),
             ));
         }
+        files_rows.push(self.switch_row(
+            "rename-permanent",
+            mkv_core::rename::PERMANENT_PREF_TITLE,
+            &mkv_core::rename::permanent_pref_subtitle(),
+            cfg.rename_delete_permanently,
+            |s, v| s.rename_delete_permanently = v,
+            None,
+            f,
+            cx,
+        ));
         let files = group(f, "Files", None, None, files_rows, true);
 
         let q = &cfg.queue_qc;
