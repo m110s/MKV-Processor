@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 // fluent.rs i widgets.rs su zajednički sa ssh-manager-gpui; ne koristi se još sve
+mod about;
 mod apply_folder;
 mod confirm;
 mod files;
@@ -20,6 +21,7 @@ mod queue;
 mod recent;
 mod rename;
 mod shell;
+mod shortcuts;
 #[allow(dead_code)]
 mod widgets;
 mod window_state;
@@ -486,6 +488,8 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &ApplyToFolder, window, cx| this.apply_to_folder(window, cx)))
             .on_action(cx.listener(|this, _: &RenameProcessed, window, cx| this.toggle_rename(window, cx)))
             .on_action(cx.listener(|this, _: &Preferences, window, cx| this.open_preferences(None, window, cx)))
+            .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
+            .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
             .relative()
             .bg(f.layer)
             .font_family(fluent::ui_font())
@@ -569,9 +573,9 @@ impl AppView {
                     .item(menu_item("Rename Processed Files…").action(Box::new(RenameProcessed)))
                     .separator()
                     .item(menu_item("Preferences").action(Box::new(Preferences)))
-                    .item(menu_item("Keyboard Shortcuts").action(Box::new(ShowShortcuts)).disabled(true))
+                    .item(menu_item("Keyboard Shortcuts").action(Box::new(ShowShortcuts)))
                     .separator()
-                    .item(menu_item("About MKV Processor").action(Box::new(About)).disabled(true))
+                    .item(menu_item("About MKV Processor").action(Box::new(About)))
             })
     }
 }
@@ -673,12 +677,16 @@ fn main() {
             KeyBinding::new("ctrl-shift-a", ApplyToFolder, None),
             KeyBinding::new("ctrl-shift-r", RenameProcessed, None),
             KeyBinding::new("ctrl-,", Preferences, None),
+            KeyBinding::new("ctrl-?", ShowShortcuts, None),
         ]);
         files::bind_keys(cx);
         processor::bind_keys(cx);
         confirm::bind_keys(cx);
         queue::bind_keys(cx);
         rename::bind_keys(cx);
+        // Preferences › Processing (Engine) i prvi posao pitaju da li su alati
+        // instalirani; prva provera pokreće alat i traje 1–3 s — ovde, ne u UI niti
+        mkv_core::processing::tools::prefetch(&["ffmpeg", "mkvmerge"]);
         let dark = wants_dark(cx.window_appearance());
         let mica = fluent::mica_supported();
         fluent::apply(dark, mica, 14., cx);

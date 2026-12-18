@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Komanda za spoljni alat, spremna za `.args(...)`
 pub fn command(bin: &str) -> Command {
@@ -76,15 +76,27 @@ fn windows_candidates(bin: &str) -> Vec<PathBuf> {
     dirs.into_iter().map(|d| d.join(&exe)).collect()
 }
 
-/// Da li alat može da se pokrene — proverava se jednom po alatu (keširano)
+/// Da li alat može da se pokrene — proverava se jednom po alatu (keširano).
+/// Prva provera pokreće alat (`-version`), što na Windows-u traje 1–3 s;
+/// poziv dok provera već traje (npr. iz `prefetch`) čeka nju umesto nove.
 pub fn is_available(bin: &str) -> bool {
-    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(&known) = cache.lock().unwrap().get(bin) {
-        return known;
-    }
-    let version_arg = if bin.starts_with("ff") { "-version" } else { "--version" };
-    let ok = command(bin).arg(version_arg).output().is_ok();
-    cache.lock().unwrap().insert(bin.to_string(), ok);
-    ok
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<OnceLock<bool>>>>> = OnceLock::new();
+    let cell = {
+        let mut cache = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap();
+        cache.entry(bin.to_string()).or_default().clone()
+    };
+    *cell.get_or_init(|| {
+        let version_arg = if bin.starts_with("ff") { "-version" } else { "--version" };
+        command(bin).arg(version_arg).output().is_ok()
+    })
+}
+
+/// Proveri alate u pozadini (pri startu aplikacije), da Preferences i prvi
+/// posao ne čekaju na pokretanje alata u UI niti
+pub fn prefetch(bins: &'static [&'static str]) {
+    std::thread::spawn(move || {
+        for bin in bins {
+            is_available(bin);
+        }
+    });
 }
