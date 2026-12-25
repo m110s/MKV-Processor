@@ -1,6 +1,6 @@
 [package]
 name = "mkv-core"
-version = "1.2.2"
+version = "1.2.3"
 edition = "2021"
 description = "MKV Processor core: stream analysis, FFmpeg/MKVToolNix command building and job runner (no UI)"
 license = "GPL-3.0-or-later"
