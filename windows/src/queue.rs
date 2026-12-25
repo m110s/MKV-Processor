@@ -6,7 +6,7 @@ use crate::confirm::{self, CheckContent};
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::processor::{ProcessorEvent, ProcessorView};
 use crate::widgets::{ActionKind, action_button, card};
-use gpui_kit::component::{WindowExt as _, notification::Notification, scroll::ScrollableElement as _};
+use gpui_kit::component::{notification::Notification, scroll::ScrollableElement as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mkv_core::models::{QueueEntry, QueueStatus};
@@ -88,11 +88,11 @@ impl QueueView {
         }
         let state = self.processor.read(cx).state().clone();
         if state.input_file.is_none() {
-            window.push_notification(Notification::info(queue::NO_FILE_TEXT), cx);
+            crate::widgets::notify(Notification::info(queue::NO_FILE_TEXT), false, window, cx);
             return;
         }
         let entry = queue::make_entry(&state);
-        window.push_notification(Notification::info(queue::added_text(&entry)), cx);
+        crate::widgets::notify(Notification::info(queue::added_text(&entry)), false, window, cx);
         self.entries.push(entry);
         cx.notify();
     }
@@ -230,7 +230,7 @@ impl QueueView {
         self.current = None;
         self.processor.update(cx, |p, cx| p.set_queue_locked(false, cx));
         let summary = Summary::of(&self.entries);
-        window.push_notification(Notification::success(summary.toast.clone()), cx);
+        crate::widgets::notify(Notification::success(summary.toast.clone()), false, window, cx);
         self.summary = Some(summary);
         cx.notify();
     }

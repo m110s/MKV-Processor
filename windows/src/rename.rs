@@ -6,7 +6,7 @@ use crate::confirm;
 use crate::fluent::{fluent, glyph, glyph_sized, icon, s};
 use crate::widgets::{ActionKind, Tip as _, action_button, card};
 use gpui_kit::component::{
-    Sizable as _, TitleBar, WindowExt as _,
+    Sizable as _, TitleBar,
     input::{Input, InputEvent, InputState},
     notification::Notification,
     scroll::ScrollableElement as _,
@@ -154,7 +154,7 @@ impl RenamePanel {
                     } else {
                         Notification::error(format!("{}\n{}", outcome.text(), outcome.errors.join("\n")))
                     };
-                    window.push_notification(note, cx);
+                    crate::widgets::notify(note, !outcome.errors.is_empty(), window, cx);
                     this.rescan(cx);
                 });
             },

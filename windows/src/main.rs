@@ -29,7 +29,7 @@ mod window_state;
 use files::{FilesEvent, FilesView};
 use fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use gpui_kit::component::{
-    TitleBar, WindowExt as _,
+    TitleBar,
     button::{Button, ButtonVariants as _},
     menu::DropdownMenu as _,
     notification::Notification,
@@ -227,8 +227,10 @@ impl AppView {
     fn toggle_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let next = prefs::other_engine(&prefs::effective_engine());
         if !prefs::engine_available(next) {
-            window.push_notification(
+            crate::widgets::notify(
                 Notification::warning(format!("{} is not installed", prefs::engine_title(next))),
+                false,
+                window,
                 cx,
             );
             return;

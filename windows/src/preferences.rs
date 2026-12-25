@@ -680,7 +680,6 @@ impl PreferencesView {
             .child(row_title(f, title, Some(subtitle)))
             .child(
                 Button::new(id)
-                    .ghost()
                     .child(
                         div()
                             .flex()
@@ -805,7 +804,7 @@ impl PreferencesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let add = Button::new(SharedString::from(format!("add-{kind:?}")))
-            .ghost()
+            .min_w(px(96.))
             .tooltip(format!("Add {}", kind.noun()))
             .child(
                 div()

@@ -8,7 +8,7 @@
 
 use crate::fluent::{fluent, glyph, glyph_sized, icon, s};
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, WindowExt as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState},
     notification::Notification,
@@ -132,7 +132,7 @@ impl RecentList {
         if path.exists() {
             cx.emit(RecentEvent::Open(path));
         } else {
-            window.push_notification(Notification::warning("File no longer exists"), cx);
+            crate::widgets::notify(Notification::warning("File no longer exists"), false, window, cx);
             cx.notify();
         }
     }
@@ -235,9 +235,9 @@ impl Render for RecentList {
             .child(
                 div().mt(s(8.)).mb(s(12.)).flex().justify_center().child(
                     Button::new("recent-clear")
-                        .ghost()
+                        .min_w(px(96.))
                         .disabled(total == 0)
-                        .child(div().text_color(f.text2).child(kind.clear_label()))
+                        .label(kind.clear_label())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             recent::clear(kind.file_kind());
                             if let Some(p) = this.popover.as_ref().and_then(|p| p.upgrade()) {

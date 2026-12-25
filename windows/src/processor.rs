@@ -13,7 +13,7 @@ use crate::recent::{RecentList, recent_button};
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use crate::widgets::{ActionKind, Tip as _, action_button, card, menu_item};
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, WindowExt as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState},
@@ -279,7 +279,7 @@ impl ProcessorView {
                 [one] => format!("\u{201c}{}\u{201d} can't be opened here", utils::get_filename_from_path(&one.to_string_lossy())),
                 _ => "Drop a video (MKV, MP4…), a subtitle or an audio track.".to_string(),
             };
-            window.push_notification(Notification::warning(text), cx);
+            crate::widgets::notify(Notification::warning(text), false, window, cx);
             return;
         }
         if !self.loaded() {
@@ -290,7 +290,7 @@ impl ProcessorView {
             } else {
                 "Load a video first, then add subtitles or audio"
             };
-            window.push_notification(Notification::warning(text), cx);
+            crate::widgets::notify(Notification::warning(text), false, window, cx);
             return;
         }
         self.add_extras(&extras, window, cx);
@@ -401,7 +401,7 @@ impl ProcessorView {
                     Ok((streams, duration)) => this.apply_analysis(file, streams, duration, window, cx),
                     Err(e) => {
                         this.status = "Could not analyze the file".into();
-                        window.push_notification(Notification::error(e).title("Analysis failed"), cx);
+                        crate::widgets::notify(Notification::error(e).title("Analysis failed"), true, window, cx);
                     }
                 }
                 cx.notify();
@@ -541,9 +541,11 @@ impl ProcessorView {
             return false;
         }
         if !mkv_core::processing::tools::is_available("ffmpeg") {
-            window.push_notification(
+            crate::widgets::notify(
                 Notification::error("FFmpeg was not found. Install it (winget install Gyan.FFmpeg) or put ffmpeg.exe and ffprobe.exe next to this app.")
                     .title("FFmpeg missing"),
+                true,
+                window,
                 cx,
             );
             return false;
@@ -646,7 +648,7 @@ impl ProcessorView {
                                 warnings.iter().take(3).cloned().collect::<Vec<_>>().join("\n")
                             ));
                         }
-                        window.push_notification(note, cx);
+                        crate::widgets::notify(note, false, window, cx);
                     }
                     JobOutcome::Failed { message, details } => {
                         self.status = format!("Failed: {}", message).into();
@@ -657,11 +659,11 @@ impl ProcessorView {
                         } else {
                             format!("{}\n{}", message, tail.into_iter().rev().collect::<Vec<_>>().join("\n"))
                         };
-                        window.push_notification(Notification::error(text).title("Processing failed"), cx);
+                        crate::widgets::notify(Notification::error(text).title("Processing failed"), true, window, cx);
                     }
                     JobOutcome::Cancelled => {
                         self.status = "Cancelled".into();
-                        window.push_notification(Notification::info("Processing cancelled"), cx);
+                        crate::widgets::notify(Notification::info("Processing cancelled"), false, window, cx);
                     }
                 }
             }
@@ -1014,7 +1016,6 @@ impl ProcessorView {
             .child(recent_button("recent-subtitles", "Recent subtitles", Anchor::TopRight, &self.recent_subtitles))
             .child(
                 Button::new("extract")
-                    .ghost()
                     .disabled(locked || !can_extract)
                     .tooltip("Extract checked streams to separate files")
                     .child(div().text_base().font_weight(FontWeight::BOLD).child("Extract…"))
@@ -1022,7 +1023,6 @@ impl ProcessorView {
             )
             .child(
                 Button::new("add")
-                    .ghost()
                     .disabled(locked)
                     .tooltip("Add subtitle or audio track (or drop files on the list)")
                     .child(

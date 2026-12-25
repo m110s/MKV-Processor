@@ -133,7 +133,7 @@ pub fn open(
 ) {
     let mut source = source;
     source.refresh_operation();
-    let toast = |msg: &str, window: &mut Window, cx: &mut App| window.push_notification(Notification::info(msg.to_string()), cx);
+    let toast = |msg: &str, window: &mut Window, cx: &mut App| crate::widgets::notify(Notification::info(msg.to_string()), false, window, cx);
 
     if source.input_file.is_none() {
         toast("Load a video first", window, cx);
@@ -238,7 +238,7 @@ pub fn open(
                                 let states = view_add.read(cx).checked_states();
                                 window.close_dialog(cx);
                                 let added = queue_add.update(cx, |q, cx| q.add_states(states, cx));
-                                window.push_notification(Notification::info(apply_folder::added_text(added)), cx);
+                                crate::widgets::notify(Notification::info(apply_folder::added_text(added)), false, window, cx);
                                 on_added(added, window, cx);
                             }),
                     ),

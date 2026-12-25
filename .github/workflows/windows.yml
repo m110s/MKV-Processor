@@ -56,7 +56,7 @@ jobs:
             $got = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
             if ($got -ne $sha) { throw "Checksum mismatch for ${url}: $got" }
           }
-          Get-Checked "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$env:FFMPEG_VERSION-essentials_build.zip" "$dl\ffmpeg.zip" $env:FFMPEG_SHA256
+          Get-Checked "https://github.com/GyanD/codexffmpeg/releases/download/$env:FFMPEG_VERSION/ffmpeg-$env:FFMPEG_VERSION-essentials_build.zip" "$dl\ffmpeg.zip" $env:FFMPEG_SHA256
           Get-Checked "https://mkvtoolnix.download/windows/releases/$env:MKVTOOLNIX_VERSION/mkvtoolnix-64-bit-$env:MKVTOOLNIX_VERSION.7z" "$dl\mkvtoolnix.7z" $env:MKVTOOLNIX_SHA256
           7z x -y "-o$dl\ffmpeg" "$dl\ffmpeg.zip" | Out-Null
           7z x -y "-o$dl\mkvtoolnix" "$dl\mkvtoolnix.7z" | Out-Null

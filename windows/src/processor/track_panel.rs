@@ -548,7 +548,6 @@ impl ProcessorView {
             .map(|(_, l)| l.clone())
             .unwrap_or_else(|| current.clone());
         Button::new(id)
-            .ghost()
             .disabled(locked)
             .child(
                 div()
