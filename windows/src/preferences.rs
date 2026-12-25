@@ -12,7 +12,7 @@
 //! katalog (+ proizvoljan BCP 47 tag). Logika je u mkv_core::prefs.
 
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{Tip as _, card, menu_item, toggle_group, view_switcher};
+use crate::widgets::{Tip as _, card, dialog_tabs, dialog_title, menu_item, toggle_group};
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -257,7 +257,7 @@ impl Render for PreferencesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
         // Linux: dijalog visok koliko prozor dozvoljava (najviša stranica je viša od prozora)
-        let height = (f32::from(window.viewport_size().height) - 150.).max(320.);
+        let height = (f32::from(window.viewport_size().height) - 106.).max(364.);
         // Nova stavka je u layout-u tek posle ovog frejma
         if let Some(kind) = self.scroll_list_end.take() {
             let handle = self.list_scrolls[kind_ix(kind)].clone();
@@ -267,7 +267,13 @@ impl Render for PreferencesView {
             });
         }
         let content = if self.add.is_some() {
-            self.render_add_page(&f, cx).into_any_element()
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(dialog_title("Preferences").mx(px(-16.)))
+                .child(div().flex_1().min_h_0().child(self.render_add_page(&f, cx)))
+                .into_any_element()
         } else {
             let this = cx.entity().downgrade();
             let page = match self.page {
@@ -280,7 +286,7 @@ impl Render for PreferencesView {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(div().pb(s(12.)).child(view_switcher("prefs-pages", &f, &PAGES, self.page, move |ix, _, cx| {
+                .child(div().mx(px(-16.)).pb(s(16.)).child(dialog_tabs("prefs-pages", &f, "Preferences", &PAGES, self.page, move |ix, _, cx| {
                     this.update(cx, |this, cx| {
                         if this.page != ix {
                             this.page = ix;
@@ -1100,8 +1106,9 @@ pub fn open(
         .detach();
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
-            .bg(crate::fluent::fluent(cx).card)
-            .title("Preferences")
+            .bg(crate::fluent::fluent(cx).chrome_solid)
+            // The title is drawn by `dialog_tabs`, on the same surface as the tabs
+            .pt(px(0.))
             .w(px(650.))
             // Enter pripada poljima (šablon imena, pretraga): ne zatvara dijalog
             .on_ok(|_, _, _| false)

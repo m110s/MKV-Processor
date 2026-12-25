@@ -42,7 +42,7 @@ use processor::ProcessorView;
 use queue::QueueView;
 use recent::{RecentEvent, RecentKind, RecentList, recent_button};
 use rename::{RenameEvent, RenamePanel};
-use widgets::{Tip as _, card, menu_item, view_switcher};
+use widgets::{Tip as _, card, menu_item, sidebar_tabs, sidebar_title_shade};
 
 actions!(
     mkv_processor,
@@ -257,6 +257,8 @@ impl AppView {
         TitleBar::new()
             .pl_0()
             .bg(f.layer)
+            // Providna ivica bi prekinula zatamnjenje između naslova i tabova
+            .border_b_0()
             .h(s(HEADER_HEIGHT))
             .child(
                 div()
@@ -270,6 +272,7 @@ impl AppView {
                     .border_r_1()
                     .border_color(f.stroke)
                     .relative()
+                    .child(sidebar_title_shade(f))
                     .child(div().text_base().font_weight(FontWeight::BOLD).child("MKV Processor"))
                     // Linux: olovka (Rename) levo, glavni meni desno
                     .child(
@@ -369,14 +372,14 @@ impl AppView {
             .bg(f.chrome)
             .border_r_1()
             .border_color(f.stroke)
-            .child(div().p(s(12.)).child(view_switcher("sidebar-tabs", f, &SIDEBAR_TABS, self.sidebar_tab, move |ix, _, cx| {
+            .child(sidebar_tabs("sidebar-tabs", f, &SIDEBAR_TABS, self.sidebar_tab, move |ix, _, cx| {
                 this.update(cx, |this, cx| {
                     this.sidebar_tab = ix;
                     cx.notify();
                 })
                 .ok();
-            })))
-            .child(div().flex_1().min_h_0().child(content))
+            }))
+            .child(div().flex_1().min_h_0().pt(s(12.)).child(content))
     }
 
     /// Info tab (Linux: sidebar/info_tab.rs): fajl, brojke traka, Source, Audio, Subtitles
