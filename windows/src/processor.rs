@@ -1223,10 +1223,15 @@ impl ProcessorView {
             .flex()
             .flex_col()
             .gap(s(16.))
-            .when_some(self.job.as_ref(), |d, job| {
+            .child({
+                // Mesto za traku je uvek rezervisano (nevidljiva bez posla), da se
+                // lista ne pomera kad obrada počne / završi.
                 // Nepoznato trajanje: traka stoji na sredini (komponenta nema "pulse")
-                let value = job.fraction.map(|f| (f * 100.) as f32).unwrap_or(50.);
-                d.child(div().mx(s(8.)).child(Progress::new("job-progress").value(value)))
+                let value = self.job.as_ref().map_or(0., |job| job.fraction.map_or(50., |f| (f * 100.) as f32));
+                div()
+                    .mx(s(8.))
+                    .when(self.job.is_none(), |d| d.invisible())
+                    .child(Progress::new("job-progress").value(value))
             })
             .child(dim_label(f).id("status").text_center().child(status).tip_opt(status_tip))
             .child(

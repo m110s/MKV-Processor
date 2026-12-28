@@ -118,8 +118,10 @@ pub fn create_processing_page() -> (GtkBox, UIComponents) {
     let track_panel = crate::ui::track_panel::TrackPanel::new();
 
     // Progress and status
+    // Mesto za traku je UVEK rezervisano: skriva se providnošću, ne `visible`,
+    // da se lista stream-ova ne skuplja i ne širi kad obrada počne / završi
     let progress_bar = ProgressBar::new();
-    progress_bar.set_visible(false);
+    progress_bar.set_opacity(0.0);
 
     let status_label = Label::new(Some("Ready for processing"));
     status_label.add_css_class("dim-label");

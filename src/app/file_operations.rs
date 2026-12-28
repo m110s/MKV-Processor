@@ -457,7 +457,7 @@ impl MkvProcessorApp {
         println!("✅ [12] Process button reset");
 
         self.status_label.set_text("Ready for processing");
-        self.progress_bar.set_visible(false);
+        self.progress_bar.set_opacity(0.0);
         println!("✅ [13] Status and progress reset");
 
         self.clear_button_bottom.set_visible(false);

@@ -69,7 +69,7 @@ impl MkvProcessorApp {
         self.process_button.remove_css_class("suggested-action");
         self.clear_button_bottom.set_sensitive(false);
         self.extract_button.set_sensitive(false);
-        self.progress_bar.set_visible(true);
+        self.progress_bar.set_opacity(1.0);
         self.progress_bar.set_fraction(0.0);
         self.progress_bar.set_pulse_step(0.05);
         self.status_label.set_tooltip_text(None);
@@ -180,7 +180,7 @@ fn show_outcome(
     status_label: &gtk4::Label,
     toast_overlay: &adw::ToastOverlay,
 ) {
-    progress_bar.set_visible(false);
+    progress_bar.set_opacity(0.0);
     let duration_text = format_duration(elapsed);
 
     match outcome {
