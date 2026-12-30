@@ -487,7 +487,8 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.open_settings(Some(settings::Page::Shortcuts), window, cx)))
             .on_action(cx.listener(|this, _: &About, window, cx| this.open_settings(Some(settings::Page::About), window, cx)))
             .relative()
-            .bg(f.layer)
+            // Settings: the navigation is a shade darker than the page next to it
+            .bg(if self.settings.is_some() { f.chrome } else { f.layer })
             .font_family(fluent::ui_font())
             .text_color(f.text1)
             .child(page)
