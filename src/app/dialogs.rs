@@ -219,30 +219,21 @@ fn create_general_page(app: App) -> adw::PreferencesPage {
         .build();
     let cfg = settings::get();
 
-    // Appearance: AdwToggleGroup (Light / Auto / Dark) direktno u grupi — 40px
-    // grupa sa 34px toggle-ovima (.theme-toggle-group u styles.rs), isto kao u
-    // gsubtitler-u i flacsmith-u
     let appearance = group("Appearance", None);
-    let theme_toggle = adw::ToggleGroup::builder().homogeneous(true).hexpand(true).build();
-    theme_toggle.add_css_class("theme-toggle-group");
-    for (name, label) in [("light", "Light"), ("auto", "Auto"), ("dark", "Dark")] {
-        theme_toggle.add(adw::Toggle::builder().name(name).label(label).build());
-    }
-    theme_toggle.set_active_name(Some(match adw::StyleManager::default().color_scheme() {
+    let theme = match adw::StyleManager::default().color_scheme() {
         adw::ColorScheme::ForceLight => "light",
         adw::ColorScheme::ForceDark => "dark",
         _ => "auto",
-    }));
-    theme_toggle.connect_active_name_notify(|g| {
-        let scheme = match g.active_name().as_deref() {
-            Some("light") => adw::ColorScheme::ForceLight,
-            Some("dark") => adw::ColorScheme::ForceDark,
+    };
+    appearance.add(&crate::ui::theme_picker::theme_picker(theme, |theme| {
+        let scheme = match theme {
+            "light" => adw::ColorScheme::ForceLight,
+            "dark" => adw::ColorScheme::ForceDark,
             _ => adw::ColorScheme::Default,
         };
         adw::StyleManager::default().set_color_scheme(scheme);
         ConfigManager::save_theme(scheme);
-    });
-    appearance.add(&theme_toggle);
+    }));
     page.add(&appearance);
 
     // Files
