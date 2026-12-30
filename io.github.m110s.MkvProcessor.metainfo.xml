@@ -46,6 +46,14 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.5" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Windows: Settings is now a page of the window, in the look of Windows 11 Settings, with navigation, a search field and more groups</li>
+          <li>Windows: keyboard shortcuts and About are pages of Settings</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.4" date="2026-12-30">
       <description>
         <ul>
