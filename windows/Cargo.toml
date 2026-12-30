@@ -26,7 +26,8 @@ notify = "6"
 embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
-winapi = { version = "0.3", features = ["winuser", "winreg", "shellapi", "fileapi"] }
+winapi = { version = "0.3", features = ["winuser", "winreg", "shellapi", "fileapi", "dwmapi", "windef", "minwindef"] }
+raw-window-handle = "0.6"
 
 [profile.release]
 opt-level = 3

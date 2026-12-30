@@ -200,6 +200,7 @@ impl AppView {
             fluent::apply(dark, self.mica, 14., cx);
             cx.refresh_windows();
         }
+        window_state::set_dark_frame(window, dark, cx);
     }
 
     /// Preferences (Ctrl+,): izmene koje moraju odmah da važe
@@ -718,6 +719,9 @@ fn main() {
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
+            // Alt+Tab and the taskbar
+            window.set_window_title("MKV Processor");
+            window_state::set_dark_frame(window, dark, cx);
             window.on_window_should_close(cx, |window, _| {
                 window_state::save(window.window_bounds());
                 true

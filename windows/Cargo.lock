@@ -4231,6 +4231,7 @@ dependencies = [
  "gpui-kit",
  "mkv-core",
  "notify 6.1.1",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
