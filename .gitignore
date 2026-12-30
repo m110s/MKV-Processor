@@ -12,6 +12,7 @@
 *.log
 # lokalne radne beleške i fajlovi (ne idu na GitHub)
 /CLAUDE.md
+/HANDOFF.md
 /.claude
 /FLATPAK-README.md
 /fix-icon.sh
