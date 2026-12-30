@@ -46,6 +46,15 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.4" date="2026-12-30">
+      <description>
+        <ul>
+          <li>The track list no longer moves when processing starts and ends: the progress bar has its own place</li>
+          <li>Windows: the dark style is readable also when Windows itself is set to light</li>
+          <li>Windows: the window has its name in Alt+Tab and on the taskbar</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.3" date="2026-12-25">
       <description>
         <ul>
