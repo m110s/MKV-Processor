@@ -4,7 +4,7 @@ The same app as the GTK/libadwaita version, with a [GPUI Kit](https://gpui-kit.c
 All processing logic comes from `../crates/mkv-core`, which the Linux version also uses.
 
 Processing uses FFmpeg, or MKVToolNix when it is installed and chosen in
-Preferences › Processing (or by clicking the engine label in the header).
+Settings › Processing (or by clicking the engine label in the header).
 
 ## Install
 
@@ -48,7 +48,7 @@ them on the window. When a video and subtitles come together, the subtitles are
 added after the video has been analyzed.
 
 For testing: `MKVP_TAB=0|1|2` picks the sidebar tab, `MKVP_THEME=dark|light`
-overrides the theme and `MKVP_PREFS=0|1|2|3|add` opens Preferences on that page
+overrides the theme and `MKVP_PREFS=0…9|add` opens Settings on that page
 (`add` = the Add Language page).
 
 ## Status
@@ -69,7 +69,6 @@ overrides the theme and `MKVP_PREFS=0|1|2|3|add` opens Preferences on that page
 - [x] Check Before Processing (no video / no audio track checked)
 - [x] Batch… (Apply to Folder, Ctrl+Shift+A): the setup on the other videos of the folder → Queue
 - [x] Rename Processed Files (Ctrl+Shift+R)
-- [x] Preferences (Ctrl+,): General, Processing (FFmpeg / MKVMerge), Streams,
-      Languages — the same settings as the Linux version
-- [x] Keyboard Shortcuts (Ctrl+?) and About
+- [x] Settings (Ctrl+,): a page of the window with navigation and search, the same
+      options as the Linux version; Keyboard Shortcuts (Ctrl+?) and About are pages in it
 - [x] Installer and app icon (GitHub Actions)

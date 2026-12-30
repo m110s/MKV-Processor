@@ -154,7 +154,7 @@ impl QueueView {
         if !queue::has_pending(&self.entries) || self.processor.read(cx).is_busy() {
             return;
         }
-        // Pre-process Quality Check (Preferences › General)
+        // Pre-process Quality Check (Settings › General)
         let qc = queue_qc::load_settings();
         if qc.any_enabled() {
             let report = queue_qc::run_checks(&self.entries, &qc);

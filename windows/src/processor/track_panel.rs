@@ -104,7 +104,7 @@ impl ProcessorView {
     }
 
     /// Naslov „iz izvora“ u panelu: naslov videa se pri obradi briše
-    /// (Preferences › Processing), pa je tada izvor prazan
+    /// (Settings › Processing), pa je tada izvor prazan
     fn panel_source_title(&self, s: &Stream) -> String {
         if s.stream_type == "video" && mkv_core::settings::get().clear_video_track_name {
             String::new()
@@ -312,7 +312,7 @@ impl ProcessorView {
             }));
 
         let video_note = (s.stream_type == "video" && mkv_core::settings::get().clear_video_track_name)
-            .then_some("Video track titles are removed (Preferences › Processing) — a title typed here is kept");
+            .then_some("Video track titles are removed (Settings › Processing) — a title typed here is kept");
         let mut rows = vec![language.into_any_element(), self.title_row(s, video_note, f, locked, cx)];
 
         // Fix Encoding: samo ugrađen tekstualni titl
@@ -400,7 +400,7 @@ impl ProcessorView {
         let format = s.external_format.clone().unwrap_or_else(|| "copy".into());
         let converted = volume != volume_id(1.0) || quality != "copy" || format != "copy";
         let open = self.conversion_open;
-        // MKVMerge ne konvertuje audio (Preferences › Processing › Engine)
+        // MKVMerge ne konvertuje audio (Settings › Processing › Engine)
         let mkvmerge = self.state.processing_engine == "mkvmerge";
         let conversion_note = if mkvmerge {
             "Not available with MKVMerge"

@@ -43,6 +43,46 @@ pub mod icon {
     pub const BACK: char = '\u{E72B}';
     /// Ručka za prevlačenje (GripperBarHorizontal)
     pub const GRIPPER: char = '\u{E76F}';
+    pub const PAUSE: char = '\u{E769}';
+    pub const UPLOAD: char = '\u{E898}';
+    pub const FILTER: char = '\u{E71C}';
+    pub const SORT: char = '\u{E8CB}';
+    pub const LINK: char = '\u{E71B}';
+    pub const COPY: char = '\u{E8C8}';
+    pub const SYNC: char = '\u{E895}';
+    pub const CLOCK: char = '\u{E823}';
+    pub const CALENDAR: char = '\u{E787}';
+    pub const WIFI: char = '\u{E701}';
+    pub const SPEED_MEDIUM: char = '\u{EC49}';
+    pub const SPEED_OFF: char = '\u{EC48}';
+    pub const VIEW_ALL: char = '\u{E8A9}';
+    pub const PEOPLE: char = '\u{E716}';
+    pub const STOP: char = '\u{E71A}';
+    pub const SAVE: char = '\u{E74E}';
+    pub const ERROR: char = '\u{E783}';
+    pub const HEALTH: char = '\u{E95E}';
+    pub const NETWORK: char = '\u{E968}';
+    pub const PICTURE: char = '\u{E91B}';
+    pub const ZIP: char = '\u{F012}';
+    pub const DISC: char = '\u{E958}';
+    pub const LOCK: char = '\u{E72E}';
+    pub const FLAG: char = '\u{E7C1}';
+    pub const HISTORY: char = '\u{E81C}';
+    pub const COLOR: char = '\u{E790}';
+    pub const SPEED_HIGH: char = '\u{EC4A}';
+    pub const SERVER: char = '\u{E977}';
+    pub const KEYBOARD: char = '\u{E765}';
+    pub const TRAY: char = '\u{E90E}';
+    pub const MOUSE: char = '\u{E962}';
+    pub const HIDE: char = '\u{ED1A}';
+    pub const DOCK_LEFT: char = '\u{E90C}';
+    pub const TILES: char = '\u{ECA5}';
+    pub const MULTI_SELECT: char = '\u{E762}';
+    pub const SHUFFLE: char = '\u{E8B1}';
+    pub const SWITCH: char = '\u{E8AB}';
+    pub const LIGHTBULB: char = '\u{EA80}';
+    pub const CONTACT: char = '\u{E77B}';
+    pub const CODE: char = '\u{E943}';
 }
 
 /// Colors the component theme has no slot for.

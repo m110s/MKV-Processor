@@ -265,7 +265,11 @@ pub fn other_engine(id: &str) -> &'static str {
 }
 
 /// Volume / Quality / Format eksternog audija kad je izabran MKVMerge
-pub const CONVERSION_NEEDS_FFMPEG: &str = "Requires the FFmpeg engine (Preferences › Processing)";
+pub const CONVERSION_NEEDS_FFMPEG: &str = if cfg!(windows) {
+    "Requires the FFmpeg engine (Settings › Processing)"
+} else {
+    "Requires the FFmpeg engine (Preferences › Processing)"
+};
 
 pub fn engine_title(id: &str) -> &'static str {
     ENGINES.iter().find(|e| e.id == id).map(|e| e.title).unwrap_or("FFmpeg")

@@ -453,7 +453,7 @@ impl ProcessorView {
     fn add_subtitle(&mut self, path: &Path) -> usize {
         let file = path.to_string_lossy().to_string();
         let filename = utils::get_filename_from_path(&file);
-        // Preferences › External subtitles: novi titl skida default/forced sa postojećih
+        // Settings › External subtitles: novi titl skida default/forced sa postojećih
         if mkv_core::settings::get().srt_clear_existing_flags {
             for s in self.state.streams.iter_mut().filter(|s| s.stream_type == "subtitle") {
                 s.user_default = false;
@@ -556,7 +556,7 @@ impl ProcessorView {
         // Uvek trenutna podešavanja
         st.options = ProcessingOptions::from_settings();
         st.processing_engine = prefs::effective_engine();
-        // Preferences › Processing › Save To (važi i za poslove iz queue-a)
+        // Settings › Processing › Save To (važi i za poslove iz queue-a)
         let cfg = mkv_core::settings::get();
         st.output_location_mode = cfg.output_location_mode;
         st.custom_output_path = cfg.custom_output_path;

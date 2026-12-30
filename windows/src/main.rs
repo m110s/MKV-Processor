@@ -15,12 +15,14 @@ mod files;
 #[allow(dead_code)]
 mod fluent;
 mod markup;
-mod preferences;
 mod processor;
 mod queue;
 mod recent;
 mod rename;
 mod shell;
+mod settings;
+#[allow(dead_code)]
+mod settings_ui;
 mod shortcuts;
 #[allow(dead_code)]
 mod widgets;
@@ -37,7 +39,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mkv_core::prefs;
-use preferences::PrefsChanged;
 use processor::ProcessorView;
 use queue::QueueView;
 use recent::{RecentEvent, RecentKind, RecentList, recent_button};
@@ -46,7 +47,7 @@ use widgets::{Tip as _, card, menu_item, sidebar_tabs, sidebar_title_shade};
 
 actions!(
     mkv_processor,
-    [OpenVideo, AddSubtitle, AddAudio, ApplyToFolder, RenameProcessed, Preferences, ShowShortcuts, About]
+    [OpenVideo, AddSubtitle, AddAudio, ApplyToFolder, RenameProcessed, Settings, ShowShortcuts, About]
 );
 
 const SIDEBAR_TABS: [(char, &str); 3] = [(icon::FOLDER, "Files"), (icon::INFO, "Info"), (icon::QUEUE, "Queue")];
@@ -66,6 +67,8 @@ struct AppView {
     /// Svako otvaranje / zatvaranje = nov ID animacije (GPUI je tada pokreće ispočetka)
     rename_anim: usize,
     recent_videos: Entity<RecentList>,
+    /// Settings preko celog prozora (settings.rs)
+    settings: Option<Entity<settings::SettingsView>>,
     focus: FocusHandle,
     dark: bool,
     mica: bool,
@@ -82,7 +85,7 @@ impl AppView {
         let rename = cx.new(RenamePanel::new);
         let subscriptions = vec![
             // Prati Windows light/dark podešavanje dok aplikacija radi
-            // (Preferences › Appearance › Auto)
+            // (Settings › Appearance › System)
             cx.observe_window_appearance(window, |this: &mut Self, window, cx| this.apply_theme(window, cx)),
             // Info tab prikazuje trake učitanog fajla
             cx.observe(&processor, |_, _, cx| cx.notify()),
@@ -112,14 +115,14 @@ impl AppView {
         }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        // MKVP_PREFS=0..3|add otvara Preferences (za screenshot-ove i testiranje)
+        // MKVP_PREFS=0..9|add otvara Settings (za screenshot-ove i testiranje)
         if let Ok(page) = std::env::var("MKVP_PREFS") {
             let this = cx.entity().downgrade();
             window.defer(cx, move |window, cx| {
-                let _ = this.update(cx, |this, cx| this.open_preferences(Some(&page), window, cx));
+                let _ = this.update(cx, |this, cx| this.open_settings_page(&page, window, cx));
             });
         }
-        Self { sidebar_tab, processor, files, queue, rename, rename_open: false, rename_closing: false, rename_anim: 0, recent_videos, focus, dark, mica, _subscriptions: subscriptions }
+        Self { sidebar_tab, processor, files, queue, rename, rename_open: false, rename_closing: false, rename_anim: 0, recent_videos, settings: None, focus, dark, mica, _subscriptions: subscriptions }
     }
 
     /// „Batch…“ / Ctrl+Shift+A: samo dok je video učitan (kao na Linuxu)
@@ -192,7 +195,7 @@ impl AppView {
         .detach();
     }
 
-    /// Tema: MKVP_THEME (testiranje) > Preferences › Appearance > Windows
+    /// Tema: MKVP_THEME (testiranje) > Settings › Appearance > Windows
     fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dark = wants_dark(window.appearance());
         if dark != self.dark {
@@ -203,28 +206,7 @@ impl AppView {
         window_state::set_dark_frame(window, dark, cx);
     }
 
-    /// Preferences (Ctrl+,): izmene koje moraju odmah da važe
-    fn open_preferences(&mut self, page: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        preferences::open(
-            page,
-            move |change, window, cx| {
-                let _ = this.update(cx, |this, cx| match change {
-                    PrefsChanged::Theme => this.apply_theme(window, cx),
-                    PrefsChanged::Engine | PrefsChanged::NewStreams => {
-                        this.processor.update(cx, |p, cx| p.apply_preferences(cx));
-                        cx.notify();
-                    }
-                    // Padajući meniji čitaju liste pri crtanju
-                    PrefsChanged::Lists => this.processor.update(cx, |_, cx| cx.notify()),
-                });
-            },
-            window,
-            cx,
-        );
-    }
-
-    /// Klik na oznaku engine-a: FFmpeg ↔ MKVMerge (kao Linux; isto kao Preferences › Processing)
+    /// Klik na oznaku engine-a: FFmpeg ↔ MKVMerge (kao Linux; isto kao Settings › Processing)
     fn toggle_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let next = prefs::other_engine(&prefs::effective_engine());
         if !prefs::engine_available(next) {
@@ -480,39 +462,35 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        let sidebar_w = Self::sidebar_width(window);
+        let page = match self.settings.clone() {
+            Some(settings) => settings_ui::window_page(settings.into(), HEADER_HEIGHT, cx, Self::leave_settings, Self::close_settings),
+            None => self.render_main(&f, window, cx),
+        };
         div()
             .size_full()
-            .flex()
-            .flex_col()
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &OpenVideo, window, cx| {
-                this.processor.update(cx, |p, cx| p.pick_video(window, cx));
-            }))
-            .on_action(cx.listener(|this, _: &AddSubtitle, window, cx| {
-                this.processor.update(cx, |p, cx| p.pick_subtitles(window, cx));
-            }))
-            .on_action(cx.listener(|this, _: &AddAudio, window, cx| {
-                this.processor.update(cx, |p, cx| p.pick_audio(window, cx));
-            }))
-            .on_action(cx.listener(|this, _: &ApplyToFolder, window, cx| this.apply_to_folder(window, cx)))
-            .on_action(cx.listener(|this, _: &RenameProcessed, window, cx| this.toggle_rename(window, cx)))
-            .on_action(cx.listener(|this, _: &Preferences, window, cx| this.open_preferences(None, window, cx)))
-            .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
-            .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
+            // Ne dok je Settings preko glavnog prozora
+            .when(self.settings.is_none(), |d| {
+                d.on_action(cx.listener(|this, _: &OpenVideo, window, cx| {
+                    this.processor.update(cx, |p, cx| p.pick_video(window, cx));
+                }))
+                .on_action(cx.listener(|this, _: &AddSubtitle, window, cx| {
+                    this.processor.update(cx, |p, cx| p.pick_subtitles(window, cx));
+                }))
+                .on_action(cx.listener(|this, _: &AddAudio, window, cx| {
+                    this.processor.update(cx, |p, cx| p.pick_audio(window, cx));
+                }))
+                .on_action(cx.listener(|this, _: &ApplyToFolder, window, cx| this.apply_to_folder(window, cx)))
+                .on_action(cx.listener(|this, _: &RenameProcessed, window, cx| this.toggle_rename(window, cx)))
+            })
+            .on_action(cx.listener(|this, _: &Settings, window, cx| this.open_settings(None, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.open_settings(Some(settings::Page::Shortcuts), window, cx)))
+            .on_action(cx.listener(|this, _: &About, window, cx| this.open_settings(Some(settings::Page::About), window, cx)))
             .relative()
             .bg(f.layer)
             .font_family(fluent::ui_font())
             .text_color(f.text1)
-            .child(self.render_title_bar(&f, sidebar_w, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_sidebar(&f, sidebar_w, cx))
-                    .child(div().flex_1().min_w_0().h_full().child(self.processor.clone())),
-            )
+            .child(page)
             // Rename Files: preko cele aplikacije s desna, i preko title bar-a (kao
             // Linux); panel ima svoj title bar sa dugmadima prozora. Klik na
             // zatamnjeni deo ga zatvara
@@ -565,6 +543,24 @@ impl Render for AppView {
 }
 
 impl AppView {
+    /// Title bar, bočna traka i obrada (sve osim Settings)
+    fn render_main(&mut self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let sidebar_w = Self::sidebar_width(window);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_title_bar(f, sidebar_w, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_sidebar(f, sidebar_w, cx))
+                    .child(div().flex_1().min_w_0().h_full().child(self.processor.clone())),
+            )
+    }
+
     /// Glavni meni (Linux: open-menu u sidebar header-u)
     fn main_menu(&self, loaded: bool) -> impl IntoElement {
         let focus = self.focus.clone();
@@ -582,7 +578,7 @@ impl AppView {
                     .item(menu_item("Apply to Folder…").action(Box::new(ApplyToFolder)).disabled(!loaded))
                     .item(menu_item("Rename Processed Files…").action(Box::new(RenameProcessed)))
                     .separator()
-                    .item(menu_item("Preferences").action(Box::new(Preferences)))
+                    .item(menu_item("Settings").action(Box::new(Settings)))
                     .item(menu_item("Keyboard Shortcuts").action(Box::new(ShowShortcuts)))
                     .separator()
                     .item(menu_item("About MKV Processor").action(Box::new(About)))
@@ -663,7 +659,7 @@ fn placeholder(f: &Fluent, ch: char, title: &str, text: &str) -> impl IntoElemen
         .child(div().text_xs().text_color(f.text2).text_center().child(text.to_string()))
 }
 
-/// MKVP_THEME=dark|light (testiranje) > Preferences › Appearance > Windows
+/// MKVP_THEME=dark|light (testiranje) > Settings › Appearance > Windows
 fn wants_dark(system: WindowAppearance) -> bool {
     match std::env::var("MKVP_THEME").as_deref() {
         Ok("dark") => return true,
@@ -686,7 +682,7 @@ fn main() {
             KeyBinding::new("ctrl-m", AddAudio, None),
             KeyBinding::new("ctrl-shift-a", ApplyToFolder, None),
             KeyBinding::new("ctrl-shift-r", RenameProcessed, None),
-            KeyBinding::new("ctrl-,", Preferences, None),
+            KeyBinding::new("ctrl-,", Settings, None),
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
         ]);
         files::bind_keys(cx);
@@ -694,7 +690,8 @@ fn main() {
         confirm::bind_keys(cx);
         queue::bind_keys(cx);
         rename::bind_keys(cx);
-        // Preferences › Processing (Engine) i prvi posao pitaju da li su alati
+        settings_ui::bind_keys(cx);
+        // Settings › Processing (Engine) i prvi posao pitaju da li su alati
         // instalirani; prva provera pokreće alat i traje 1–3 s — ovde, ne u UI niti
         mkv_core::processing::tools::prefetch(&["ffmpeg", "mkvmerge"]);
         let dark = wants_dark(cx.window_appearance());

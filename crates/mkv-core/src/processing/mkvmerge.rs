@@ -246,7 +246,7 @@ pub(crate) fn build_with_identity(
                     return Err(
                         "MKVMerge cannot change volume or convert external audio. \
                          Set Volume to 'No change' and Format to 'Keep original', \
-                         or switch to the FFmpeg engine in Preferences."
+                         or switch to the FFmpeg engine."
                             .to_string(),
                     );
                 }

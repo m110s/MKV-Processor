@@ -400,7 +400,7 @@ impl Render for RenamePanel {
     }
 }
 
-/// Folder za panel (Preferences › Rename Panel Folder)
+/// Folder za panel (Settings › Rename Panel Folder)
 pub fn panel_folder(files_tab: &Path, video: Option<&str>) -> Option<PathBuf> {
     rename::panel_folder(Some(files_tab), video)
 }

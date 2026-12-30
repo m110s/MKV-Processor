@@ -218,7 +218,7 @@ impl FilesView {
     }
 
     /// Prikaži fajl: otvori njegov folder i izaberi ga (Recent ▾)
-    /// Trenutni folder (Rename panel: Preferences › Rename Panel Folder = Files tab)
+    /// Trenutni folder (Rename panel: Settings › Rename Panel Folder = Files tab)
     pub fn current_dir(&self) -> &Path {
         &self.cwd
     }
